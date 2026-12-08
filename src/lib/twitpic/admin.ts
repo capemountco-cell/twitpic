@@ -1,10 +1,10 @@
 import { API_BASE } from "./config";
 import type { Range } from "./types";
 
-// Admin center client. The key is the XVIDEO_ADMIN_KEY secret set in Supabase; it is typed in by the
-// admin and kept in this tab's sessionStorage only, never in the site's code.
+// Admin center client. There is one admin account (password + PIN); signing in returns a session token
+// that lives in this tab's sessionStorage and expires on the server after 12 hours.
 
-export const ADMIN_KEY_STORE = "xvideo.adminKey";
+export const ADMIN_TOKEN_STORE = "xvideo.adminToken";
 
 export type Pack = { id: string; coins: number; cents: number };
 export type RangeLimits = { refreshMin: number; pages: number; minFaves: number };
@@ -92,12 +92,20 @@ export class AdminError extends Error {
   }
 }
 
-export async function adminCall<T>(key: string, action: string, body: unknown = {}): Promise<T> {
+/** Calls an admin action. Pass the session token, or null for admin_status / admin_setup / admin_login. */
+export async function adminCall<T>(
+  token: string | null,
+  action: string,
+  body: unknown = {},
+): Promise<T> {
   const u = new URL(API_BASE);
   u.searchParams.set("action", action);
   const res = await fetch(u.toString(), {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-Admin-Key": key },
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { "X-Admin-Token": token } : {}),
+    },
     body: JSON.stringify(body),
   });
   const data = (await res.json().catch(() => null)) as (T & { error?: string }) | null;

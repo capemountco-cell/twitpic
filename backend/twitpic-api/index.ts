@@ -13,8 +13,10 @@
 //   POST ?action=claim     {"sessionId"}                        → {"balance", "added"}
 //   GET  ?action=checkout_done&session_id=…  (iOS return page: redirects to twitpic://coins?…)
 //   POST ?action=view      {"id"}   (counts one site view per device per video per day)
-//   Admin center (header X-Admin-Key: the XVIDEO_ADMIN_KEY secret):
-//   POST ?action=admin_stats {"days"} · admin_limits {"limits"} · admin_refresh {"range"} · admin_grant {"device","coins"}
+//   Admin center: one account, password + PIN; the first visitor creates it.
+//   POST ?action=admin_status → {"exists"} · admin_setup / admin_login {"password","pin"} → {"token"}
+//   With header X-Admin-Token: admin_stats {"days"} · admin_limits {"limits"} · admin_refresh {"range"}
+//   · admin_grant {"device","coins"} · admin_change {"password","pin","newPassword","newPin"} · admin_logout
 //
 // Trending windows are pulled from TwitterAPI.io (advanced search, native videos only) once a day, or
 // when a viewer pays for a refresh, cached in public.twitpic_videos and served from there. Spending is
@@ -41,6 +43,12 @@ import {
   sortVideos,
   toRow,
   trendingQuery,
+  hashSecret,
+  verifySecret,
+  newSessionToken,
+  tokenHash,
+  passwordProblem,
+  pinProblem,
   type Limits,
   type Range,
   type Row,
@@ -57,7 +65,6 @@ const EXTRA_ORIGINS = (Deno.env.get("TWITPIC_SITE_ORIGINS") ?? "")
   .map((s) => s.trim())
   .filter(Boolean);
 const SELF_URL = `${SUPABASE_URL}/functions/v1/twitpic-api`;
-const ADMIN_KEY = Deno.env.get("XVIDEO_ADMIN_KEY") ?? "";
 
 // ---------- limits (editable in the admin center) ----------
 
@@ -79,7 +86,7 @@ async function getLimits(): Promise<Limits> {
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
-    "apikey, authorization, content-type, x-client-info, x-twitpic-device, x-admin-key",
+    "apikey, authorization, content-type, x-client-info, x-twitpic-device, x-admin-token",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
 };
 
@@ -723,25 +730,135 @@ async function view(req: Request): Promise<Response> {
 
 // ---------- admin center ----------
 
-async function sha256(s: string): Promise<Uint8Array> {
-  return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
+type AdminRow = {
+  password_hash: string;
+  pin_hash: string;
+  failed_attempts: number;
+  locked_until: string | null;
+};
+const SESSION_HOURS = 12;
+const MAX_FAILED = 5;
+const LOCK_MIN = 15;
+
+async function adminRow(): Promise<AdminRow | null> {
+  const r = await db(
+    "twitpic_admin?id=eq.1&select=password_hash,pin_hash,failed_attempts,locked_until",
+  );
+  if (!r.ok) throw new Error(`admin ${r.status}`);
+  return ((await r.json()) as AdminRow[])[0] ?? null;
 }
 
-/** Constant-time check of the X-Admin-Key header against the XVIDEO_ADMIN_KEY secret. */
-async function isAdmin(req: Request): Promise<boolean> {
-  const given = req.headers.get("x-admin-key") ?? "";
-  if (!ADMIN_KEY || !given) return false;
-  const [a, b] = await Promise.all([sha256(given), sha256(ADMIN_KEY)]);
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a[i]! ^ b[i]!;
-  return diff === 0;
+async function startSession(): Promise<string> {
+  const { token, hash } = await newSessionToken();
+  await db("twitpic_admin_sessions?expires_at=lt." + encodeURIComponent(new Date().toISOString()), {
+    method: "DELETE",
+  });
+  const r = await db("twitpic_admin_sessions", {
+    method: "POST",
+    headers: { Prefer: "return=minimal" },
+    body: JSON.stringify({
+      token_hash: hash,
+      expires_at: new Date(Date.now() + SESSION_HOURS * 3600_000).toISOString(),
+    }),
+  });
+  if (!r.ok) throw new Error(`session ${r.status}`);
+  return token;
+}
+
+async function hasSession(req: Request): Promise<boolean> {
+  const token = req.headers.get("x-admin-token") ?? "";
+  if (token.length < 20 || token.length > 100) return false;
+  const now = encodeURIComponent(new Date().toISOString());
+  const h = encodeURIComponent(await tokenHash(token));
+  const r = await db(
+    `twitpic_admin_sessions?token_hash=eq.${h}&expires_at=gt.${now}&select=token_hash`,
+  );
+  return r.ok && ((await r.json()) as unknown[]).length > 0;
+}
+
+const slow = () => new Promise((r) => setTimeout(r, 700)); // slows down guessing
+
+/** Checks password + PIN, with a lock after repeated failures. Returns an error response, or null if right. */
+async function checkCredentials(row: AdminRow, password: unknown, pin: unknown) {
+  if (row.locked_until && Date.parse(row.locked_until) > Date.now()) {
+    const min = Math.ceil((Date.parse(row.locked_until) - Date.now()) / 60_000);
+    return json({ error: `Too many wrong tries. Try again in ${min} min.` }, 429);
+  }
+  const ok =
+    typeof password === "string" &&
+    typeof pin === "string" &&
+    (await verifySecret(password, row.password_hash)) &&
+    (await verifySecret(pin, row.pin_hash));
+  if (ok) {
+    if (row.failed_attempts) {
+      await db("twitpic_admin?id=eq.1", {
+        method: "PATCH",
+        headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({ failed_attempts: 0, locked_until: null }),
+      });
+    }
+    return null;
+  }
+  const failed = row.failed_attempts + 1;
+  const lock = failed >= MAX_FAILED;
+  await db("twitpic_admin?id=eq.1", {
+    method: "PATCH",
+    headers: { Prefer: "return=minimal" },
+    body: JSON.stringify({
+      failed_attempts: lock ? 0 : failed,
+      locked_until: lock ? new Date(Date.now() + LOCK_MIN * 60_000).toISOString() : null,
+    }),
+  });
+  await slow();
+  return json(
+    {
+      error: lock
+        ? `Too many wrong tries. Sign-in is locked for ${LOCK_MIN} min.`
+        : "Wrong password or PIN.",
+    },
+    lock ? 429 : 401,
+  );
+}
+
+/** Sign-in actions that don't need a session. */
+async function adminAuth(req: Request, action: string): Promise<Response> {
+  const body = await readBody(req);
+  const row = await adminRow();
+  switch (action) {
+    case "admin_status":
+      return json({ exists: !!row });
+    case "admin_setup": {
+      if (row) return json({ error: "An admin account already exists. Sign in instead." }, 409);
+      const problem = passwordProblem(body["password"]) ?? pinProblem(body["pin"]);
+      if (problem) return json({ error: problem }, 400);
+      // id is always 1, so if two people race, the second insert fails.
+      const r = await db("twitpic_admin", {
+        method: "POST",
+        headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({
+          id: 1,
+          password_hash: await hashSecret(body["password"] as string),
+          pin_hash: await hashSecret(body["pin"] as string),
+        }),
+      });
+      if (r.status === 409) return json({ error: "An admin account already exists." }, 409);
+      if (!r.ok) return json({ error: `Couldn't create the account (${r.status})` }, 500);
+      return json({ token: await startSession() });
+    }
+    case "admin_login": {
+      if (!row)
+        return json({ error: "No admin account yet. Create one first.", code: "setup" }, 404);
+      const bad = await checkCredentials(row, body["password"], body["pin"]);
+      return bad ?? json({ token: await startSession() });
+    }
+  }
+  return json({ error: "Unknown action" }, 400);
 }
 
 async function admin(req: Request, action: string): Promise<Response> {
-  if (!ADMIN_KEY) return json({ error: "Set the XVIDEO_ADMIN_KEY secret in Supabase first." }, 503);
-  if (!(await isAdmin(req))) {
-    await new Promise((r) => setTimeout(r, 800)); // slows down guessing
-    return json({ error: "Wrong admin key" }, 401);
+  if (!(await hasSession(req))) {
+    await slow();
+    return json({ error: "Please sign in again." }, 401);
   }
   const body = await readBody(req);
   switch (action) {
@@ -778,6 +895,33 @@ async function admin(req: Request, action: string): Promise<Response> {
       return ok
         ? json({ refreshedAt: lastRefresh(f), videos: f?.tweet_ids?.length ?? 0 })
         : json({ error: f?.error ?? "Refresh failed" }, 502);
+    }
+    case "admin_logout": {
+      const h = encodeURIComponent(await tokenHash(req.headers.get("x-admin-token") ?? ""));
+      await db(`twitpic_admin_sessions?token_hash=eq.${h}`, { method: "DELETE" });
+      return json({ ok: true });
+    }
+    case "admin_change": {
+      const row = await adminRow();
+      if (!row) return json({ error: "No admin account" }, 404);
+      const bad = await checkCredentials(row, body["password"], body["pin"]);
+      if (bad) return bad;
+      const newPassword = body["newPassword"] || body["password"];
+      const newPin = body["newPin"] || body["pin"];
+      const problem = passwordProblem(newPassword) ?? pinProblem(newPin);
+      if (problem) return json({ error: problem }, 400);
+      await db("twitpic_admin?id=eq.1", {
+        method: "PATCH",
+        headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({
+          password_hash: await hashSecret(newPassword as string),
+          pin_hash: await hashSecret(newPin as string),
+          updated_at: new Date().toISOString(),
+        }),
+      });
+      // Sign out everywhere else; this browser gets a fresh session.
+      await db("twitpic_admin_sessions?token_hash=neq.x", { method: "DELETE" });
+      return json({ token: await startSession() });
     }
     case "admin_grant": {
       const device = typeof body["device"] === "string" ? body["device"].trim().toLowerCase() : "";
@@ -859,7 +1003,13 @@ Deno.serve(async (req) => {
           return await claimCoins(req);
         case "view":
           return await view(req);
+        case "admin_status":
+        case "admin_setup":
+        case "admin_login":
+          return await adminAuth(req, action);
         case "admin_stats":
+        case "admin_logout":
+        case "admin_change":
         case "admin_limits":
         case "admin_refresh":
         case "admin_grant":

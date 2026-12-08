@@ -269,3 +269,22 @@ begin
   return result;
 end $$;
 revoke all on function public.twitpic_admin_stats(integer) from public, anon, authenticated;
+
+-- migration xvideo_admin_account: the single admin account (id is always 1, so a second account can't
+-- exist) and its sign-in sessions. Password and PIN are stored as PBKDF2-SHA256 hashes.
+create table if not exists public.twitpic_admin (
+  id integer primary key default 1 check (id = 1),
+  password_hash text not null,
+  pin_hash text not null,
+  failed_attempts integer not null default 0,
+  locked_until timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create table if not exists public.twitpic_admin_sessions (
+  token_hash text primary key,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null
+);
+alter table public.twitpic_admin enable row level security;
+alter table public.twitpic_admin_sessions enable row level security;

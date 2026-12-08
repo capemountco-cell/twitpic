@@ -511,3 +511,73 @@ export function isVoterId(s: unknown): s is string {
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)
   );
 }
+
+// ---- admin account (one account, password + PIN) ----
+
+/** Why a new password can't be used, or null if it's fine. */
+export function passwordProblem(p: unknown): string | null {
+  if (typeof p !== "string" || p.length < 10) return "Use a password of at least 10 characters.";
+  if (p.length > 200) return "That password is too long.";
+  return null;
+}
+
+/** Why a new PIN can't be used, or null if it's fine. */
+export function pinProblem(p: unknown): string | null {
+  if (typeof p !== "string" || !/^\d{4,8}$/.test(p)) return "The PIN must be 4 to 8 digits.";
+  return null;
+}
+
+const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+const unb64 = (s: string): Uint8Array<ArrayBuffer> =>
+  Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+async function pbkdf2(
+  secret: string,
+  salt: Uint8Array<ArrayBuffer>,
+  iterations: number,
+): Promise<Uint8Array> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations },
+    key,
+    256,
+  );
+  return new Uint8Array(bits);
+}
+
+/** Salted PBKDF2-SHA256 hash, stored as "pbkdf2$<iterations>$<salt>$<hash>". */
+export async function hashSecret(secret: string, iterations = 210_000): Promise<string> {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  return `pbkdf2$${iterations}$${b64(salt)}$${b64(await pbkdf2(secret, salt, iterations))}`;
+}
+
+export async function verifySecret(secret: string, stored: string): Promise<boolean> {
+  const [kind, iter, salt, hash] = stored.split("$");
+  if (kind !== "pbkdf2" || !iter || !salt || !hash) return false;
+  const got = await pbkdf2(secret, unb64(salt), Number(iter));
+  const want = unb64(hash);
+  if (got.length !== want.length) return false;
+  let diff = 0;
+  for (let i = 0; i < got.length; i++) diff |= got[i]! ^ want[i]!;
+  return diff === 0;
+}
+
+/** A random session token (sent to the browser) and the hash stored in the database. */
+export async function newSessionToken(): Promise<{ token: string; hash: string }> {
+  const token = b64(crypto.getRandomValues(new Uint8Array(32)))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+  return { token, hash: await tokenHash(token) };
+}
+
+export async function tokenHash(token: string): Promise<string> {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  return b64(new Uint8Array(d));
+}

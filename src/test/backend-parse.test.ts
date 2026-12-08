@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  hashSecret,
+  verifySecret,
+  newSessionToken,
+  tokenHash,
+  passwordProblem,
+  pinProblem,
   DEFAULT_LIMITS,
   parseLimits,
   creditsFor,
@@ -282,5 +288,32 @@ describe("coins and credit guard", () => {
     expect(isCheckoutSessionId("cs_live_a1B2c3D4e5F6g7")).toBe(true);
     expect(isCheckoutSessionId("cs_test_../../x")).toBe(false);
     expect(isCheckoutSessionId(42)).toBe(false);
+  });
+});
+
+describe("admin account", () => {
+  it("requires a 10+ character password and a 4-8 digit PIN", () => {
+    expect(passwordProblem("short")).not.toBeNull();
+    expect(passwordProblem("long enough pass")).toBeNull();
+    expect(pinProblem("123")).not.toBeNull();
+    expect(pinProblem("12a4")).not.toBeNull();
+    expect(pinProblem("123456")).toBeNull();
+    expect(pinProblem(1234)).not.toBeNull();
+  });
+  it("hashes with a salt and verifies", async () => {
+    const h = await hashSecret("correct horse", 1000);
+    expect(h).toMatch(/^pbkdf2\$1000\$/);
+    expect(h).not.toBe(await hashSecret("correct horse", 1000));
+    expect(await verifySecret("correct horse", h)).toBe(true);
+    expect(await verifySecret("wrong horse", h)).toBe(false);
+    expect(await verifySecret("x", "garbage")).toBe(false);
+  });
+  it("makes unguessable session tokens and stores only their hash", async () => {
+    const a = await newSessionToken();
+    const b = await newSessionToken();
+    expect(a.token).not.toBe(b.token);
+    expect(a.token.length).toBeGreaterThanOrEqual(40);
+    expect(a.hash).toBe(await tokenHash(a.token));
+    expect(a.hash).not.toContain(a.token);
   });
 });

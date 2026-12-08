@@ -8,7 +8,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Logo } from "@/components/twitpic/icons";
 import {
-  ADMIN_KEY_STORE,
+  ADMIN_TOKEN_STORE,
   AdminError,
   adminCall,
   creditsToDollars,
@@ -35,45 +35,53 @@ const RANGES: { id: Range; label: string }[] = [
 ];
 
 function AdminPage() {
-  const [key, setKey] = useState<string | null>(null);
-  useEffect(() => setKey(sessionStorage.getItem(ADMIN_KEY_STORE)), []);
+  const [token, setToken] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    setToken(sessionStorage.getItem(ADMIN_TOKEN_STORE));
+    setReady(true);
+  }, []);
+  const signIn = (t: string) => {
+    sessionStorage.setItem(ADMIN_TOKEN_STORE, t);
+    setToken(t);
+  };
+  const signOut = () => {
+    sessionStorage.removeItem(ADMIN_TOKEN_STORE);
+    setToken(null);
+  };
 
-  if (!key) {
-    return (
-      <Login
-        onKey={(k) => {
-          sessionStorage.setItem(ADMIN_KEY_STORE, k);
-          setKey(k);
-        }}
-      />
-    );
-  }
-  return (
-    <Dashboard
-      adminKey={key}
-      onSignOut={() => {
-        sessionStorage.removeItem(ADMIN_KEY_STORE);
-        setKey(null);
-      }}
-    />
-  );
+  if (!ready) return null;
+  if (!token) return <Gate onToken={signIn} />;
+  return <Dashboard adminKey={token} onSignOut={signOut} onToken={signIn} />;
 }
 
-function Login({ onKey }: { onKey: (k: string) => void }) {
-  const [value, setValue] = useState("");
+/** Sign in, or, while no admin account exists, create the one account. */
+function Gate({ onToken }: { onToken: (t: string) => void }) {
+  const status = useQuery({
+    queryKey: ["admin-status"],
+    queryFn: () => adminCall<{ exists: boolean }>(null, "admin_status"),
+  });
+  const setup = status.data?.exists === false;
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [pin, setPin] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!value.trim()) return;
-    setBusy(true);
     setError(null);
+    if (setup && password !== confirm) return setError("The passwords don't match.");
+    setBusy(true);
     try {
-      await adminCall(value.trim(), "admin_stats", { days: 1 });
-      onKey(value.trim());
+      const r = await adminCall<{ token: string }>(null, setup ? "admin_setup" : "admin_login", {
+        password,
+        pin,
+      });
+      onToken(r.token);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't sign in");
+      if (err instanceof AdminError && err.status === 409) void status.refetch();
     } finally {
       setBusy(false);
     }
@@ -86,28 +94,90 @@ function Login({ onKey }: { onKey: (k: string) => void }) {
         className="w-full max-w-sm space-y-4 rounded-xl border bg-background p-6"
       >
         <Logo />
-        <div>
-          <h1 className="text-[20px] font-extrabold">Admin center</h1>
-          <p className="text-[14px] text-muted-foreground">Enter your admin key.</p>
-        </div>
-        <Input
-          type="password"
-          autoComplete="current-password"
-          aria-label="Admin key"
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          className="h-11"
-        />
-        {error && <p className="text-[14px] text-destructive">{error}</p>}
-        <Button type="submit" className="h-11 w-full" disabled={busy}>
-          {busy ? "Checking…" : "Sign in"}
-        </Button>
+        {status.isPending ? (
+          <p className="text-muted-foreground">Loading…</p>
+        ) : status.isError ? (
+          <p className="text-destructive">{status.error.message}</p>
+        ) : (
+          <>
+            <div>
+              <h1 className="text-[20px] font-extrabold">
+                {setup ? "Create the admin account" : "Admin center"}
+              </h1>
+              <p className="text-[14px] text-muted-foreground">
+                {setup
+                  ? "There's no admin yet. The account you create now is the only one, and nobody else can make another."
+                  : "Sign in with your password and PIN."}
+              </p>
+            </div>
+            <label className="block space-y-1 text-[14px] font-semibold">
+              Password
+              <Input
+                type="password"
+                autoComplete={setup ? "new-password" : "current-password"}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="h-11"
+                required
+              />
+              {setup && (
+                <span className="block text-[12px] font-normal text-muted-foreground">
+                  At least 10 characters.
+                </span>
+              )}
+            </label>
+            {setup && (
+              <label className="block space-y-1 text-[14px] font-semibold">
+                Confirm password
+                <Input
+                  type="password"
+                  autoComplete="new-password"
+                  value={confirm}
+                  onChange={(e) => setConfirm(e.target.value)}
+                  className="h-11"
+                  required
+                />
+              </label>
+            )}
+            <label className="block space-y-1 text-[14px] font-semibold">
+              PIN
+              <Input
+                type="password"
+                inputMode="numeric"
+                autoComplete="off"
+                pattern="[0-9]*"
+                maxLength={8}
+                value={pin}
+                onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
+                className="h-11 tracking-[0.3em]"
+                required
+              />
+              {setup && (
+                <span className="block text-[12px] font-normal text-muted-foreground">
+                  4 to 8 digits.
+                </span>
+              )}
+            </label>
+            {error && <p className="text-[14px] text-destructive">{error}</p>}
+            <Button type="submit" className="h-11 w-full" disabled={busy}>
+              {busy ? "Please wait…" : setup ? "Create account" : "Sign in"}
+            </Button>
+          </>
+        )}
       </form>
     </div>
   );
 }
 
-function Dashboard({ adminKey, onSignOut }: { adminKey: string; onSignOut: () => void }) {
+function Dashboard({
+  adminKey,
+  onSignOut,
+  onToken,
+}: {
+  adminKey: string;
+  onSignOut: () => void;
+  onToken: (t: string) => void;
+}) {
   const [days, setDays] = useState(7);
   const qc = useQueryClient();
   const q = useQuery({
@@ -148,7 +218,15 @@ function Dashboard({ adminKey, onSignOut }: { adminKey: string; onSignOut: () =>
             <Button variant="ghost" size="icon" aria-label="Reload" onClick={reload}>
               <RefreshCw className={`size-4 ${q.isFetching ? "animate-spin" : ""}`} />
             </Button>
-            <Button variant="ghost" size="icon" aria-label="Sign out" onClick={onSignOut}>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Sign out"
+              onClick={() => {
+                adminCall(adminKey, "admin_logout").catch(() => {});
+                onSignOut();
+              }}
+            >
               <LogOut className="size-4" />
             </Button>
           </div>
@@ -171,6 +249,7 @@ function Dashboard({ adminKey, onSignOut }: { adminKey: string; onSignOut: () =>
                 <TabsTrigger value="money">Coins & sales</TabsTrigger>
                 <TabsTrigger value="rankings">Rankings</TabsTrigger>
                 <TabsTrigger value="limits">Limits</TabsTrigger>
+                <TabsTrigger value="account">Account</TabsTrigger>
               </TabsList>
               <TabsContent value="usage">
                 <DailyTable data={q.data} />
@@ -203,6 +282,9 @@ function Dashboard({ adminKey, onSignOut }: { adminKey: string; onSignOut: () =>
               </TabsContent>
               <TabsContent value="rankings">
                 <Rankings data={q.data} adminKey={adminKey} onDone={reload} />
+              </TabsContent>
+              <TabsContent value="account">
+                <Account adminKey={adminKey} onToken={onToken} />
               </TabsContent>
               <TabsContent value="limits">
                 <LimitsForm data={q.data} adminKey={adminKey} onSaved={reload} />
@@ -881,5 +963,96 @@ function LimitsForm({
         {msg && <span className="text-[14px]">{msg}</span>}
       </div>
     </div>
+  );
+}
+
+function Account({ adminKey, onToken }: { adminKey: string; onToken: (t: string) => void }) {
+  const [password, setPassword] = useState("");
+  const [pin, setPin] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [newPin, setNewPin] = useState("");
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setMsg(null);
+    try {
+      const r = await adminCall<{ token: string }>(adminKey, "admin_change", {
+        password,
+        pin,
+        newPassword,
+        newPin,
+      });
+      onToken(r.token);
+      setPassword("");
+      setPin("");
+      setNewPassword("");
+      setNewPin("");
+      setMsg("Saved. Every other signed-in browser was signed out.");
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : "Couldn't save");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const digits = (v: string) => v.replace(/\D/g, "").slice(0, 8);
+  return (
+    <Card title="Change password or PIN">
+      <form onSubmit={submit} className="grid max-w-xl gap-4 sm:grid-cols-2">
+        <label className="space-y-1 text-[14px] font-semibold">
+          Current password
+          <Input
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+          />
+        </label>
+        <label className="space-y-1 text-[14px] font-semibold">
+          Current PIN
+          <Input
+            type="password"
+            inputMode="numeric"
+            value={pin}
+            onChange={(e) => setPin(digits(e.target.value))}
+            required
+          />
+        </label>
+        <label className="space-y-1 text-[14px] font-semibold">
+          New password
+          <Input
+            type="password"
+            autoComplete="new-password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            placeholder="Leave blank to keep"
+          />
+        </label>
+        <label className="space-y-1 text-[14px] font-semibold">
+          New PIN
+          <Input
+            type="password"
+            inputMode="numeric"
+            value={newPin}
+            onChange={(e) => setNewPin(digits(e.target.value))}
+            placeholder="Leave blank to keep"
+          />
+        </label>
+        <div className="flex items-center gap-3 sm:col-span-2">
+          <Button type="submit" disabled={busy || (!newPassword && !newPin)}>
+            {busy ? "Saving…" : "Save"}
+          </Button>
+          {msg && <span className="text-[14px]">{msg}</span>}
+        </div>
+      </form>
+      <p className="mt-4 text-[13px] text-muted-foreground">
+        Five wrong tries lock sign-in for 15 minutes. If you lose both, delete the row in the
+        twitpic_admin table in Supabase and create the account again.
+      </p>
+    </Card>
   );
 }
