@@ -75,13 +75,21 @@ async function searchTwitter(
     u.searchParams.set("queryType", queryType);
     u.searchParams.set("cursor", cursor);
     let res: Response | null = null;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      res = await fetch(u, {
-        headers: { "X-API-Key": API_KEY },
-        signal: AbortSignal.timeout(20000),
-      });
-      if (res.status !== 503 && res.status !== 429) break;
-      await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+    // TwitterAPI.io answers 503 ("retry in a few seconds", not charged) or 429 under load.
+    for (let attempt = 0; attempt < 5; attempt++) {
+      if (attempt) await new Promise((r) => setTimeout(r, 1500 * 2 ** (attempt - 1)));
+      try {
+        res = await fetch(u, {
+          headers: { "X-API-Key": API_KEY },
+          signal: AbortSignal.timeout(20000),
+        });
+      } catch (e) {
+        res = null;
+        console.error("search fetch", e);
+        continue;
+      }
+      if (res.status !== 503 && res.status !== 429 && res.status < 500) break;
+      if (attempt < 4) await res.body?.cancel();
     }
     if (!res || !res.ok) {
       const msg = res ? `${res.status} ${(await res.text()).slice(0, 200)}` : "no response";
@@ -160,13 +168,20 @@ async function claim(key: string, staleMin: number): Promise<boolean> {
   return r.ok && ((await r.json()) as unknown[]).length > 0;
 }
 
-async function recordFetch(key: string, ids: string[], error: string | null) {
+/** After a failure the next request may retry this soon, instead of waiting the full refresh interval. */
+const RETRY_AFTER_ERROR_MIN = 1;
+
+async function recordFetch(key: string, ids: string[], error: string | null, refreshMin: number) {
+  // On error, backdate fetched_at so the window turns stale again in RETRY_AFTER_ERROR_MIN.
+  const retryAt = new Date(
+    Date.now() - Math.max(refreshMin - RETRY_AFTER_ERROR_MIN, 0) * 60_000,
+  ).toISOString();
   await db(`twitpic_fetches?fetch_key=eq.${encodeURIComponent(key)}`, {
     method: "PATCH",
     headers: { Prefer: "return=minimal" },
     body: JSON.stringify(
       error
-        ? { error }
+        ? { error, fetched_at: retryAt }
         : { tweet_ids: ids.slice(0, 300), fetched_at: new Date().toISOString(), error: null },
     ),
   });
@@ -182,10 +197,11 @@ async function refreshRange(range: Range): Promise<void> {
       key,
       videos.map((v) => v.id),
       null,
+      cfg.refreshMin,
     );
   } catch (e) {
     console.error("refresh", range, e);
-    await recordFetch(key, [], String(e).slice(0, 300));
+    await recordFetch(key, [], String(e).slice(0, 300), cfg.refreshMin);
   }
 }
 
