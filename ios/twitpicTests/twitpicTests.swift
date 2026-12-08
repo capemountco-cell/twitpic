@@ -200,11 +200,11 @@ final class PreviewPickerTests: XCTestCase {
         XCTAssertNil(PreviewPicker.pick(frames: [:], viewport: screen))
     }
 
-    func testSoundOnOpenDefaultsToOn() {
+    func testSoundOnOpenDefaultsToOff() {
         let defaults = UserDefaults(suiteName: "twitpic.tests.\(UUID().uuidString)")!
-        XCTAssertTrue(Settings.soundOnOpen(defaults))
-        defaults.set(false, forKey: Settings.soundOnOpenKey)
         XCTAssertFalse(Settings.soundOnOpen(defaults))
+        defaults.set(true, forKey: Settings.soundOnOpenKey)
+        XCTAssertTrue(Settings.soundOnOpen(defaults))
     }
 }
 

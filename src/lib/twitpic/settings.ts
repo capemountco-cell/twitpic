@@ -8,7 +8,7 @@ export type Settings = {
   soundOnOpen: boolean;
 };
 
-export const DEFAULT_SETTINGS: Settings = { autoplayPreviews: true, soundOnOpen: true };
+export const DEFAULT_SETTINGS: Settings = { autoplayPreviews: true, soundOnOpen: false };
 const KEY = "twitpic.settings.v1";
 
 export function parseSettings(raw: string | null): Settings {

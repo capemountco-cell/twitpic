@@ -179,7 +179,7 @@ private struct PlayerPage: View {
             if active {
                 if player == nil {
                     let p = AVPlayer(url: video.video.url)
-                    // "Sound on when opening a video" (default on); the player's own control can still mute.
+                    // "Sound on when opening a video" (default off); the player's own control can still mute.
                     p.isMuted = !Settings.soundOnOpen()
                     player = p
                 }

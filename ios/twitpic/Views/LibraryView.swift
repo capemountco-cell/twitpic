@@ -62,7 +62,7 @@ struct LibraryView: View {
 struct SettingsView: View {
     @AppStorage(Settings.showSensitiveKey) private var showSensitive = false
     @AppStorage(Settings.autoplayPreviewsKey) private var autoplayPreviews = true
-    @AppStorage(Settings.soundOnOpenKey) private var soundOnOpen = true
+    @AppStorage(Settings.soundOnOpenKey) private var soundOnOpen = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @State private var cleared = false
