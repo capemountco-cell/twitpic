@@ -152,31 +152,55 @@ struct PaidRefreshButton: View {
         TimelineView(.periodic(from: .now, by: 15)) { context in
             let cooling = refreshedAt.map { context.date.timeIntervalSince($0) < Double(store.cooldownMin * 60) } ?? false
             Button(action: tap) {
-                HStack(spacing: 5) {
-                    if working {
-                        ProgressView().controlSize(.small).tint(dark ? Color.white : nil)
-                    } else {
-                        Image(systemName: cooling ? "checkmark" : "arrow.clockwise")
+                if dark {
+                    HStack(spacing: 5) {
+                        if working {
+                            ProgressView().controlSize(.small).tint(.white)
+                        } else {
+                            Image(systemName: cooling ? "checkmark" : "arrow.clockwise")
+                        }
+                        if cooling {
+                            Text("New")
+                        } else {
+                            CoinIcon(size: 13)
+                            Text("\(store.costs.refresh)").monospacedDigit()
+                        }
                     }
-                    if cooling {
-                        Text(dark ? "New" : "Just updated")
-                    } else {
-                        if !dark { Text("Refresh") }
-                        CoinIcon(size: 13)
-                        Text("\(store.costs.refresh)").monospacedDigit()
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44)
+                    .background(.black.opacity(0.35), in: Capsule())
+                    .contentShape(Capsule())
+                    .opacity(cooling ? 0.6 : 1)
+                } else {
+                    // "Updated 1h ago": a green dot right after an update, a refresh arrow when a paid refresh is possible.
+                    HStack(spacing: 8) {
+                        if working {
+                            ProgressView().controlSize(.small)
+                        } else if cooling {
+                            Circle().fill(Color.green).frame(width: 8, height: 8)
+                        }
+                        Text(Self.updatedText(refreshedAt, now: context.date))
+                            .foregroundStyle(.secondary)
+                        if !cooling && !working {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(.primary)
+                        }
                     }
+                    .font(.system(size: 14, weight: .semibold))
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
+                    .background(Color(.secondarySystemFill), in: Capsule())
+                    .contentShape(Capsule())
                 }
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(dark ? Color.white : Color.primary)
-                .padding(.horizontal, 12)
-                .frame(minHeight: dark ? 44 : 34)
-                .background(dark ? AnyShapeStyle(.black.opacity(0.35)) : AnyShapeStyle(Color(.secondarySystemFill)), in: Capsule())
-                .contentShape(Capsule())
-                .opacity(cooling ? 0.6 : 1)
             }
             .buttonStyle(.plain)
             .disabled(working || cooling)
-            .accessibilityLabel(cooling ? "Ranking just updated" : "Refresh ranking now for \(store.costs.refresh) coins")
+            .accessibilityLabel(cooling
+                ? "Ranking just updated"
+                : "\(Self.updatedText(refreshedAt, now: context.date)). Refresh now for \(store.costs.refresh) coins")
         }
         .confirmationDialog("Refresh this ranking now?", isPresented: $confirm, titleVisibility: .visible) {
             Button("Refresh for \(store.costs.refresh) coins") { Task { await run() } }
@@ -186,6 +210,12 @@ struct PaidRefreshButton: View {
         .alert(message ?? "", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("OK", role: .cancel) {}
         }
+    }
+
+    static func updatedText(_ refreshedAt: Date?, now: Date) -> String {
+        guard let refreshedAt else { return "Refresh" }
+        let ago = Format.timeAgo(refreshedAt, now: now)
+        return ago == "now" ? "Updated just now" : "Updated \(ago) ago"
     }
 
     private func tap() {

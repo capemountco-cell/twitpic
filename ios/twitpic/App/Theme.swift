@@ -38,6 +38,8 @@ enum Settings {
     static let showSensitiveKey = "showSensitive"
     /// With sensitive videos on: show only those (X's "possibly sensitive" posts) and nothing else.
     static let sensitiveOnlyKey = "sensitiveOnly"
+    /// Rankings show only vertical (portrait) videos.
+    static let tallOnlyKey = "tallOnly"
 
     static func contentFilter(showSensitive: Bool, sensitiveOnly: Bool) -> ContentFilter {
         showSensitive ? (sensitiveOnly ? .only : .all) : .safe

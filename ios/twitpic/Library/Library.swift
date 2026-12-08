@@ -105,6 +105,20 @@ enum Library {
         }
     }
 
+    /// One "Like": keeps the video in the Like tab and counts as this install's xvideo vote.
+    static func toggleLike(_ video: Video, in context: ModelContext, api: APIClient = .shared) {
+        let id = video.id
+        let liked = toggleSave(video, in: context)
+        var d = FetchDescriptor<VotedVideo>(predicate: #Predicate { $0.videoID == id })
+        d.fetchLimit = 1
+        let voted = ((try? context.fetchCount(d)) ?? 0) > 0
+        if voted != liked {
+            toggleVote(id, currentlyVoted: voted, in: context, api: api)
+        } else {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+    }
+
     static func clearHistory(in context: ModelContext) {
         try? context.delete(model: WatchedVideo.self)
         try? context.save()

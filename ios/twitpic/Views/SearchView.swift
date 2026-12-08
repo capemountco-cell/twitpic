@@ -1,12 +1,22 @@
 import SwiftUI
 
+/// A search typed in the bottom bar. A new id runs it again, even for the same words.
+struct SearchRequest: Equatable {
+    let id = UUID()
+    let text: String
+}
+
+/// Search results and suggestions. The search field itself lives in the bottom bar (RootView).
 struct SearchView: View {
-    @State private var query = ""
+    @Binding var query: String
+    let request: SearchRequest?
     @State private var submitted = ""
     @State private var results: [Video] = []
     @State private var isSearching = false
     @State private var error: String?
     @State private var player: PlayerTarget?
+    /// True while this tab is hidden behind another one.
+    @Environment(\.previewsPaused) private var tabHidden
     /// Results already paid for this session, so going back to a search doesn't cost again.
     @State private var cache: [String: [Video]] = [:]
     private let coins = CoinStore.shared
@@ -46,12 +56,12 @@ struct SearchView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { CoinBadge() }
             }
-            .searchable(text: $query, prompt: "Search videos on X")
-            .onSubmit(of: .search) { run(query) }
+            .scrollDismissesKeyboard(.immediately)
+            .onChange(of: request) { _, r in if let r { run(r.text) } }
             .onChange(of: query) { _, q in
                 if q.isEmpty { submitted = ""; results = []; error = nil }
             }
-            .environment(\.previewsPaused, player != nil)
+            .environment(\.previewsPaused, tabHidden || player != nil)
             .fullScreenCover(item: $player) { PlayerScreen(videos: $0.videos, startIndex: $0.index) }
         }
     }

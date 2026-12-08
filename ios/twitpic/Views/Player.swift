@@ -53,47 +53,66 @@ struct PlayerLayerView: UIViewRepresentable {
     }
 }
 
-/// Save / Share / Open in X.
-struct VideoActionsRow: View {
+/// Like (one big button: it keeps the video in the Like tab) and Share.
+struct PostActions: View {
     let video: Video
-    var dark = false
     @Environment(\.modelContext) private var context
-    @Environment(\.openURL) private var openURL
-    @Query private var saved: [SavedVideo]
+    @Query private var liked: [SavedVideo]
 
-    init(video: Video, dark: Bool = false) {
+    init(video: Video) {
         self.video = video
-        self.dark = dark
         let id = video.id
-        _saved = Query(filter: #Predicate<SavedVideo> { $0.videoID == id })
+        _liked = Query(filter: #Predicate<SavedVideo> { $0.videoID == id })
     }
 
     var body: some View {
-        let isSaved = !saved.isEmpty
-        HStack(spacing: 8) {
+        let isLiked = !liked.isEmpty
+        HStack(spacing: 10) {
             Button {
-                Library.toggleSave(video, in: context)
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                Library.toggleLike(video, in: context)
             } label: {
-                Label(isSaved ? "Saved" : "Save", systemImage: isSaved ? "bookmark.fill" : "bookmark")
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                HStack(spacing: 8) {
+                    Image(systemName: isLiked ? "heart.fill" : "heart")
+                    Text(isLiked ? "Liked" : "Like")
+                    Text(Format.compact(video.stats.likes))
+                        .fontWeight(.medium)
+                        .opacity(0.8)
+                        .monospacedDigit()
+                }
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(isLiked ? Color.white : Color.black)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(isLiked ? Theme.like : Color.white, in: Capsule())
+                .contentShape(Capsule())
             }
-            .tint(isSaved ? Theme.accent : (dark ? .white : .primary))
+            .buttonStyle(.plain)
+            .accessibilityLabel(isLiked ? "Liked. \(Format.compact(video.stats.likes)) likes on X" : "Like. \(Format.compact(video.stats.likes)) likes on X")
+            .accessibilityAddTraits(isLiked ? .isSelected : [])
+
             ShareLink(item: video.url, subject: Text(video.author.name), message: Text(String(video.text.prefix(120)))) {
-                Label("Share", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity, minHeight: 44)
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 48, height: 48)
+                    .background(.white.opacity(0.16), in: Circle())
             }
-            .tint(dark ? .white : .primary)
-            Button {
-                openURL(video.url)
-            } label: {
-                Label("On X", systemImage: "arrow.up.right.square").frame(maxWidth: .infinity, minHeight: 44)
-            }
-            .tint(dark ? .white : .primary)
+            .accessibilityLabel("Share")
         }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.capsule)
-        .font(.system(size: 14, weight: .semibold))
-        .lineLimit(1)
+    }
+}
+
+/// X's numbers as one quiet line: they're not things you can do in xvideo, so they aren't buttons.
+struct StatsLine: View {
+    let video: Video
+
+    var body: some View {
+        let s = video.stats
+        let parts = (s.views > 0 ? ["\(Format.compact(s.views)) views"] : [])
+            + ["\(Format.compact(s.retweets)) reposts", "\(Format.compact(s.replies)) replies"]
+        Text(parts.joined(separator: " · "))
+            .font(.system(size: 14).monospacedDigit())
+            .foregroundStyle(.white.opacity(0.7))
+            .lineLimit(1)
     }
 }
 
@@ -262,6 +281,24 @@ private struct PlayerPage: View {
     @State private var looper: LoopingPlayer?
     @StateObject private var clock = PlaybackClock()
     @State private var scrubbing: Double?
+    @State private var rate: Float = 1
+    @State private var captionExpanded = false
+    @State private var burst = false
+    @Query private var liked: [SavedVideo]
+    @Environment(\.modelContext) private var context
+    @Environment(\.openURL) private var openURL
+
+    init(video: Video, isActive: Bool, insets: EdgeInsets, showChrome: Binding<Bool>) {
+        self.video = video
+        self.isActive = isActive
+        self.insets = insets
+        _showChrome = showChrome
+        let id = video.id
+        _liked = Query(filter: #Predicate<SavedVideo> { $0.videoID == id })
+    }
+
+    /// Tall videos fill the screen; wide ones are shown whole.
+    private var gravity: AVLayerVideoGravity { video.video.aspectRatio <= 0.62 ? .resizeAspectFill : .resizeAspect }
     /// Off until the viewer turns sound on; the choice carries over to the next videos.
     @AppStorage(Settings.soundOnOpenKey) private var soundOn = false
 
@@ -269,15 +306,17 @@ private struct PlayerPage: View {
         ZStack {
             Color.black
             if let looper {
-                PlayerLayerView(player: looper.player)
+                PlayerLayerView(player: looper.player, gravity: gravity)
             } else {
                 AsyncImage(url: video.video.poster) { $0.resizable().scaledToFit() } placeholder: { ProgressView().tint(.white) }
             }
 
-            // The whole screen is the tap target that shows and hides everything else.
+            // The whole screen is the tap target: one tap shows and hides everything else, two taps like.
             Color.clear
                 .contentShape(Rectangle())
+                .onTapGesture(count: 2) { doubleTapLike() }
                 .onTapGesture { withAnimation(.easeInOut(duration: 0.2)) { showChrome.toggle() } }
+                .accessibilityAction(named: liked.isEmpty ? "Like" : "Unlike") { Library.toggleLike(video, in: context) }
                 .accessibilityElement()
                 .accessibilityLabel("Video by \(video.author.name)")
                 .accessibilityHint(showChrome ? "Double-tap to hide the details" : "Double-tap to show the details and controls")
@@ -286,6 +325,15 @@ private struct PlayerPage: View {
             if showChrome {
                 chrome.transition(.opacity)
             }
+
+            Image(systemName: "heart.fill")
+                .font(.system(size: 96))
+                .foregroundStyle(Theme.like)
+                .shadow(color: .black.opacity(0.3), radius: 12)
+                .scaleEffect(burst ? 1 : 0.4)
+                .opacity(burst ? 1 : 0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
         .ignoresSafeArea()
         .onChange(of: isActive, initial: true) { _, active in
@@ -294,6 +342,7 @@ private struct PlayerPage: View {
                     let l = LoopingPlayer(url: video.video.url)
                     // "Sound on when opening a video" (default off); the speaker button changes it.
                     l.player.isMuted = !soundOn
+                    l.player.defaultRate = rate
                     looper = l
                     clock.attach(l.player)
                 }
@@ -344,16 +393,35 @@ private struct PlayerPage: View {
                 Spacer(minLength: 0)
 
                 VStack(alignment: .leading, spacing: 12) {
-                    scrubBar
-                    AuthorRow(video: video, dark: true)
-                    if !video.text.isEmpty {
-                        Text(video.text)
-                            .font(.system(size: 15))
-                            .lineLimit(4)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 10) {
+                        scrubBar
+                        speedButton
                     }
-                    StatsRow(video: video, dark: true)
-                    VideoActionsRow(video: video, dark: true)
+                    HStack(spacing: 12) {
+                        AuthorRow(video: video, dark: true)
+                        Spacer(minLength: 0)
+                        Button { openURL(video.url) } label: {
+                            Image(systemName: "arrow.up.right.square")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 44, height: 44)
+                                .background(.white.opacity(0.16), in: Circle())
+                        }
+                        .accessibilityLabel("Open on X")
+                    }
+                    if !video.text.isEmpty {
+                        Button { withAnimation(.easeOut(duration: 0.2)) { captionExpanded.toggle() } } label: {
+                            Text(video.text)
+                                .font(.system(size: 15))
+                                .multilineTextAlignment(.leading)
+                                .lineLimit(captionExpanded ? 10 : 2)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint(captionExpanded ? "Shows less" : "Shows the whole post")
+                    }
+                    StatsLine(video: video)
+                    PostActions(video: video)
                 }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 16)
@@ -406,6 +474,37 @@ private struct PlayerPage: View {
         }
         .font(.system(size: 13, weight: .medium).monospacedDigit())
         .foregroundStyle(.white.opacity(0.85))
+    }
+
+    /// 1× → 1.5× → 2× → 0.5× → 1×.
+    private var speedButton: some View {
+        Button {
+            let steps: [Float] = [1, 1.5, 2, 0.5]
+            rate = steps[((steps.firstIndex(of: rate) ?? 0) + 1) % steps.count]
+            guard let p = looper?.player else { return }
+            p.defaultRate = rate
+            if clock.isPlaying { p.rate = rate }
+        } label: {
+            Text(rate == 1.5 ? "1.5×" : rate == 0.5 ? "0.5×" : "\(Int(rate))×")
+                .font(.system(size: 13, weight: .bold).monospacedDigit())
+                .foregroundStyle(.white)
+                .frame(minWidth: 44, minHeight: 32)
+                .background(.white.opacity(0.16), in: Capsule())
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Playback speed \(rate == 1 ? "normal" : "\(rate) times")")
+    }
+
+    /// Double-tap: likes the video (never unlikes it) and pops a heart.
+    private func doubleTapLike() {
+        if liked.isEmpty { Library.toggleLike(video, in: context) }
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.55)) { burst = true }
+        Task {
+            try? await Task.sleep(for: .milliseconds(650))
+            withAnimation(.easeOut(duration: 0.25)) { burst = false }
+        }
     }
 
     private func skip(_ seconds: Double) {

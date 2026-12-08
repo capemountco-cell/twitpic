@@ -61,9 +61,12 @@ struct PlayerTarget: Identifiable {
 struct RankingView: View {
     @State private var model = RankingModel()
     @State private var player: PlayerTarget?
+    /// True while this tab is hidden behind another one.
+    @Environment(\.previewsPaused) private var tabHidden
     @State private var showSettings = false
     @AppStorage(Settings.showSensitiveKey) private var showSensitive = false
     @AppStorage(Settings.sensitiveOnlyKey) private var sensitiveOnly = false
+    @AppStorage(Settings.tallOnlyKey) private var tallOnly = false
     private var filter: ContentFilter { Settings.contentFilter(showSensitive: showSensitive, sensitiveOnly: sensitiveOnly) }
 
     var body: some View {
@@ -71,29 +74,21 @@ struct RankingView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     header
-                    VStack(alignment: .leading, spacing: 4) {
-                        ChipPicker(options: TimeRange.allCases, selection: $model.range, label: \.label)
-                        ChipPicker(options: SortOrder.allCases, selection: $model.sort, label: \.label, filled: false)
-                    }
-                    .padding(.vertical, 8)
-                    Divider()
                     content.padding(16)
                 }
             }
             .refreshable { await model.load(filter: filter, force: true) }
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { BrandMark() }
-                ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 4) {
-                        CoinBadge()
-                        Button { showSettings = true } label: { Image(systemName: "gearshape") }
-                            .accessibilityLabel("Settings")
-                    }
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { showSettings = true } label: { Image(systemName: "gearshape") }
+                        .accessibilityLabel("Settings")
                 }
+                ToolbarItem(placement: .principal) { BrandMark() }
+                ToolbarItem(placement: .topBarTrailing) { CoinBadge() }
             }
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $showSettings) { SettingsView() }
-            .environment(\.previewsPaused, player != nil)
+            .environment(\.previewsPaused, tabHidden || player != nil)
             .fullScreenCover(item: $player) { target in
                 PlayerScreen(videos: target.videos, startIndex: target.index)
             }
@@ -111,15 +106,45 @@ struct RankingView: View {
         }
     }
 
+    /// The time range, then when it was last updated (tap to refresh for coins) and the sort menu.
     private var header: some View {
-        HStack {
-            Spacer(minLength: 0)
-            PaidRefreshButton(range: model.range, refreshedAt: model.refreshedAt) {
-                await model.load(filter: filter, force: true)
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("Time range", selection: $model.range) {
+                ForEach(TimeRange.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .controlSize(.large)
+            HStack(spacing: 12) {
+                PaidRefreshButton(range: model.range, refreshedAt: model.refreshedAt) {
+                    await model.load(filter: filter, force: true)
+                }
+                Spacer(minLength: 0)
+                Menu {
+                    Picker("Sort by", selection: $model.sort) {
+                        ForEach(SortOrder.menuCases) { Text($0.label).tag($0) }
+                    }
+                    Toggle(isOn: $tallOnly) { Label("Tall videos only", systemImage: "rectangle.portrait") }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: tallOnly ? "rectangle.portrait.fill" : "line.3.horizontal.decrease")
+                        Text(model.sort.label)
+                        Image(systemName: "chevron.down").font(.system(size: 12, weight: .bold))
+                    }
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.primary)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Sort by \(model.sort.label)\(tallOnly ? ", tall videos only" : "")")
             }
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
+    }
+
+    /// The ranking as shown: with "Tall videos only" on, just the portrait videos.
+    private var shown: [Video] {
+        tallOnly ? model.videos.filter { $0.video.aspectRatio < 0.9 } : model.videos
     }
 
     @ViewBuilder private var content: some View {
@@ -141,8 +166,17 @@ struct RankingView: View {
                 Task { await model.load(filter: filter, force: true) }
             }
         } else {
-            VideoGrid(videos: model.videos, showRank: model.sort.showsRank) { index in
-                player = PlayerTarget(videos: model.videos, index: index)
+            let list = shown
+            if list.isEmpty {
+                StatusView(
+                    title: "No tall videos here yet",
+                    message: "None of the videos loaded so far are vertical. Try another time range, or turn off Tall videos only.",
+                    systemImage: "rectangle.portrait",
+                    actionTitle: "Show all videos"
+                ) { tallOnly = false }
+            }
+            VideoGrid(videos: list, showRank: model.sort.showsRank) { index in
+                player = PlayerTarget(videos: list, index: index)
             }
             if model.nextOffset != nil {
                 ProgressView()
@@ -153,18 +187,14 @@ struct RankingView: View {
     }
 }
 
+/// The "xvideo" wordmark, centered in the top bar.
 struct BrandMark: View {
+    var dark = false
+
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "play.fill")
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: 26, height: 26)
-                .background(Theme.accent, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            (Text("x").foregroundStyle(.primary) + Text("video").foregroundStyle(Theme.accent))
-                .font(.system(size: 20, weight: .heavy))
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("xvideo")
+        (Text("x").foregroundStyle(dark ? Color.white : Color.primary) + Text("video").foregroundStyle(Theme.accent))
+            .font(.system(size: 22, weight: .heavy))
+            .accessibilityLabel("xvideo")
+            .accessibilityAddTraits(.isHeader)
     }
 }

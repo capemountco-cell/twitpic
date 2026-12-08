@@ -1,14 +1,17 @@
 import SwiftData
 import SwiftUI
 
+/// The Like tab: videos you liked (kept on this iPhone) and the ones you watched.
 struct LibraryView: View {
     enum Section: String, CaseIterable, Identifiable {
-        case saved = "Saved", history = "History"
+        case saved = "Liked", history = "Watched"
         var id: String { rawValue }
     }
 
     @State private var section: Section = .saved
     @State private var player: PlayerTarget?
+    /// True while this tab is hidden behind another one.
+    @Environment(\.previewsPaused) private var tabHidden
     @State private var confirmClear = false
     @Query(sort: \SavedVideo.savedAt, order: .reverse) private var saved: [SavedVideo]
     @Query(sort: \WatchedVideo.watchedAt, order: .reverse) private var history: [WatchedVideo]
@@ -22,20 +25,20 @@ struct LibraryView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Picker("Library", selection: $section) {
-                        Text(saved.isEmpty ? "Saved" : "Saved · \(saved.count)").tag(Section.saved)
-                        Text("History").tag(Section.history)
+                    Picker("Like", selection: $section) {
+                        Text(saved.isEmpty ? "Liked" : "Liked · \(saved.count)").tag(Section.saved)
+                        Text("Watched").tag(Section.history)
                     }
                     .pickerStyle(.segmented)
                     .controlSize(.large)
 
                     if videos.isEmpty {
                         StatusView(
-                            title: section == .saved ? "Nothing saved yet" : "No history yet",
+                            title: section == .saved ? "Nothing liked yet" : "Nothing watched yet",
                             message: section == .saved
-                                ? "Tap Save on any video to keep it here. Saved videos stay on this iPhone."
+                                ? "Tap the heart on any video to keep it here. Liked videos stay on this iPhone."
                                 : "Videos you watch show up here.",
-                            systemImage: section == .saved ? "bookmark" : "clock"
+                            systemImage: section == .saved ? "heart" : "clock"
                         )
                         .padding(.top, 40)
                     } else {
@@ -44,7 +47,7 @@ struct LibraryView: View {
                 }
                 .padding(16)
             }
-            .navigationTitle("Library")
+            .navigationTitle("Like")
             .toolbar {
                 if section == .history && !history.isEmpty {
                     Button("Clear", role: .destructive) { confirmClear = true }
@@ -53,7 +56,7 @@ struct LibraryView: View {
             .confirmationDialog("Clear watch history?", isPresented: $confirmClear, titleVisibility: .visible) {
                 Button("Clear History", role: .destructive) { Library.clearHistory(in: context) }
             }
-            .environment(\.previewsPaused, player != nil)
+            .environment(\.previewsPaused, tabHidden || player != nil)
             .fullScreenCover(item: $player) { PlayerScreen(videos: $0.videos, startIndex: $0.index) }
         }
     }
@@ -79,7 +82,7 @@ struct SettingsView: View {
                     }
                     Toggle(isOn: $soundOnOpen) {
                         Text("Sound on when opening a video")
-                        Text("Off: videos start muted with a “Tap for sound” button. Tapping it, or the speaker button, changes this setting.")
+                        Text("Off: videos start muted. The speaker button changes this setting.")
                     }
                 } header: {
                     Text("Playback")

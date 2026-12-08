@@ -11,7 +11,7 @@ struct VideoTile: View {
     var onOpen: () -> Void = {}
 
     @Environment(\.modelContext) private var context
-    @Query private var voted: [VotedVideo]
+    @Query private var liked: [SavedVideo]
 
     init(video: Video, rank: Int? = nil, previewing: Bool = false, onOpen: @escaping () -> Void = {}) {
         self.video = video
@@ -19,13 +19,13 @@ struct VideoTile: View {
         self.previewing = previewing
         self.onOpen = onOpen
         let id = video.id
-        _voted = Query(filter: #Predicate<VotedVideo> { $0.videoID == id })
+        _liked = Query(filter: #Predicate<SavedVideo> { $0.videoID == id })
     }
 
     static let glass = Color(white: 0.27).opacity(0.6)
 
     var body: some View {
-        let isVoted = !voted.isEmpty
+        let isLiked = !liked.isEmpty
         Color(.secondarySystemBackground)
             .aspectRatio(9.0 / 16.0, contentMode: .fit)
             .overlay {
@@ -62,20 +62,19 @@ struct VideoTile: View {
             }
             .overlay(alignment: .bottomTrailing) {
                 Button {
-                    Library.toggleVote(video.id, currentlyVoted: isVoted, in: context)
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    Library.toggleLike(video, in: context)
                 } label: {
-                    Image(systemName: isVoted ? "heart.fill" : "heart")
+                    Image(systemName: isLiked ? "heart.fill" : "heart")
                         .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(isVoted ? Theme.like : .white)
+                        .foregroundStyle(isLiked ? Theme.like : .white)
                         .frame(width: 36, height: 36)
                         .background(Self.glass, in: Circle())
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                         .padding(2)
                 }
-                .accessibilityLabel(isVoted ? "Unlike" : "Like")
-                .accessibilityAddTraits(isVoted ? .isSelected : [])
+                .accessibilityLabel(isLiked ? "Unlike" : "Like")
+                .accessibilityAddTraits(isLiked ? .isSelected : [])
             }
             .buttonStyle(.plain)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))

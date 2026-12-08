@@ -135,30 +135,23 @@ struct LiveFeedView: View {
     }
 
     private var topBar: some View {
-        HStack {
-            HStack(spacing: 6) {
-                (Text("x").foregroundStyle(.white) + Text("video").foregroundStyle(Theme.accent))
-                    .font(.system(size: 20, weight: .heavy))
-                Text("LIVE")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(Theme.like, in: RoundedRectangle(cornerRadius: 4))
+        ZStack {
+            BrandMark(dark: true)
+                .shadow(radius: 4)
+            HStack {
+                Button { soundOn.toggle() } label: {
+                    Image(systemName: soundOn ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                        .font(.system(size: 17))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(.black.opacity(0.35), in: Circle())
+                }
+                .accessibilityLabel(soundOn ? "Mute" : "Unmute")
+                Spacer()
+                PaidRefreshButton(range: .live, refreshedAt: model.refreshedAt, dark: true) {
+                    await model.refresh(filter: filter)
+                }
             }
-            .shadow(radius: 4)
-            Spacer()
-            PaidRefreshButton(range: .live, refreshedAt: model.refreshedAt, dark: true) {
-                await model.refresh(filter: filter)
-            }
-            CoinBadge(dark: true)
-            Button { soundOn.toggle() } label: {
-                Image(systemName: soundOn ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                    .font(.system(size: 17))
-                    .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
-                    .background(.black.opacity(0.35), in: Circle())
-            }
-            .accessibilityLabel(soundOn ? "Mute" : "Unmute")
         }
         .padding(.horizontal, 16)
     }
@@ -253,32 +246,23 @@ private struct SideActions: View {
     let video: Video
     @Environment(\.modelContext) private var context
     @Environment(\.openURL) private var openURL
-    @Query private var saved: [SavedVideo]
-    @Query private var voted: [VotedVideo]
+    @Query private var liked: [SavedVideo]
 
     init(video: Video) {
         self.video = video
         let id = video.id
-        _saved = Query(filter: #Predicate<SavedVideo> { $0.videoID == id })
-        _voted = Query(filter: #Predicate<VotedVideo> { $0.videoID == id })
+        _liked = Query(filter: #Predicate<SavedVideo> { $0.videoID == id })
     }
 
     var body: some View {
-        let isSaved = !saved.isEmpty
-        let isVoted = !voted.isEmpty
+        let isLiked = !liked.isEmpty
         VStack(spacing: 16) {
             Button {
-                Library.toggleVote(video.id, currentlyVoted: isVoted, in: context)
+                Library.toggleLike(video, in: context)
             } label: {
-                item(isVoted ? "heart.fill" : "heart", isVoted ? "Liked" : Format.compact(video.stats.likes), tint: isVoted ? Theme.like : .white)
+                item(isLiked ? "heart.fill" : "heart", Format.compact(video.stats.likes), tint: isLiked ? Theme.like : .white)
             }
-            .accessibilityLabel(isVoted ? "Unlike" : "Like")
-            Button {
-                Library.toggleSave(video, in: context)
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            } label: {
-                item(isSaved ? "bookmark.fill" : "bookmark", isSaved ? "Saved" : "Save", tint: isSaved ? Theme.accent : .white)
-            }
+            .accessibilityLabel(isLiked ? "Unlike" : "Like")
             ShareLink(item: video.url) { item("square.and.arrow.up", "Share") }
             Button { openURL(video.url) } label: { item("arrow.up.right.square", "X") }
                 .accessibilityLabel("Open on X")
