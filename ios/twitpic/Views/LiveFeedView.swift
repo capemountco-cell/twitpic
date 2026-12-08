@@ -9,6 +9,7 @@ final class LiveFeedModel {
     private(set) var newCount = 0
     private(set) var isLoading = false
     private(set) var sourceOffline = false
+    private(set) var refreshedAt: Date?
     private(set) var error: String?
     let api: APIClient
 
@@ -25,6 +26,7 @@ final class LiveFeedModel {
                 incoming += (try? await api.feed(range: .day, sort: .trending, limit: 60, safe: safe).videos) ?? []
             }
             sourceOffline = live.error != nil
+            refreshedAt = live.refreshedAt
             let merged = FeedMerge.merge(videos, incoming)
             if !videos.isEmpty { newCount += merged.added }
             videos = merged.list
@@ -77,7 +79,7 @@ struct LiveFeedView: View {
         .task(id: showSensitive) {
             await model.refresh(safe: !showSensitive)
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(60))
+                try? await Task.sleep(for: .seconds(120))
                 if Task.isCancelled { break }
                 await model.refresh(safe: !showSensitive)
             }
@@ -139,6 +141,10 @@ struct LiveFeedView: View {
             }
             .shadow(radius: 4)
             Spacer()
+            PaidRefreshButton(range: .live, refreshedAt: model.refreshedAt, dark: true) {
+                await model.refresh(safe: !showSensitive)
+            }
+            CoinBadge(dark: true)
             Button { muted.toggle() } label: {
                 Image(systemName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                     .font(.system(size: 17))

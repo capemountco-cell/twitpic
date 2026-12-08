@@ -97,10 +97,9 @@ final class APIClientTests: XCTestCase {
         XCTAssertTrue(unsafe.absoluteString.contains("safe=0"))
     }
 
-    func testSearchURLTrimsLongQueries() {
-        let url = APIClient().searchURL(String(repeating: "a", count: 300))
-        let q = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "q" }!.value!
-        XCTAssertEqual(q.count, 100)
+    func testActionURL() {
+        let url = APIClient().actionURL("wallet")
+        XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems, [URLQueryItem(name: "action", value: "wallet")])
     }
 
     func testRangeAndSortLabels() {
@@ -206,5 +205,52 @@ final class PreviewPickerTests: XCTestCase {
         XCTAssertTrue(Settings.soundOnOpen(defaults))
         defaults.set(false, forKey: Settings.soundOnOpenKey)
         XCTAssertFalse(Settings.soundOnOpen(defaults))
+    }
+}
+
+final class CoinTests: XCTestCase {
+    func testDecodesWallet() throws {
+        let json = """
+        {"balance":12,"freeSearchesLeft":99,"costs":{"search":1,"refresh":2},
+         "packs":[{"id":"small","coins":50,"cents":99},{"id":"large","coins":300,"cents":499}],
+         "refreshCooldownMin":5,"payments":true}
+        """
+        let w = try JSON.decoder.decode(Wallet.self, from: Data(json.utf8))
+        XCTAssertEqual(w.balance, 12)
+        XCTAssertEqual(w.freeSearchesLeft, 99)
+        XCTAssertEqual(w.costs.refresh, 2)
+        XCTAssertEqual(w.packs.map(\.price), ["$0.99", "$4.99"])
+    }
+
+    func testDecodesSearchResultWithCoins() throws {
+        let json = #"{"query":"cats","videos":[],"balance":0,"free":true,"freeSearchesLeft":42}"#
+        let r = try JSON.decoder.decode(SearchResult.self, from: Data(json.utf8))
+        XCTAssertEqual(r.free, true)
+        XCTAssertEqual(r.freeSearchesLeft, 42)
+        // Older payloads without coin fields still decode.
+        let old = try JSON.decoder.decode(SearchResult.self, from: Data(#"{"query":"x","videos":[]}"#.utf8))
+        XCTAssertNil(old.balance)
+    }
+
+    func testErrorMapping() {
+        let coins = Data(#"{"error":"Not enough coins","code":"coins","balance":1,"cost":2}"#.utf8)
+        XCTAssertEqual(APIClient.error(status: 402, data: coins), .notEnoughCoins(balance: 1, cost: 2))
+        let cooldown = Data(#"{"error":"This ranking was just updated.","code":"cooldown"}"#.utf8)
+        XCTAssertEqual(APIClient.error(status: 409, data: cooldown), .cooldown("This ranking was just updated."))
+        XCTAssertEqual(APIClient.error(status: 503, data: Data(#"{"error":"Busy","code":"budget"}"#.utf8)), .server("Busy"))
+        XCTAssertEqual(APIClient.error(status: 500, data: Data("oops".utf8)), .status(500))
+    }
+
+    func testCheckoutCallback() {
+        XCTAssertEqual(CoinStore.sessionID(from: URL(string: "twitpic://coins?session_id=cs_live_abcdefghij123")!), "cs_live_abcdefghij123")
+        XCTAssertNil(CoinStore.sessionID(from: URL(string: "twitpic://coins?cancel=1")!))
+        XCTAssertNil(CoinStore.sessionID(from: URL(string: "twitpic://coins?session_id=nope")!))
+    }
+
+    func testCanSearch() {
+        XCTAssertTrue(CoinStore.canSearch(freeLeft: 3, balance: 0, cost: 1))
+        XCTAssertTrue(CoinStore.canSearch(freeLeft: 0, balance: 1, cost: 1))
+        XCTAssertFalse(CoinStore.canSearch(freeLeft: 0, balance: 0, cost: 1))
+        XCTAssertTrue(CoinStore.canSearch(freeLeft: nil, balance: 0, cost: 1)) // unknown: let the server decide
     }
 }

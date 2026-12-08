@@ -7,6 +7,9 @@ struct SearchView: View {
     @State private var isSearching = false
     @State private var error: String?
     @State private var player: PlayerTarget?
+    /// Results already paid for this session, so going back to a search doesn't cost again.
+    @State private var cache: [String: [Video]] = [:]
+    private let coins = CoinStore.shared
     @AppStorage("recentSearches") private var recentRaw = ""
     @AppStorage(Settings.showSensitiveKey) private var showSensitive = false
 
@@ -38,6 +41,9 @@ struct SearchView: View {
                 .padding(16)
             }
             .navigationTitle("Search")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { CoinBadge() }
+            }
             .searchable(text: $query, prompt: "Search videos on X")
             .onSubmit(of: .search) { run(query) }
             .onChange(of: query) { _, q in
@@ -48,8 +54,29 @@ struct SearchView: View {
         }
     }
 
+    private var allowance: some View {
+        HStack(alignment: .top, spacing: 10) {
+            CoinIcon(size: 18)
+            Group {
+                if let free = coins.freeSearchesLeft, free > 0 {
+                    Text("**\(free) free search\(free == 1 ? "" : "es") left today** for everyone on twitpic. After that, each search costs \(coins.costs.search) coin.")
+                } else if coins.freeSearchesLeft != nil {
+                    Text("Today's free searches are used up. Each search costs **\(coins.costs.search) coin**. You have \(coins.balance).")
+                } else {
+                    Text("Searches are free until today's shared allowance runs out, then \(coins.costs.search) coin each.")
+                }
+            }
+            .font(.system(size: 14))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(12)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
     private var idle: some View {
         VStack(alignment: .leading, spacing: 20) {
+            allowance
             if !recent.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -89,6 +116,18 @@ struct SearchView: View {
     private func run(_ raw: String) {
         let q = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
+        let key = q.lowercased() + "|\(showSensitive)"
+        if let hit = cache[key] {
+            submitted = q
+            remember(q)
+            results = hit
+            error = nil
+            return
+        }
+        guard coins.canSearch else {
+            coins.open("Today's free searches are used up. Each search costs \(coins.costs.search) coin.")
+            return
+        }
         submitted = q
         remember(q)
         isSearching = true
@@ -96,11 +135,17 @@ struct SearchView: View {
         Task {
             do {
                 let found = try await APIClient.shared.search(q, safe: !showSensitive)
-                if submitted == q { results = found }
+                coins.apply(found)
+                cache[key] = found.videos
+                if submitted == q { results = found.videos }
+            } catch APIError.notEnoughCoins(let balance, let cost) {
+                coins.set(balance: balance)
+                if submitted == q { submitted = ""; results = [] }
+                coins.open("Today's free searches are used up. Each search costs \(cost) coin.")
             } catch {
                 if submitted == q { self.error = error.localizedDescription; results = [] }
             }
-            if submitted == q { isSearching = false }
+            if submitted == q || submitted.isEmpty { isSearching = false }
         }
     }
 

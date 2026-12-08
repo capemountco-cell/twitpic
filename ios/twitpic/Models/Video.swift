@@ -58,6 +58,50 @@ struct FeedPage: Codable, Sendable {
 struct SearchResult: Codable, Sendable {
     let query: String
     let videos: [Video]
+    /// Coins left on this device after the search.
+    var balance: Int?
+    /// Whether the search came out of today's free pool.
+    var free: Bool?
+    var freeSearchesLeft: Int?
+}
+
+struct CoinPack: Codable, Sendable, Identifiable, Hashable {
+    let id: String
+    let coins: Int
+    let cents: Int
+
+    var price: String {
+        let f = NumberFormatter()
+        f.numberStyle = .currency
+        f.currencyCode = "USD"
+        f.locale = Locale(identifier: "en_US")
+        return f.string(from: NSNumber(value: Double(cents) / 100)) ?? "$\(cents / 100)"
+    }
+}
+
+struct Wallet: Codable, Sendable {
+    struct Costs: Codable, Sendable { let search: Int; let refresh: Int }
+    let balance: Int
+    var freeSearchesLeft: Int?
+    let costs: Costs
+    let packs: [CoinPack]
+    let refreshCooldownMin: Int
+    let payments: Bool
+}
+
+struct RefreshResult: Codable, Sendable {
+    let refreshedAt: Date?
+    let balance: Int
+}
+
+struct CheckoutStart: Codable, Sendable {
+    let url: URL
+    let sessionId: String?
+}
+
+struct ClaimResult: Codable, Sendable {
+    let balance: Int
+    let added: Int
 }
 
 struct VideoResult: Codable, Sendable {

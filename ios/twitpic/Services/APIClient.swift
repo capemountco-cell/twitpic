@@ -4,10 +4,19 @@ enum APIError: LocalizedError, Equatable {
     case server(String)
     case status(Int)
     case offline
+    /// The action costs more coins than this device has.
+    case notEnoughCoins(balance: Int, cost: Int)
+    /// The ranking was refreshed moments ago; nothing was charged.
+    case cooldown(String)
+    /// The Stripe checkout hasn't been paid (yet).
+    case unpaid
 
     var errorDescription: String? {
         switch self {
         case .server(let message): message
+        case .notEnoughCoins: "You need more coins for that."
+        case .cooldown(let message): message
+        case .unpaid: "The payment hasn't gone through yet."
         case .status(let code): "The server answered with an error (\(code)). Try again in a moment."
         case .offline: "You're offline. Check your connection and try again."
         }
@@ -36,21 +45,40 @@ struct APIClient: Sendable {
         return c.url!
     }
 
-    func searchURL(_ query: String, safe: Bool = true) -> URL {
-        var c = URLComponents(url: base, resolvingAgainstBaseURL: false)!
-        var items = [URLQueryItem(name: "action", value: "search"), URLQueryItem(name: "q", value: String(query.prefix(100)))]
-        if !safe { items.append(URLQueryItem(name: "safe", value: "0")) }
-        c.queryItems = items
-        return c.url!
-    }
-
     func feed(range: TimeRange, sort: SortOrder, offset: Int = 0, limit: Int = 30, safe: Bool = true) async throws -> FeedPage {
         try await get(feedURL(range: range, sort: sort, offset: offset, limit: limit, safe: safe))
     }
 
-    func search(_ query: String, safe: Bool = true) async throws -> [Video] {
-        let result: SearchResult = try await get(searchURL(query, safe: safe))
-        return result.videos
+    // MARK: Coins (the wallet is keyed by this install's random id)
+
+    func actionURL(_ action: String) -> URL {
+        var c = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+        c.queryItems = [URLQueryItem(name: "action", value: action)]
+        return c.url!
+    }
+
+    func wallet() async throws -> Wallet {
+        try await get(actionURL("wallet"))
+    }
+
+    /// Free while today's shared pool lasts, then 1 coin.
+    func search(_ query: String, safe: Bool = true) async throws -> SearchResult {
+        try await post("search", ["q": String(query.prefix(100)), "safe": safe])
+    }
+
+    /// Pulls a fresh ranking for `range` (costs coins).
+    func refresh(range: TimeRange) async throws -> RefreshResult {
+        try await post("refresh", ["range": range.rawValue])
+    }
+
+    /// Starts a Stripe Checkout for a coin pack; the page returns to twitpic://coins.
+    func checkout(pack: String) async throws -> CheckoutStart {
+        try await post("checkout", ["pack": pack, "platform": "ios"])
+    }
+
+    /// Credits a paid Checkout session to this device (safe to repeat).
+    func claim(sessionID: String) async throws -> ClaimResult {
+        try await post("claim", ["sessionId": sessionID])
     }
 
     /// Records (or removes) this install's thumbs-up. Returns the video's vote count.
@@ -81,12 +109,45 @@ struct APIClient: Sendable {
         return id
     }
 
-    private struct ErrorBody: Decodable { let error: String? }
+    private struct ErrorBody: Decodable {
+        let error: String?
+        let code: String?
+        let balance: Int?
+        let cost: Int?
+    }
+
+    /// Turns a non-2xx answer into an APIError (public for tests).
+    static func error(status: Int, data: Data) -> APIError {
+        guard let body = try? JSONDecoder().decode(ErrorBody.self, from: data), let message = body.error else {
+            return .status(status)
+        }
+        switch body.code {
+        case "coins": return .notEnoughCoins(balance: body.balance ?? 0, cost: body.cost ?? 1)
+        case "cooldown": return .cooldown(message)
+        case "unpaid": return .unpaid
+        default: return .server(message)
+        }
+    }
 
     func get<T: Decodable>(_ url: URL) async throws -> T {
         var request = URLRequest(url: url)
         request.timeoutInterval = 30
+        return try await send(request)
+    }
+
+    func post<T: Decodable>(_ action: String, _ body: [String: Any]) async throws -> T {
+        var request = URLRequest(url: actionURL(action))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 60
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return try await send(request)
+    }
+
+    private func send<T: Decodable>(_ request: URLRequest) async throws -> T {
+        var request = request
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(Self.voterID, forHTTPHeaderField: "X-Twitpic-Device")
         let data: Data
         let response: URLResponse
         do {
@@ -95,12 +156,7 @@ struct APIClient: Sendable {
             throw APIError.offline
         }
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(code) else {
-            if let body = try? JSONDecoder().decode(ErrorBody.self, from: data), let message = body.error {
-                throw APIError.server(message)
-            }
-            throw APIError.status(code)
-        }
+        guard (200..<300).contains(code) else { throw Self.error(status: code, data: data) }
         return try JSON.decoder.decode(T.self, from: data)
     }
 }

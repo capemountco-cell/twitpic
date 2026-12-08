@@ -82,8 +82,11 @@ struct RankingView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { BrandMark() }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { showSettings = true } label: { Image(systemName: "gearshape") }
-                        .accessibilityLabel("Settings")
+                    HStack(spacing: 4) {
+                        CoinBadge()
+                        Button { showSettings = true } label: { Image(systemName: "gearshape") }
+                            .accessibilityLabel("Settings")
+                    }
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -96,9 +99,9 @@ struct RankingView: View {
                 await model.load(safe: !showSensitive)
             }
             .task {
-                // Live ranking: refresh while the screen is up.
+                // Rankings refresh daily on the server (or when someone pays); pick that up while the screen is up.
                 while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(model.range == .live ? 60 : 120))
+                    try? await Task.sleep(for: .seconds(120))
                     if Task.isCancelled { break }
                     await model.load(safe: !showSensitive, force: true)
                 }
@@ -115,6 +118,11 @@ struct RankingView: View {
                 Text(updatedText)
                     .font(.system(size: 14))
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                PaidRefreshButton(range: model.range, refreshedAt: model.refreshedAt) {
+                    await model.load(safe: !showSensitive, force: true)
+                }
             }
         }
         .padding(.horizontal, 16)
@@ -122,9 +130,9 @@ struct RankingView: View {
     }
 
     private var updatedText: String {
-        guard let d = model.refreshedAt else { return "Live ranking from X" }
+        guard let d = model.refreshedAt else { return "Updates daily from X" }
         let ago = Format.timeAgo(d)
-        return ago == "now" ? "Live · updated just now" : "Live · updated \(ago) ago"
+        return ago == "now" ? "Updated just now" : "Updated \(ago) ago"
     }
 
     @ViewBuilder private var content: some View {

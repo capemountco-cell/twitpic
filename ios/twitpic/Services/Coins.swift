@@ -1,0 +1,138 @@
+import AuthenticationServices
+import SwiftUI
+
+/// This install's coin wallet (bought with Stripe, spent on searches and ranking refreshes).
+/// The balance lives on the server, keyed by the install's random id, so it stays with this device.
+@MainActor
+@Observable
+final class CoinStore {
+    static let shared = CoinStore()
+
+    private(set) var balance = 0
+    /// Searches left today in the pool everyone shares before searches cost coins (nil until loaded).
+    private(set) var freeSearchesLeft: Int?
+    private(set) var packs: [CoinPack] = [CoinPack(id: "small", coins: 50, cents: 99), CoinPack(id: "large", coins: 300, cents: 499)]
+    private(set) var costs = Wallet.Costs(search: 1, refresh: 2)
+    private(set) var cooldownMin = 5
+    private(set) var payments = true
+    /// The pack whose checkout is open.
+    private(set) var buying: String?
+
+    var showSheet = false
+    /// Why the coin sheet opened ("A refresh costs 2 coins."), shown at its top.
+    private(set) var sheetReason: String?
+    /// A result to show in an alert ("Added 50 coins.").
+    var message: String?
+
+    let api: APIClient
+    init(api: APIClient = .shared) { self.api = api }
+
+    static let pendingKey = "twitpic.pendingCoinSession"
+
+    func open(_ reason: String? = nil) {
+        sheetReason = reason
+        showSheet = true
+    }
+
+    /// Loads the wallet and credits any purchase that finished while the app was away.
+    func load() async {
+        if let w = try? await api.wallet() {
+            balance = w.balance
+            freeSearchesLeft = w.freeSearchesLeft
+            packs = w.packs
+            costs = w.costs
+            cooldownMin = w.refreshCooldownMin
+            payments = w.payments
+        }
+        await claimPending()
+    }
+
+    func set(balance: Int) { self.balance = balance }
+
+    func apply(_ r: SearchResult) {
+        if let b = r.balance { balance = b }
+        if let f = r.freeSearchesLeft { freeSearchesLeft = f }
+    }
+
+    var canSearch: Bool { Self.canSearch(freeLeft: freeSearchesLeft, balance: balance, cost: costs.search) }
+
+    nonisolated static func canSearch(freeLeft: Int?, balance: Int, cost: Int) -> Bool {
+        guard let freeLeft else { return true }
+        return freeLeft > 0 || balance >= cost
+    }
+
+    /// The Checkout session id from Stripe's return link (twitpic://coins?session_id=cs_…).
+    nonisolated static func sessionID(from url: URL) -> String? {
+        let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "session_id" }?.value
+        guard let id, id.range(of: #"^cs_(test|live)_[A-Za-z0-9]{10,200}$"#, options: .regularExpression) != nil else { return nil }
+        return id
+    }
+
+    // MARK: Buying
+
+    func buy(_ pack: CoinPack, using auth: WebAuthenticationSession) async {
+        guard buying == nil else { return }
+        buying = pack.id
+        defer { buying = nil }
+        do {
+            let start = try await api.checkout(pack: pack.id)
+            if let id = start.sessionId { savePending(id) }
+            let callback = try await auth.authenticate(using: start.url, callbackURLScheme: "twitpic", preferredBrowserSession: .ephemeral)
+            if let id = Self.sessionID(from: callback) {
+                await claim(id)
+            } else {
+                clearPending()
+            }
+        } catch let e as ASWebAuthenticationSessionError where e.code == .canceledLogin {
+            // Closed the page: if the payment went through anyway, credit it.
+            await claimPending()
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
+    /// Credits a paid session, retrying briefly while Stripe finishes the payment.
+    private func claim(_ id: String) async {
+        for attempt in 0..<4 {
+            do {
+                let r = try await api.claim(sessionID: id)
+                balance = r.balance
+                clearPending()
+                message = r.added > 0 ? "Added \(r.added) coins." : nil
+                return
+            } catch APIError.unpaid {
+                if attempt < 3 { try? await Task.sleep(for: .seconds(2)) }
+            } catch {
+                message = "\(error.localizedDescription) Your purchase is saved and will be added the next time you open twitpic."
+                return
+            }
+        }
+        message = "The payment hasn't gone through yet. Your coins will be added once it does."
+    }
+
+    /// Retries a purchase saved before checkout (the app may have closed mid-payment). Kept for a day.
+    private func claimPending() async {
+        guard let raw = UserDefaults.standard.string(forKey: Self.pendingKey) else { return }
+        let parts = raw.split(separator: "|")
+        guard parts.count == 2, let at = Double(parts[1]), Date().timeIntervalSince1970 - at < 86_400 else {
+            return clearPending()
+        }
+        let id = String(parts[0])
+        do {
+            let r = try await api.claim(sessionID: id)
+            balance = r.balance
+            clearPending()
+            if r.added > 0 { message = "Added \(r.added) coins." }
+        } catch {
+            // Not paid yet, offline, or the server is busy: try again next launch until it expires.
+        }
+    }
+
+    private func savePending(_ id: String) {
+        UserDefaults.standard.set("\(id)|\(Date().timeIntervalSince1970)", forKey: Self.pendingKey)
+    }
+
+    private func clearPending() {
+        UserDefaults.standard.removeObject(forKey: Self.pendingKey)
+    }
+}

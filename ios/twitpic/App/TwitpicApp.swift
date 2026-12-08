@@ -21,6 +21,8 @@ struct TwitpicApp: App {
 struct RootView: View {
     enum Tab: Hashable { case ranking, live, search, library }
     @State private var tab: Tab = .ranking
+    @State private var coins = CoinStore.shared
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         TabView(selection: $tab) {
@@ -36,6 +38,11 @@ struct RootView: View {
             LibraryView()
                 .tabItem { Label("Library", systemImage: "bookmark") }
                 .tag(Tab.library)
+        }
+        .sheet(isPresented: $coins.showSheet) { CoinsSheet() }
+        .task { await coins.load() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await coins.load() } }
         }
     }
 }
