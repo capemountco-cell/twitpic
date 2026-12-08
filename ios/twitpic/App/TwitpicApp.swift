@@ -124,15 +124,10 @@ struct RootView: View {
         return Button {
             tab = t
         } label: {
-            VStack(spacing: 5) {
-                Image(systemName: on ? icon + ".fill" : icon)
-                    .font(.system(size: 22, weight: .medium))
-                    .frame(width: 60, height: 32)
-                Text(label)
-                    .font(.system(size: 12, weight: on ? .bold : .semibold))
-            }
-            .foregroundStyle(on ? Theme.accent : Color.secondary)
-            .frame(maxWidth: .infinity, minHeight: 60)
+            Image(systemName: on ? icon + ".fill" : icon)
+                .font(.system(size: 24, weight: .medium))
+                .foregroundStyle(on ? Theme.accent : Color.secondary)
+                .frame(maxWidth: .infinity, minHeight: 52)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

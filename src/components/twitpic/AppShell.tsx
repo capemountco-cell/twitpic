@@ -46,7 +46,7 @@ export function AppShell({ children, bare = false }: { children: ReactNode; bare
         </header>
       )}
       <main
-        className={bare ? "" : "pb-[calc(139px+max(0.5rem,env(safe-area-inset-bottom)))] md:pb-10"}
+        className={bare ? "" : "pb-[calc(131px+max(0.5rem,env(safe-area-inset-bottom)))] md:pb-10"}
       >
         {children}
       </main>
@@ -56,7 +56,7 @@ export function AppShell({ children, bare = false }: { children: ReactNode; bare
   );
 }
 
-/** Phones: the search field on top, the three tabs (icons only) under it. */
+/** Phones: the search field on top, the three tabs (icons only, no labels) under it. */
 function MobileBar({ dark }: { dark: boolean }) {
   const navigate = useNavigate();
   const [text, setText] = useState("");
@@ -98,7 +98,8 @@ function MobileBar({ dark }: { dark: boolean }) {
             key={to}
             to={to}
             activeOptions={{ exact: to === "/" }}
-            className={`group flex min-h-[60px] flex-col items-center justify-center gap-[5px] rounded-2xl ${
+            aria-label={label}
+            className={`group flex min-h-[52px] items-center justify-center rounded-2xl ${
               dark
                 ? "text-white/60 data-[status=active]:text-white"
                 : "text-muted-foreground data-[status=active]:text-primary"
@@ -106,9 +107,6 @@ function MobileBar({ dark }: { dark: boolean }) {
           >
             <span className="grid h-8 w-[60px] place-items-center">
               <Icon className="size-6 group-data-[status=active]:fill-current" />
-            </span>
-            <span className="text-[12px] font-semibold group-data-[status=active]:font-bold">
-              {label}
             </span>
           </Link>
         ))}
