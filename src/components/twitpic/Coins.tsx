@@ -1,11 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Coins, Loader2, RefreshCw, X } from "lucide-react";
+import { ChevronLeft, Coins, Loader2, RefreshCw, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ApiError, claimCoins, refreshRanking, startCheckout } from "@/lib/twitpic/api";
 import {
   closeCoins,
+  daysLeft,
   openCoins,
+  packOffers,
   price,
   setBalance,
   useCoinsDialog,
@@ -32,38 +34,87 @@ export function CoinButton({ dark = false }: { dark?: boolean }) {
   );
 }
 
-/** The coin shop: balance, what coins buy, and the Stripe packs. Mounted once in AppShell. */
+function Ring({ value, max, label }: { value: number; max: number; label: string }) {
+  const r = 52;
+  const c = 2 * Math.PI * r;
+  const f = max > 0 ? Math.min(1, value / max) : 0;
+  return (
+    <div className="relative grid size-[132px] shrink-0 place-items-center">
+      <svg viewBox="0 0 120 120" className="absolute inset-0 -rotate-90" aria-hidden>
+        <circle cx="60" cy="60" r={r} fill="none" strokeWidth="10" className="stroke-secondary" />
+        <circle
+          cx="60"
+          cy="60"
+          r={r}
+          fill="none"
+          strokeWidth="10"
+          strokeLinecap="round"
+          strokeDasharray={c}
+          strokeDashoffset={c * (1 - f)}
+          className={value === 0 ? "stroke-destructive" : "stroke-gold"}
+        />
+      </svg>
+      <div className="text-center">
+        <div className="text-[34px] font-extrabold leading-none tabular-nums">{value}</div>
+        <div className="mt-1 text-[12px] font-semibold text-muted-foreground">{label}</div>
+      </div>
+    </div>
+  );
+}
+
+type Mode = "usage" | "buy" | "out";
+
+/** The coin sheet: usage (default), packs (buy), or "out of coins" when an action was blocked. */
 export function CoinsDialog() {
   const { open, reason } = useCoinsDialog();
   const w = useWallet();
-  const [busy, setBusy] = useState<string | null>(null);
+  const [mode, setMode] = useState<Mode>("usage");
+  const [pick, setPick] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const closeRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!open) return;
+    setMode(reason ? "out" : "usage");
+    setBusy(false);
     closeRef.current?.focus();
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeCoins();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
+  }, [open, reason]);
 
   if (!open) return null;
   const wallet = w.data;
+  const balance = wallet?.balance ?? 0;
+  const usage = wallet?.usage ?? { searches: 0, refreshes: 0, spent: 0, perDay: 0, lastTopUp: 0 };
+  const costs = wallet?.costs ?? { search: 1, refresh: 2 };
+  const offers = packOffers(wallet?.packs ?? []);
+  const popular = offers.find((o) => o.tag === "Most popular") ?? offers[0];
+  const chosen = offers.find((o) => o.id === pick) ?? popular;
+  const days = daysLeft(balance, usage.perDay);
+  const payments = wallet?.payments !== false;
 
-  const buy = async (pack: string) => {
-    setBusy(pack);
+  const buy = async (pack: string | undefined) => {
+    if (!pack) return;
+    setBusy(true);
     try {
       const { url } = await startCheckout(pack);
       window.location.assign(url);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Couldn't start checkout");
-      setBusy(null);
+      setBusy(false);
     }
   };
 
+  const primary =
+    "flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full bg-primary px-5 text-[16px] font-bold text-primary-foreground disabled:opacity-60";
+  const secondary =
+    "flex min-h-11 w-full items-center justify-center rounded-full px-5 text-[15px] font-semibold text-muted-foreground hover:bg-secondary";
+  const title = mode === "buy" ? "Get more coins" : mode === "out" ? "Out of coins" : "Coins";
+
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-end justify-center bg-black/50 sm:items-center sm:p-6"
+      className="fixed inset-0 z-[60] flex items-end justify-center bg-black/60 sm:items-center sm:p-6"
       onClick={closeCoins}
     >
       <div
@@ -71,80 +122,228 @@ export function CoinsDialog() {
         aria-modal="true"
         aria-labelledby="coins-title"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-t-2xl bg-background p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-xl sm:rounded-2xl"
+        className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-card p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-xl sm:rounded-3xl"
       >
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 id="coins-title" className="text-[22px] font-extrabold tracking-tight">
-              Coins
-            </h2>
-            <p className="mt-0.5 text-[14px] text-muted-foreground">
-              {reason ?? "Use coins to search X and to refresh rankings for everyone."}
-            </p>
-          </div>
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-muted sm:hidden" aria-hidden />
+        <div className="flex items-center justify-between gap-3">
+          {mode === "buy" && !reason ? (
+            <button
+              type="button"
+              onClick={() => setMode("usage")}
+              className="-ml-2 grid size-11 place-items-center rounded-full hover:bg-secondary"
+              aria-label="Back"
+            >
+              <ChevronLeft className="size-5" />
+            </button>
+          ) : (
+            <span className="size-11" aria-hidden />
+          )}
+          <h2 id="coins-title" className="text-[18px] font-extrabold tracking-tight">
+            {title}
+          </h2>
           <button
             ref={closeRef}
             type="button"
             aria-label="Close"
             onClick={closeCoins}
-            className="-mr-2 -mt-1 grid size-11 shrink-0 place-items-center rounded-full hover:bg-secondary"
+            className="-mr-2 grid size-11 place-items-center rounded-full hover:bg-secondary"
           >
             <X className="size-5" />
           </button>
         </div>
 
-        <div className="mt-4 flex items-center justify-between rounded-xl bg-secondary px-4 py-3">
-          <span className="text-[14px] font-semibold text-muted-foreground">Your balance</span>
-          <span className="flex items-center gap-1.5 text-[22px] font-extrabold tabular-nums">
-            <Coins className="size-5 text-gold" aria-hidden />
-            {wallet?.balance ?? "–"}
-          </span>
-        </div>
+        {mode === "usage" && (
+          <>
+            {days !== null && (
+              <p className="mt-3 rounded-2xl bg-secondary px-4 py-3 text-[14px] leading-5">
+                <strong>Heads up:</strong> at your pace (~{usage.perDay} a day) your coins last{" "}
+                {days === 0 ? "less than a day" : `about ${days} day${days === 1 ? "" : "s"}`}.
+              </p>
+            )}
+            <div className="mt-5 flex items-center gap-5">
+              <Ring value={balance} max={Math.max(usage.lastTopUp, balance)} label="coins left" />
+              <div className="min-w-0 text-[14px] leading-5 text-muted-foreground">
+                <p className="text-[16px] font-bold text-foreground">
+                  About {Math.floor(balance / costs.search)} searches
+                </p>
+                <p>or {Math.floor(balance / costs.refresh)} ranking refreshes</p>
+                <p className="mt-2 text-[12px]">
+                  {costs.search} coin a search · {costs.refresh} a refresh
+                </p>
+              </div>
+            </div>
+            {wallet?.freeSearchesPerDay ? (
+              <div className="mt-5">
+                <div className="flex justify-between text-[13px] font-semibold">
+                  <span>Free searches today</span>
+                  <span className="tabular-nums text-muted-foreground">
+                    {wallet.freeSearchesLeft} of {wallet.freeSearchesPerDay} left
+                  </span>
+                </div>
+                <div className="mt-2 h-2 overflow-hidden rounded-full bg-secondary">
+                  <div
+                    className="h-full rounded-full bg-primary"
+                    style={{
+                      width: `${Math.min(100, (wallet.freeSearchesLeft / wallet.freeSearchesPerDay) * 100)}%`,
+                    }}
+                  />
+                </div>
+                <p className="mt-1 text-[12px] text-muted-foreground">
+                  Shared by everyone; then searches use coins.
+                </p>
+              </div>
+            ) : null}
+            <h3 className="mt-5 text-[13px] font-bold uppercase tracking-wide text-muted-foreground">
+              Last 7 days
+            </h3>
+            <ul className="mt-2 divide-y rounded-2xl border text-[15px]">
+              <li className="flex justify-between px-4 py-3">
+                <span>Searches</span>
+                <span className="tabular-nums">{usage.searches * costs.search} coins</span>
+              </li>
+              <li className="flex justify-between px-4 py-3">
+                <span>Ranking refreshes</span>
+                <span className="tabular-nums">{usage.refreshes * costs.refresh} coins</span>
+              </li>
+              <li className="flex justify-between px-4 py-3 font-bold">
+                <span>Total</span>
+                <span className="tabular-nums">{usage.spent} coins</span>
+              </li>
+            </ul>
+            <button type="button" className={`${primary} mt-5`} onClick={() => setMode("buy")}>
+              <Coins className="size-5" aria-hidden />
+              Buy more coins
+            </button>
+          </>
+        )}
 
-        <ul className="mt-3 grid grid-cols-2 gap-2 text-[13px] text-muted-foreground">
-          <li className="rounded-lg border px-3 py-2">
-            <strong className="block text-[15px] text-foreground">
-              {wallet?.costs.search ?? 1} coin
-            </strong>
-            per search
-          </li>
-          <li className="rounded-lg border px-3 py-2">
-            <strong className="block text-[15px] text-foreground">
-              {wallet?.costs.refresh ?? 2} coins
-            </strong>
-            per ranking refresh
-          </li>
-        </ul>
-
-        <div className="mt-4 space-y-2">
-          {wallet && !wallet.payments ? (
-            <p className="rounded-xl bg-secondary px-4 py-3 text-[14px]">
-              Coin purchases aren't available yet.
-            </p>
-          ) : (
-            (wallet?.packs ?? []).map((p) => (
+        {mode === "out" && (
+          <>
+            <div className="mt-4 flex flex-col items-center text-center">
+              <Ring value={balance} max={Math.max(usage.lastTopUp, 1)} label="coins left" />
+              <p className="mt-4 max-w-xs text-[15px] leading-[21px] text-muted-foreground">
+                {reason}
+              </p>
+            </div>
+            {popular && payments && (
+              <div className="mt-5 flex items-center justify-between rounded-2xl border-2 border-primary px-4 py-3">
+                <div>
+                  <p className="text-[12px] font-bold uppercase tracking-wide text-primary">
+                    Recommended
+                  </p>
+                  <p className="text-[17px] font-extrabold">{popular.coins} coins</p>
+                  <p className="text-[13px] text-muted-foreground">
+                    About {Math.floor(popular.coins / costs.search)} searches
+                  </p>
+                </div>
+                <span className="text-[18px] font-extrabold">{price(popular.cents)}</span>
+              </div>
+            )}
+            {payments ? (
               <button
-                key={p.id}
                 type="button"
-                disabled={busy !== null}
-                onClick={() => buy(p.id)}
-                className="flex min-h-14 w-full items-center justify-between rounded-xl border px-4 text-left transition-colors hover:bg-secondary disabled:opacity-60"
+                className={`${primary} mt-4`}
+                disabled={busy || !popular}
+                onClick={() => buy(popular?.id)}
               >
-                <span className="flex items-center gap-2 text-[16px] font-bold">
-                  <Coins className="size-5 text-gold" aria-hidden />
-                  {p.coins} coins
-                </span>
-                <span className="flex h-10 min-w-20 items-center justify-center rounded-full bg-primary px-4 text-[15px] font-bold text-primary-foreground">
-                  {busy === p.id ? <Loader2 className="size-4 animate-spin" /> : price(p.cents)}
-                </span>
+                {busy ? <Loader2 className="size-5 animate-spin" /> : null}
+                {popular ? `Buy ${popular.coins} coins · ${price(popular.cents)}` : "Buy coins"}
               </button>
-            ))
-          )}
-          {w.isPending && <div className="h-14 animate-pulse rounded-xl bg-secondary" />}
-        </div>
-        <p className="mt-3 text-[12px] leading-[17px] text-muted-foreground">
-          Secure card payment by Stripe. Coins stay in this browser; they don't move to other
-          devices. Searches or refreshes that fail are refunded.
+            ) : (
+              <p className="mt-4 rounded-2xl bg-secondary px-4 py-3 text-[14px]">
+                Coin purchases aren't available yet.
+              </p>
+            )}
+            <button type="button" className={`${secondary} mt-2`} onClick={() => setMode("buy")}>
+              See all packs
+            </button>
+            <button type="button" className={secondary} onClick={closeCoins}>
+              Not now
+            </button>
+          </>
+        )}
+
+        {mode === "buy" && (
+          <>
+            <p className="mt-1 text-center text-[14px] text-muted-foreground">
+              You have {balance} coins
+              {usage.perDay > 0 ? ` · you use about ${usage.perDay} a day` : ""}
+            </p>
+            {!payments ? (
+              <p className="mt-4 rounded-2xl bg-secondary px-4 py-3 text-[14px]">
+                Coin purchases aren't available yet.
+              </p>
+            ) : (
+              <div role="radiogroup" aria-label="Coin packs" className="mt-4 space-y-2.5">
+                {offers.map((o) => {
+                  const on = o.id === chosen?.id;
+                  const lasts = usage.perDay > 0 ? Math.floor(o.coins / usage.perDay) : null;
+                  return (
+                    <button
+                      key={o.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      onClick={() => setPick(o.id)}
+                      className={`flex min-h-[68px] w-full items-center gap-3 rounded-2xl border-2 px-4 py-2.5 text-left transition-colors ${
+                        on ? "border-primary bg-primary/10" : "border-border hover:bg-secondary"
+                      }`}
+                    >
+                      <span
+                        className={`grid size-5 shrink-0 place-items-center rounded-full border-2 ${
+                          on ? "border-primary" : "border-muted-foreground"
+                        }`}
+                        aria-hidden
+                      >
+                        {on && <span className="size-2.5 rounded-full bg-primary" />}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex flex-wrap items-center gap-2">
+                          <span className="text-[16px] font-bold">{o.coins} coins</span>
+                          {o.tag && (
+                            <span className="rounded-full bg-primary px-2 py-0.5 text-[11px] font-bold text-primary-foreground">
+                              {o.tag}
+                            </span>
+                          )}
+                        </span>
+                        <span className="block text-[13px] text-muted-foreground">
+                          {lasts !== null
+                            ? `Lasts about ${lasts} day${lasts === 1 ? "" : "s"} at your pace`
+                            : `About ${Math.floor(o.coins / costs.search)} searches`}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-right">
+                        <span className="block text-[16px] font-extrabold">{price(o.cents)}</span>
+                        {o.save > 0 && (
+                          <span className="block text-[12px] text-muted-foreground">
+                            <s>{price(o.full)}</s>{" "}
+                            <span className="font-bold text-emerald-500">−{o.save}%</span>
+                          </span>
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+                {w.isPending && <div className="h-[68px] animate-pulse rounded-2xl bg-secondary" />}
+              </div>
+            )}
+            {payments && (
+              <button
+                type="button"
+                className={`${primary} mt-5`}
+                disabled={busy || !chosen}
+                onClick={() => buy(chosen?.id)}
+              >
+                {busy ? <Loader2 className="size-5 animate-spin" /> : null}
+                {chosen ? `Continue · ${price(chosen.cents)}` : "Continue"}
+              </button>
+            )}
+          </>
+        )}
+
+        <p className="mt-4 text-center text-[12px] leading-[17px] text-muted-foreground">
+          Secure payment by Stripe. Coins stay on this device and never expire. Failed searches and
+          refreshes are refunded.
         </p>
       </div>
     </div>

@@ -74,6 +74,17 @@ export type Wallet = {
   packs: Pack[];
   refreshCooldownMin: number;
   payments: boolean;
+  /** Free searches everyone shares each day. */
+  freeSearchesPerDay?: number;
+  /** This device's last 7 days of coin spending. */
+  usage?: CoinUsage;
+};
+export type CoinUsage = {
+  searches: number;
+  refreshes: number;
+  spent: number;
+  perDay: number;
+  lastTopUp: number;
 };
 
 export async function fetchWallet(signal?: AbortSignal): Promise<Wallet> {

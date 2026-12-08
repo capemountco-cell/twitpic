@@ -1,7 +1,7 @@
 // Coins: the wallet balance (React Query cache) and the shared "buy coins" dialog state.
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
-import { fetchWallet, type Wallet } from "./api";
+import { fetchWallet, type Pack, type Wallet } from "./api";
 
 export const WALLET_KEY = ["wallet"] as const;
 
@@ -58,4 +58,22 @@ export function useCoinsDialog(): DialogState {
 
 export function price(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
+}
+
+/** Packs with labels: savings against the smallest pack's per-coin price. */
+export function packOffers(packs: Pack[]) {
+  if (!packs.length) return [];
+  const base = packs[0]!.cents / packs[0]!.coins;
+  return packs.map((p, i) => {
+    const full = Math.round(base * p.coins);
+    const save = full > 0 ? Math.round((1 - p.cents / full) * 100) : 0;
+    const tag =
+      packs.length > 2 && i === packs.length - 1 ? "Best value" : i === 1 ? "Most popular" : null;
+    return { ...p, full, save: save >= 5 ? save : 0, tag };
+  });
+}
+
+/** "About 14 days" at the current pace, or null without a pace. */
+export function daysLeft(balance: number, perDay: number): number | null {
+  return perDay > 0 ? Math.floor(balance / perDay) : null;
 }

@@ -246,6 +246,8 @@ describe("coins and credit guard", () => {
     expect(DEFAULT_LIMITS.packs.map((p) => [p.coins, p.cents])).toEqual([
       [50, 99],
       [300, 499],
+      [800, 1199],
+      [2000, 2499],
     ]);
     expect(findPack(DEFAULT_LIMITS.packs, "large")?.coins).toBe(300);
     expect(findPack(DEFAULT_LIMITS.packs, "free")).toBeNull();

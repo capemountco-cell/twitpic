@@ -136,3 +136,25 @@ describe("grid preview picker", () => {
     expect(pickActive(new Map(), vp)).toBeNull();
   });
 });
+
+import { daysLeft, packOffers } from "@/lib/twitpic/coins";
+
+describe("coin packs", () => {
+  it("labels popular and best value, with savings per coin", () => {
+    const o = packOffers([
+      { id: "small", coins: 50, cents: 99 },
+      { id: "large", coins: 300, cents: 499 },
+      { id: "xl", coins: 800, cents: 1199 },
+      { id: "max", coins: 2000, cents: 2499 },
+    ]);
+    expect(o.map((x) => x.tag)).toEqual([null, "Most popular", null, "Best value"]);
+    expect(o[0]!.save).toBe(0);
+    expect(o[1]!.full).toBe(594);
+    expect(o[1]!.save).toBe(16);
+    expect(o[3]!.save).toBe(37);
+  });
+  it("estimates days left at the current pace", () => {
+    expect(daysLeft(74, 5)).toBe(14);
+    expect(daysLeft(74, 0)).toBeNull();
+  });
+});
