@@ -45,7 +45,11 @@ export function AppShell({ children, bare = false }: { children: ReactNode; bare
           </div>
         </header>
       )}
-      <main className={bare ? "" : "pb-[calc(139px+max(0.5rem,env(safe-area-inset-bottom)))] md:pb-10"}>{children}</main>
+      <main
+        className={bare ? "" : "pb-[calc(139px+max(0.5rem,env(safe-area-inset-bottom)))] md:pb-10"}
+      >
+        {children}
+      </main>
       <CoinsDialog />
       <MobileBar dark={bare} />
     </div>
