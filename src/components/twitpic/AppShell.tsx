@@ -1,12 +1,12 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { Flame, Heart, Search, Tv } from "lucide-react";
+import { Flame, Heart, Search, Sparkles } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { CoinButton, CoinsDialog, useCheckoutReturn } from "./Coins";
 import { Logo } from "./icons";
 
 const TABS = [
   { to: "/", label: "Top", icon: Flame },
-  { to: "/feed", label: "Live", icon: Tv },
+  { to: "/feed", label: "For you", icon: Sparkles },
   { to: "/saved", label: "Like", icon: Heart },
 ] as const;
 

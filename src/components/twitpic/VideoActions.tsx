@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { vote } from "@/lib/twitpic/api";
 import { compact } from "@/lib/twitpic/format";
 import { setVoted, toggleSaved, updateLibrary, useLibrary, voterId } from "@/lib/twitpic/library";
+import { track } from "@/lib/twitpic/taste";
 import type { Video } from "@/lib/twitpic/types";
 
 export function shareURL(v: Video): string {
@@ -11,6 +12,7 @@ export function shareURL(v: Video): string {
 
 export async function shareVideo(v: Video) {
   const url = shareURL(v);
+  track({ kind: "share", id: v.id });
   const data = { title: `${v.author.name} on xvideo`, text: v.text.slice(0, 120), url };
   try {
     if (navigator.share) {
@@ -43,6 +45,7 @@ export function useLike(video: Video) {
   const toggle = async () => {
     const on = !liked;
     updateLibrary((l) => toggleSaved(l, video));
+    track({ kind: on ? "like" : "unlike", id: video.id });
     if (voted === on) return;
     updateLibrary((l) => setVoted(l, video.id, on));
     try {
@@ -93,6 +96,7 @@ export function VideoActions({
         <a
           className={round}
           href={video.url}
+          onClick={() => track({ kind: "open_x", id: video.id })}
           target="_blank"
           rel="noreferrer"
           aria-label="Open on X"

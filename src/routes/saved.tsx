@@ -5,7 +5,7 @@ import { PlayerDialog } from "@/components/twitpic/PlayerDialog";
 import { StatusMessage, pillButton } from "@/components/twitpic/StatusMessage";
 import { VideoTile } from "@/components/twitpic/VideoTile";
 import { Segmented } from "@/components/twitpic/Segmented";
-import { PlaybackSettings } from "@/components/twitpic/PlaybackSettings";
+import { PlaybackSettings, RecommendationSettings } from "@/components/twitpic/PlaybackSettings";
 import { clearHistory, updateLibrary, useLibrary } from "@/lib/twitpic/library";
 
 export const Route = createFileRoute("/saved")({
@@ -72,6 +72,7 @@ function SavedPage() {
           </div>
         )}
         <PlaybackSettings />
+        <RecommendationSettings />
       </section>
       <PlayerDialog videos={videos} index={open} onIndex={setOpen} />
     </AppShell>

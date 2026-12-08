@@ -135,3 +135,51 @@ export async function vote(id: string, voter: string, on: boolean): Promise<numb
 export function recordView(id: string): void {
   post("view", { id }).catch(() => {});
 }
+
+export type ForYouPage = {
+  videos: Video[];
+  /** False until this browser has engaged with something (the page is then plain trending). */
+  personalized: boolean;
+  refreshedAt: string | null;
+  error: string | null;
+};
+
+/** This browser's "For you" page: stored videos it hasn't watched, ranked by what it engages with. */
+export async function fetchForYou(
+  p: { limit?: number; exclude?: string[] },
+  signal?: AbortSignal,
+): Promise<ForYouPage> {
+  const u = new URL(API_BASE);
+  u.searchParams.set("action", "foryou");
+  u.searchParams.set("limit", String(p.limit ?? 20));
+  if (p.exclude?.length) u.searchParams.set("exclude", p.exclude.slice(-300).join(","));
+  const res = await fetch(u.toString(), {
+    headers: { "X-Twitpic-Device": voterId() },
+    ...(signal ? { signal } : {}),
+  });
+  const body = (await res.json().catch(() => null)) as (ForYouPage & { error?: string }) | null;
+  if (!res.ok || !body) throw new ApiError(body?.error ?? "Couldn't load your feed", res.status);
+  return body;
+}
+
+export type TasteEvent = {
+  kind: "watch" | "skip" | "like" | "unlike" | "share" | "open_x" | "search";
+  id?: string;
+  value?: number;
+  q?: string;
+};
+
+/** Sends engagement events. `keepalive` lets the request finish while the page closes. */
+export async function sendEvents(events: TasteEvent[], keepalive = false): Promise<void> {
+  const u = new URL(API_BASE);
+  u.searchParams.set("action", "events");
+  await fetch(u.toString(), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Twitpic-Device": voterId() },
+    body: JSON.stringify({ events }),
+    keepalive,
+  });
+}
+
+/** Forgets what this browser watched and liked for "For you". */
+export const resetTaste = () => post<{ ok: boolean }>("taste_reset", {});

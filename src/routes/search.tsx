@@ -1,3 +1,4 @@
+import { track } from "@/lib/twitpic/taste";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Coins, Search as SearchIcon, X } from "lucide-react";
@@ -91,6 +92,7 @@ function SearchPage() {
       return;
     }
     setRequested(v);
+    track({ kind: "search", q: v });
     void navigate({ search: { q: v } });
   };
   useEffect(() => {

@@ -1,29 +1,29 @@
-import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ExternalLink, Heart, Share, Volume2, VolumeX } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppShell } from "@/components/twitpic/AppShell";
-import { CoinButton, PaidRefresh } from "@/components/twitpic/Coins";
+import { PaidRefresh } from "@/components/twitpic/Coins";
 import { AuthorRow } from "@/components/twitpic/PlayerDialog";
 import { StatusMessage, pillButton } from "@/components/twitpic/StatusMessage";
 import { shareVideo, useLike } from "@/components/twitpic/VideoActions";
-import { fetchFeed, recordView } from "@/lib/twitpic/api";
+import { fetchForYou, recordView } from "@/lib/twitpic/api";
 import { compact } from "@/lib/twitpic/format";
 import { addHistory, updateLibrary } from "@/lib/twitpic/library";
 import { mergeFeed } from "@/lib/twitpic/merge";
 import { readSettings, updateSettings } from "@/lib/twitpic/settings";
+import { track, useWatchTracking } from "@/lib/twitpic/taste";
 import { TapForSound } from "@/components/twitpic/TapForSound";
 import type { Video } from "@/lib/twitpic/types";
 
 export const Route = createFileRoute("/feed")({
   head: () => ({
     meta: [
-      { title: "Live feed — xvideo" },
-      { name: "description", content: "Swipe through the hottest videos on X, refreshed live." },
-      { property: "og:title", content: "Live feed — xvideo" },
+      { title: "For you — xvideo" },
+      { name: "description", content: "Swipe through videos from X picked for what you watch." },
+      { property: "og:title", content: "For you — xvideo" },
       {
         property: "og:description",
-        content: "Swipe through the hottest videos on X, refreshed live.",
+        content: "Swipe through videos from X picked for what you watch.",
       },
     ],
   }),
@@ -31,19 +31,18 @@ export const Route = createFileRoute("/feed")({
 });
 
 function Feed() {
-  const q = useQuery({
-    queryKey: ["live-feed"],
-    queryFn: ({ signal }) => fetchFeed({ range: "live", sort: "trending", limit: 60 }, signal),
-    refetchInterval: 120_000,
-  });
-  const backup = useQuery({
-    queryKey: ["live-feed-24h"],
-    queryFn: ({ signal }) => fetchFeed({ range: "24h", sort: "trending", limit: 60 }, signal),
-    enabled: q.isSuccess && q.data.videos.length < 5,
-  });
-
+  // "For you": videos ranked for this browser's taste, loaded in pages as the viewer swipes.
   const [list, setList] = useState<Video[]>([]);
-  const [newCount, setNewCount] = useState(0);
+  const [meta, setMeta] = useState<{
+    loading: boolean;
+    error: string | null;
+    sourceError: string | null;
+    refreshedAt: string | null;
+    done: boolean;
+  }>({ loading: true, error: null, sourceError: null, refreshedAt: null, done: false });
+  const busy = useRef(false);
+  const listRef = useRef<Video[]>([]);
+  listRef.current = list;
   // Starts from "Sound on when opening a video"; the speaker button changes it for this visit.
   const [muted, setMuted] = useState(true);
   useEffect(() => setMuted(!readSettings().soundOnOpen), []);
@@ -55,17 +54,39 @@ function Feed() {
   const [active, setActive] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
 
-  const incoming = useMemo(
-    () => [...(q.data?.videos ?? []), ...(backup.data?.videos ?? [])],
-    [q.data, backup.data],
-  );
+  const load = useCallback(async (reset = false) => {
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      const page = await fetchForYou({
+        limit: 20,
+        exclude: reset ? [] : listRef.current.map((v) => v.id),
+      });
+      setList((cur) => (reset ? page.videos : mergeFeed(cur, page.videos).list));
+      if (reset) {
+        scroller.current?.scrollTo({ top: 0 });
+        setActive(0);
+      }
+      setMeta({
+        loading: false,
+        error: null,
+        sourceError: page.error,
+        refreshedAt: page.refreshedAt,
+        done: page.videos.length === 0,
+      });
+    } catch (e) {
+      setMeta((m) => ({ ...m, loading: false, error: e instanceof Error ? e.message : "Error" }));
+    } finally {
+      busy.current = false;
+    }
+  }, []);
   useEffect(() => {
-    setList((cur) => {
-      const { list: next, added } = mergeFeed(cur, incoming);
-      if (cur.length && added) setNewCount((n) => n + added);
-      return next;
-    });
-  }, [incoming]);
+    void load(true);
+  }, [load]);
+  // Next page when the viewer is five videos from the end.
+  useEffect(() => {
+    if (list.length && !meta.done && active >= list.length - 5) void load();
+  }, [active, list.length, meta.done, load]);
 
   useEffect(() => {
     const root = scroller.current;
@@ -81,57 +102,37 @@ function Feed() {
     return () => io.disconnect();
   }, [list.length]);
 
-  const loading = q.isPending || (backup.fetchStatus === "fetching" && !list.length);
+  const loading = meta.loading && !list.length;
 
   return (
     <AppShell bare>
       <div className="relative h-dvh bg-black text-white">
-        <Link
-          to="/"
-          className="absolute left-4 top-[max(1rem,env(safe-area-inset-top))] z-20 text-[20px] font-extrabold drop-shadow"
-        >
-          x<span className="text-primary">video</span>{" "}
-          <span className="ml-1 rounded bg-like px-1.5 py-0.5 align-middle text-[11px] font-bold">
-            LIVE
-          </span>
-        </Link>
-        <div className="absolute right-3 top-[max(0.5rem,env(safe-area-inset-top))] z-20 flex items-center gap-2">
-          <PaidRefresh
-            range="live"
-            refreshedAt={q.data?.refreshedAt}
-            onDone={() => q.refetch()}
-            dark
-          />
-          <CoinButton dark />
+        <div className="absolute inset-x-3 top-[max(0.5rem,env(safe-area-inset-top))] z-20 grid grid-cols-[1fr_auto_1fr] items-center">
           <button
             type="button"
             aria-label={muted ? "Unmute" : "Mute"}
             onClick={() => setSound(muted)}
-            className="grid size-11 place-items-center rounded-full bg-black/40"
+            className="grid size-11 place-items-center justify-self-start rounded-full bg-black/40"
           >
             {muted ? <VolumeX className="size-5" /> : <Volume2 className="size-5" />}
           </button>
+          <Link to="/" className="text-[20px] font-extrabold drop-shadow">
+            x<span className="text-primary">video</span>
+          </Link>
+          <div className="justify-self-end">
+            <PaidRefresh
+              range="live"
+              refreshedAt={meta.refreshedAt}
+              onDone={() => void load(true)}
+              dark
+            />
+          </div>
         </div>
         {muted && list.length > 0 && (
           <TapForSound
             onClick={() => setSound(true)}
-            className={`absolute left-1/2 z-20 -translate-x-1/2 ${newCount > 0 ? "top-28" : "top-16"}`}
+            className="absolute left-1/2 top-16 z-20 -translate-x-1/2"
           />
-        )}
-        {newCount > 0 && (
-          <button
-            type="button"
-            className="absolute left-1/2 top-16 z-20 min-h-11 -translate-x-1/2 rounded-full bg-primary px-4 text-[14px] font-bold shadow-lg"
-            onClick={() => {
-              scroller.current?.scrollTo({
-                top: (list.length - newCount) * (scroller.current?.clientHeight ?? 0),
-                behavior: "smooth",
-              });
-              setNewCount(0);
-            }}
-          >
-            {newCount} new video{newCount === 1 ? "" : "s"}
-          </button>
         )}
 
         {loading ? (
@@ -141,19 +142,25 @@ function Feed() {
         ) : !list.length ? (
           <div className="grid h-full place-items-center [&_p]:text-white/70">
             <StatusMessage
-              title={q.data?.error ? "The live source is offline" : "Nothing live yet"}
+              title={
+                meta.error
+                  ? "Couldn't load your feed"
+                  : meta.sourceError
+                    ? "The video source is offline"
+                    : "Nothing here yet"
+              }
               action={
                 <button
                   type="button"
                   className={`${pillButton} bg-white text-black`}
-                  onClick={() => q.refetch()}
+                  onClick={() => void load(true)}
                 >
-                  Check again
+                  Try again
                 </button>
               }
             >
-              {q.data?.error
-                ? "The feed fills in automatically as soon as X is reachable again."
+              {(meta.error ?? meta.sourceError)
+                ? "Check your connection, then try again."
                 : "New videos appear here as they take off."}
             </StatusMessage>
           </div>
@@ -197,6 +204,7 @@ function FeedItem({
 }) {
   const ref = useRef<HTMLVideoElement>(null);
   const { liked, toggle: toggleLike } = useLike(video);
+  useWatchTracking(ref, video.id, active && near);
   const [paused, setPaused] = useState(false);
   const soundBlocked = useRef(onSoundBlocked);
   soundBlocked.current = onSoundBlocked;
@@ -285,7 +293,13 @@ function FeedItem({
           </span>
           Share
         </button>
-        <a className={side} href={video.url} target="_blank" rel="noreferrer">
+        <a
+          className={side}
+          href={video.url}
+          target="_blank"
+          rel="noreferrer"
+          onClick={() => track({ kind: "open_x", id: video.id })}
+        >
           <span className={sideBtn}>
             <ExternalLink className="size-6" />
           </span>

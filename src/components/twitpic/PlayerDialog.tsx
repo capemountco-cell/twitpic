@@ -20,6 +20,7 @@ import { recordView } from "@/lib/twitpic/api";
 import { addHistory, updateLibrary } from "@/lib/twitpic/library";
 import { pausePreviews } from "@/lib/twitpic/preview";
 import { startPlayback, updateSettings } from "@/lib/twitpic/settings";
+import { track, useWatchTracking } from "@/lib/twitpic/taste";
 import type { Video } from "@/lib/twitpic/types";
 import { Verified } from "./icons";
 import { useLike, VideoActions } from "./VideoActions";
@@ -129,6 +130,7 @@ export function PlayerDialog({ videos, index, onIndex }: Props) {
   // Videos play with nothing on top; a tap on the video shows the controls, the post and its buttons.
   const [chrome, setChrome] = useState(false);
   const playback = usePlayback(ref, video?.id ?? "");
+  useWatchTracking(ref, video?.id ?? "", !!video);
   const [expanded, setExpanded] = useState(false);
   const [rate, setRate] = useState(1);
 
@@ -346,6 +348,7 @@ export function PlayerDialog({ videos, index, onIndex }: Props) {
             <AuthorRow video={video} dark />
             <a
               href={video.url}
+              onClick={() => track({ kind: "open_x", id: video.id })}
               target="_blank"
               rel="noreferrer"
               aria-label="Open on X"

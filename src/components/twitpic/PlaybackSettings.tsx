@@ -1,5 +1,7 @@
 import { VolumeX } from "lucide-react";
-import { useId } from "react";
+import { useId, useState } from "react";
+import { toast } from "sonner";
+import { resetTaste } from "@/lib/twitpic/api";
 import { updateSettings, useSettings, type Settings } from "@/lib/twitpic/settings";
 
 function Toggle({
@@ -79,6 +81,51 @@ export function PlaybackSettings() {
         <VolumeX className="mt-px size-[18px] shrink-0 text-primary" aria-hidden />
         Grid previews never play sound, whatever these settings say. They also stay off if your
         device asks for reduced motion.
+      </p>
+    </section>
+  );
+}
+
+/** "For you" settings: forget what this browser watched and liked. */
+export function RecommendationSettings() {
+  const [state, setState] = useState<"idle" | "busy" | "done">("idle");
+  return (
+    <section aria-labelledby="foryou-heading" className="mt-8 max-w-xl">
+      <h2
+        id="foryou-heading"
+        className="ml-1 text-[13px] font-bold uppercase tracking-wide text-muted-foreground"
+      >
+        For you
+      </h2>
+      <div className="mt-2 overflow-hidden rounded-xl border bg-card">
+        <button
+          type="button"
+          disabled={state === "busy"}
+          onClick={async () => {
+            if (
+              !window.confirm(
+                "Reset your recommendations? For you forgets what you watched, liked and searched, and starts over from what's popular. Your Like tab stays.",
+              )
+            )
+              return;
+            setState("busy");
+            try {
+              await resetTaste();
+              setState("done");
+              toast.success("Recommendations reset");
+            } catch {
+              setState("idle");
+              toast.error("Couldn't reset. Try again.");
+            }
+          }}
+          className="flex min-h-12 w-full items-center px-4 text-left text-[16px] font-semibold text-like disabled:opacity-50"
+        >
+          {state === "busy" ? "Resetting…" : "Reset my recommendations"}
+        </button>
+      </div>
+      <p className="ml-1 mt-2 text-[13px] leading-[18px] text-muted-foreground">
+        For you learns from what you watch to the end, skip, like, share and search, on this device
+        only.
       </p>
     </section>
   );
