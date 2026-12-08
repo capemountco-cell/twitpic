@@ -14,7 +14,9 @@ import {
   creditsToDollars,
   money,
   type AdminStats,
+  type FeedConfig,
   type Limits,
+  type Weights,
   type VideoStat,
 } from "@/lib/twitpic/admin";
 import { compact } from "@/lib/twitpic/format";
@@ -706,12 +708,14 @@ function NumberField({
   value,
   onChange,
   suffix,
+  decimal,
 }: {
   label: string;
   help?: string;
   value: number;
   onChange: (n: number) => void;
   suffix?: string;
+  decimal?: boolean;
 }) {
   return (
     <label className="block space-y-1">
@@ -719,7 +723,8 @@ function NumberField({
       <div className="flex items-center gap-2">
         <Input
           type="number"
-          inputMode="numeric"
+          inputMode={decimal ? "decimal" : "numeric"}
+          step={decimal ? "any" : undefined}
           value={Number.isFinite(value) ? value : ""}
           onChange={(e) => onChange(e.target.value === "" ? NaN : Number(e.target.value))}
           className="h-10 max-w-40 tabular-nums"
@@ -727,6 +732,50 @@ function NumberField({
         {suffix && <span className="text-[13px] text-muted-foreground">{suffix}</span>}
       </div>
       {help && <span className="block text-[12px] text-muted-foreground">{help}</span>}
+    </label>
+  );
+}
+
+const WEIGHTS: { id: keyof Weights; label: string }[] = [
+  { id: "likes", label: "Like" },
+  { id: "retweets", label: "Repost" },
+  { id: "replies", label: "Reply" },
+  { id: "quotes", label: "Quote" },
+  { id: "bookmarks", label: "Bookmark" },
+  { id: "views", label: "View" },
+  { id: "votes", label: "xvideo vote" },
+];
+
+function ListField({
+  label,
+  help,
+  value,
+  onChange,
+}: {
+  label: string;
+  help: string;
+  value: string[];
+  onChange: (v: string[]) => void;
+}) {
+  const [text, setText] = useState(value.join("\n"));
+  return (
+    <label className="block space-y-1">
+      <span className="text-[14px] font-semibold">{label}</span>
+      <textarea
+        value={text}
+        rows={5}
+        onChange={(e) => {
+          setText(e.target.value);
+          onChange(
+            e.target.value
+              .split(/\n|,/)
+              .map((w) => w.trim().replace(/^@/, "").toLowerCase())
+              .filter(Boolean),
+          );
+        }}
+        className="w-full rounded-md border bg-background px-3 py-2 text-[14px]"
+      />
+      <span className="block text-[12px] text-muted-foreground">{help}</span>
     </label>
   );
 }
@@ -747,6 +796,12 @@ function LimitsForm({
   const set = <K extends keyof Limits>(k: K, v: Limits[K]) => setForm((f) => ({ ...f, [k]: v }));
   const setRange = (r: Range, k: keyof Limits["ranges"][Range], v: number) =>
     setForm((f) => ({ ...f, ranges: { ...f.ranges, [r]: { ...f.ranges[r], [k]: v } } }));
+  const setFeed = <K extends keyof FeedConfig>(k: K, v: FeedConfig[K]) =>
+    setForm((f) => ({ ...f, feed: { ...f.feed, [k]: v } }));
+  const setWeight = (k: keyof Weights, v: number) =>
+    setForm((f) => ({ ...f, feed: { ...f.feed, weights: { ...f.feed.weights, [k]: v } } }));
+  // Re-mounts the word lists when the form is reset from outside them.
+  const [listKey, setListKey] = useState(0);
   const setPack = (i: number, k: "coins" | "cents" | "id", v: string | number) =>
     setForm((f) => ({ ...f, packs: f.packs.map((p, j) => (j === i ? { ...p, [k]: v } : p)) }));
 
@@ -762,6 +817,7 @@ function LimitsForm({
     try {
       const r = await adminCall<{ limits: Limits }>(adminKey, "admin_limits", { limits });
       setForm(r.limits);
+      setListKey((k) => k + 1);
       setMsg("Saved. The site and apps use the new limits within a minute.");
       onSaved();
     } catch (err) {
@@ -886,6 +942,126 @@ function LimitsForm({
         </p>
       </Card>
 
+      <Card title="Feed curation">
+        <div className="space-y-5">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <div className="font-semibold">Show each video once</div>
+              <div className="text-[13px] text-muted-foreground">
+                Hides re-shares of the same video and re-uploads of the same file, keeping the copy
+                with the most engagement. Applies to rankings and searches.
+              </div>
+            </div>
+            <Switch
+              checked={form.feed.dedupe}
+              onCheckedChange={(v) => setFeed("dedupe", v)}
+              aria-label="Show each video once"
+            />
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-3">
+            <NumberField
+              label="Max videos per account"
+              value={form.feed.maxPerAuthor}
+              onChange={(n) => setFeed("maxPerAuthor", n)}
+              help="In any one ranking. 0 = no limit."
+            />
+            <NumberField
+              label="Shortest video"
+              value={form.feed.minDurationSec}
+              onChange={(n) => setFeed("minDurationSec", n)}
+              suffix="seconds"
+              help="0 = no limit."
+            />
+            <NumberField
+              label="Longest video"
+              value={form.feed.maxDurationSec}
+              onChange={(n) => setFeed("maxDurationSec", n)}
+              suffix="seconds"
+              help="0 = no limit."
+            />
+          </div>
+
+          <div>
+            <div className="font-semibold">Variety (Trending sort)</div>
+            <p className="mb-3 text-[13px] text-muted-foreground">
+              Like X’s own feed: an account’s 2nd video keeps “decay” of its score, the 3rd decay²,
+              and so on, never below “floor”. The same goes for videos sharing a hashtag, so one
+              show or fandom can’t fill the page. 1 = off; lower = more variety. X uses 0.5 and 0.25
+              for accounts.
+            </p>
+            <div className="grid gap-4 sm:grid-cols-4">
+              <NumberField
+                decimal
+                label="Account decay"
+                value={form.feed.authorDecay}
+                onChange={(n) => setFeed("authorDecay", n)}
+              />
+              <NumberField
+                decimal
+                label="Account floor"
+                value={form.feed.authorFloor}
+                onChange={(n) => setFeed("authorFloor", n)}
+              />
+              <NumberField
+                decimal
+                label="Hashtag decay"
+                value={form.feed.topicDecay}
+                onChange={(n) => setFeed("topicDecay", n)}
+              />
+              <NumberField
+                decimal
+                label="Hashtag floor"
+                value={form.feed.topicFloor}
+                onChange={(n) => setFeed("topicFloor", n)}
+              />
+            </div>
+          </div>
+
+          <div>
+            <div className="font-semibold">Trending score</div>
+            <p className="mb-3 text-[13px] text-muted-foreground">
+              Points per interaction, divided by (hours old + 2)^freshness. Higher freshness favours
+              new posts; 0 ignores age.
+            </p>
+            <div className="grid gap-4 sm:grid-cols-4">
+              {WEIGHTS.map(({ id, label }) => (
+                <NumberField
+                  key={id}
+                  decimal
+                  label={label}
+                  value={form.feed.weights[id]}
+                  onChange={(n) => setWeight(id, n)}
+                />
+              ))}
+              <NumberField
+                decimal
+                label="Freshness"
+                value={form.feed.gravity}
+                onChange={(n) => setFeed("gravity", n)}
+              />
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <ListField
+              key={`w${listKey}`}
+              label="Blocked words and hashtags"
+              help="One per line. Left out of every X search, so they cost no credits, and hidden from what’s already stored."
+              value={form.feed.blockedWords}
+              onChange={(v) => setFeed("blockedWords", v)}
+            />
+            <ListField
+              key={`h${listKey}`}
+              label="Blocked accounts"
+              help="X handles, one per line. Left out of every search too."
+              value={form.feed.blockedHandles}
+              onChange={(v) => setFeed("blockedHandles", v)}
+            />
+          </div>
+        </div>
+      </Card>
+
       <Card title="Coin packs (Stripe)">
         <div className="space-y-2">
           {form.packs.map((p, i) => (
@@ -954,10 +1130,25 @@ function LimitsForm({
         <Button disabled={busy || !dirty} onClick={() => save(form)}>
           {busy ? "Saving…" : "Save limits"}
         </Button>
-        <Button variant="outline" disabled={busy || !dirty} onClick={() => setForm(data.limits)}>
+        <Button
+          variant="outline"
+          disabled={busy || !dirty}
+          onClick={() => {
+            setForm(data.limits);
+            setListKey((k) => k + 1);
+          }}
+        >
           Discard changes
         </Button>
-        <Button variant="ghost" disabled={busy} onClick={() => save(data.defaults)}>
+        <Button
+          variant="ghost"
+          disabled={busy}
+          onClick={() => {
+            if (confirm("Reset every limit, price and feed setting to the defaults?")) {
+              void save(data.defaults);
+            }
+          }}
+        >
           Reset to defaults
         </Button>
         {msg && <span className="text-[14px]">{msg}</span>}

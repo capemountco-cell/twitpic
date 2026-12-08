@@ -41,6 +41,7 @@ import {
   searchKey,
   searchQuery,
   sortVideos,
+  dedupeVideos,
   toRow,
   trendingQuery,
   hashSecret,
@@ -267,10 +268,11 @@ async function recordFetch(key: string, ids: string[], error: string | null, ref
 /** Pulls a window from TwitterAPI.io into the cache. Returns whether it worked. */
 async function refreshRange(range: Range): Promise<boolean> {
   const key = `range:${range}`;
-  const cfg = { ...RANGES[range], ...(await getLimits()).ranges[range] };
+  const lim = await getLimits();
+  const cfg = { ...RANGES[range], ...lim.ranges[range] };
   try {
     const videos = await searchTwitter(
-      trendingQuery(range, Date.now(), cfg.minFaves),
+      trendingQuery(range, Date.now(), cfg.minFaves, lim.feed),
       cfg.queryType,
       cfg.pages,
     );
@@ -303,7 +305,8 @@ async function feed(p: URLSearchParams): Promise<Response> {
   const limit = Math.min(Math.max(Number(p.get("limit")) || 30, 1), 60);
   const offset = Math.min(Math.max(Number(p.get("offset")) || 0, 0), 600);
   const safe = p.get("safe") !== "0";
-  const cfg = { ...RANGES[range], ...(await getLimits()).ranges[range] };
+  const lim = await getLimits();
+  const cfg = { ...RANGES[range], ...lim.ranges[range] };
   const key = `range:${range}`;
 
   const state = await getFetch(key);
@@ -342,7 +345,7 @@ async function feed(p: URLSearchParams): Promise<Response> {
         ? "view_count.desc"
         : "like_count.desc";
   const rows = await loadRows(`select=*&${filter}&order=${order}&limit=600`);
-  const sorted = sortVideos(rows, sort, Date.now());
+  const sorted = sortVideos(rows, sort, Date.now(), lim.feed);
   const page = sorted.slice(offset, offset + limit);
   // A spent daily budget isn't an outage: apps keep showing the last ranking.
   const failed = !!fresh?.error && !fresh.error.startsWith("budget");
@@ -459,11 +462,11 @@ async function search(req: Request): Promise<Response> {
   if (!device) return noDevice();
   const body = await readBody(req);
   const raw = typeof body["q"] === "string" ? body["q"] : "";
-  const q = searchQuery(raw);
+  const lim = await getLimits();
+  const q = searchQuery(raw, lim.feed);
   if (!q) return json({ error: "Type something to search" }, 400);
   const safe = body["safe"] !== false;
   const key = searchKey(raw);
-  const lim = await getLimits();
   const cost = lim.searchCost;
 
   const state = await getFetch(key);
@@ -522,7 +525,8 @@ async function search(req: Request): Promise<Response> {
     `select=*&tweet_id=in.(${ids.map((i) => `"${i}"`).join(",")})${safe ? "&sensitive=eq.false" : ""}`,
   );
   const byId = new Map(rows.map((v) => [v.id, v]));
-  return json({ query: raw, videos: ids.map((i) => byId.get(i)).filter(Boolean), ...meta });
+  const ordered = ids.map((i) => byId.get(i)).filter((v): v is Video => !!v);
+  return json({ query: raw, videos: lim.feed.dedupe ? dedupeVideos(ordered) : ordered, ...meta });
 }
 
 /** A paid refresh of one window. Free if it's refused (cooldown, budget, failure). */

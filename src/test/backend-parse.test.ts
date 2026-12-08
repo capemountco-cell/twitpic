@@ -24,6 +24,12 @@ import {
   searchKey,
   searchQuery,
   sortVideos,
+  DEFAULT_FEED,
+  dedupeVideos,
+  exclusions,
+  mediaId,
+  parseFeed,
+  discount,
   toRow,
   toVideo,
   trendingQuery,
@@ -197,16 +203,16 @@ describe("twitpic backend parsing", () => {
     const fresh = {
       ...toVideo(tweet({ id: "2", createdAt: "Tue Dec 10 11:00:00 +0000 2024", likeCount: 8000 }))!,
     };
-    expect(sortVideos([old, fresh], "trending", now).map((v) => v.id)).toEqual(["2", "1"]);
-    expect(sortVideos([fresh, old], "likes", now).map((v) => v.id)).toEqual(["1", "2"]);
-    expect(sortVideos([old, fresh], "latest", now).map((v) => v.id)).toEqual(["2", "1"]);
+    expect(sortVideos([old, fresh], "trending", now, ALL).map((v) => v.id)).toEqual(["2", "1"]);
+    expect(sortVideos([fresh, old], "likes", now, ALL).map((v) => v.id)).toEqual(["1", "2"]);
+    expect(sortVideos([old, fresh], "latest", now, ALL).map((v) => v.id)).toEqual(["2", "1"]);
   });
 
   it("lets twitpic votes lift a video in the trending sort", () => {
     const now = Date.parse("2024-12-10T12:00:00Z");
     const a = toVideo(tweet({ id: "1", likeCount: 1000 }))!;
     const b = { ...toVideo(tweet({ id: "2", likeCount: 900 }))!, votes: 10 };
-    expect(sortVideos([a, b], "trending", now).map((v) => v.id)).toEqual(["2", "1"]);
+    expect(sortVideos([a, b], "trending", now, ALL).map((v) => v.id)).toEqual(["2", "1"]);
     expect(isVoterId("3f2a1c4e-1111-4a2b-9c3d-123456789abc")).toBe(true);
     expect(isVoterId("nope")).toBe(false);
   });
@@ -316,4 +322,128 @@ describe("admin account", () => {
     expect(a.hash).toBe(await tokenHash(a.token));
     expect(a.hash).not.toContain(a.token);
   });
+
+  describe("feed curation", () => {
+    const now = Date.parse("2024-12-10T12:00:00Z");
+    const vid = (
+      id: string,
+      o: {
+        media?: string;
+        ms?: number;
+        w?: number;
+        h?: number;
+        likes?: number;
+        handle?: string;
+        text?: string;
+      } = {},
+    ) => {
+      const v = toVideo(tweet({ id, likeCount: o.likes ?? 1000 }))!;
+      return {
+        ...v,
+        text: o.text ?? v.text,
+        author: { ...v.author, handle: o.handle ?? `user${id}` },
+        video: {
+          ...v.video,
+          url: `https://video.twimg.com/amplify_video/${o.media ?? "9" + id}/vid/avc1/720x1280/a.mp4`,
+          durationMs: o.ms ?? 10_000 + Number(id),
+          width: o.w ?? 720,
+          height: o.h ?? 1280,
+        },
+      };
+    };
+
+    it("reads the media id from the MP4 URL", () => {
+      expect(mediaId("https://video.twimg.com/ext_tw_video/123/pu/vid/a.mp4")).toBe("123");
+      expect(mediaId("https://example.com/a.mp4")).toBeNull();
+    });
+
+    it("keeps one copy of a re-shared or re-uploaded video, the most engaging one", () => {
+      const original = vid("1", { media: "77", likes: 5000 });
+      const reshare = vid("2", { media: "77", likes: 9000 });
+      const reupload = vid("3", { ms: 174_098, w: 1280, h: 720 });
+      const reupload2 = vid("4", { ms: 174_098, w: 1920, h: 1080 });
+      const otherShape = vid("5", { ms: 174_098, w: 720, h: 720 });
+      const short = [vid("6", { ms: 1500 }), vid("7", { ms: 1500 })];
+      expect(
+        dedupeVideos([original, reshare, reupload, reupload2, otherShape, ...short]).map(
+          (v) => v.id,
+        ),
+      ).toEqual(["1", "3", "5", "6", "7"]);
+      expect(sortVideos([original, reshare], "likes", now).map((v) => v.id)).toEqual(["2"]);
+      expect(sortVideos([original, reshare], "likes", now, ALL)).toHaveLength(2);
+    });
+
+    it("spreads accounts and hashtags out like X's diversity discount", () => {
+      expect(discount(0, 0.5, 0.25)).toBe(1);
+      expect(discount(1, 0.5, 0.25)).toBe(0.625);
+      const feed = { ...DEFAULT_FEED, maxPerAuthor: 0 };
+      const a1 = vid("1", { handle: "fan", likes: 3000 });
+      const a2 = vid("2", { handle: "fan", likes: 2900 });
+      const b = vid("3", { handle: "other", likes: 2000 });
+      expect(sortVideos([a1, a2, b], "trending", now, feed).map((v) => v.id)).toEqual([
+        "1",
+        "3",
+        "2",
+      ]);
+      const t1 = vid("4", { text: "wow #Show", likes: 3000 });
+      const t2 = vid("5", { text: "omg #show", likes: 2900 });
+      const t3 = vid("6", { text: "news", likes: 2200 });
+      expect(sortVideos([t1, t2, t3], "trending", now, feed).map((v) => v.id)).toEqual([
+        "4",
+        "6",
+        "5",
+      ]);
+      const capped = sortVideos([a1, a2, b], "likes", now, { ...DEFAULT_FEED, maxPerAuthor: 1 });
+      expect(capped.map((v) => v.id)).toEqual(["1", "3"]);
+    });
+
+    it("filters blocked words, accounts and lengths, and keeps them out of searches", () => {
+      const feed = parseFeed({
+        blockedWords: "Spoiler\n#jeolee, two words, bad:op, x".split("\n").join("\n"),
+        blockedHandles: ["@SpamBot", "not a handle"],
+        minDurationSec: 5,
+      });
+      expect(feed.blockedWords).toEqual(["spoiler", "#jeolee", "two words", "x"]);
+      expect(feed.blockedHandles).toEqual(["spambot"]);
+      expect(exclusions(feed)).toBe(' -spoiler -#jeolee -"two words" -x -from:spambot');
+      expect(trendingQuery("24h", 1_700_000_000_000, 10, feed)).toContain("-from:spambot");
+      expect(searchQuery("cats", feed)).toContain(' -"two words"');
+      const kept = sortVideos(
+        [
+          vid("1", { text: "big SPOILER" }),
+          vid("2", { handle: "SpamBot" }),
+          vid("3", { ms: 3000 }),
+          vid("4"),
+        ],
+        "latest",
+        now,
+        feed,
+      );
+      expect(kept.map((v) => v.id)).toEqual(["4"]);
+    });
+
+    it("clamps feed settings", () => {
+      const f = parseFeed({
+        gravity: 9,
+        authorDecay: -1,
+        weights: { likes: "2.5", views: "x" },
+        maxPerAuthor: 500,
+      });
+      expect(f.gravity).toBe(3);
+      expect(f.authorDecay).toBe(0);
+      expect(f.weights.likes).toBe(2.5);
+      expect(f.weights.views).toBe(DEFAULT_FEED.weights.views);
+      expect(f.maxPerAuthor).toBe(100);
+      expect(parseLimits({}).feed).toEqual(DEFAULT_FEED);
+    });
+  });
 });
+
+/** Every video shown: no dedupe, diversity or caps, for tests about plain ordering. */
+const ALL = {
+  ...DEFAULT_FEED,
+  dedupe: false,
+  authorDecay: 1,
+  topicDecay: 1,
+  maxPerAuthor: 0,
+};

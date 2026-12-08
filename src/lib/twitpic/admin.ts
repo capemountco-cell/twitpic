@@ -18,6 +18,32 @@ export type Limits = {
   paused: boolean;
   packs: Pack[];
   ranges: Record<Range, RangeLimits>;
+  feed: FeedConfig;
+};
+
+export type Weights = {
+  likes: number;
+  retweets: number;
+  replies: number;
+  quotes: number;
+  bookmarks: number;
+  views: number;
+  votes: number;
+};
+
+export type FeedConfig = {
+  dedupe: boolean;
+  weights: Weights;
+  gravity: number;
+  authorDecay: number;
+  authorFloor: number;
+  topicDecay: number;
+  topicFloor: number;
+  maxPerAuthor: number;
+  minDurationSec: number;
+  maxDurationSec: number;
+  blockedWords: string[];
+  blockedHandles: string[];
 };
 
 export type DayStats = {

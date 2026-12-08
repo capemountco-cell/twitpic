@@ -62,6 +62,64 @@ export type Limits = {
   paused: boolean;
   packs: Pack[];
   ranges: Record<Range, RangeLimits>;
+  /** How rankings are curated: duplicates, diversity, scoring and blocked words. */
+  feed: FeedConfig;
+};
+
+export type Weights = {
+  likes: number;
+  retweets: number;
+  replies: number;
+  quotes: number;
+  bookmarks: number;
+  views: number;
+  votes: number;
+};
+
+export type FeedConfig = {
+  /** Show each video once: re-shares of the same media, and re-uploads of the same file. */
+  dedupe: boolean;
+  /** Points per like, retweet, … in the trending score. */
+  weights: Weights;
+  /** How fast the trending score falls with age: score / (hours + 2) ^ gravity. 0 = age doesn't matter. */
+  gravity: number;
+  /** An account's 2nd video keeps decay of its score, its 3rd decay², … never less than floor (X uses 0.5 / 0.25). */
+  authorDecay: number;
+  authorFloor: number;
+  /** The same for videos that share a hashtag, so one fandom or event can't fill the page. 1 = off. */
+  topicDecay: number;
+  topicFloor: number;
+  /** Most videos one account can have in a ranking (0 = no limit). */
+  maxPerAuthor: number;
+  /** Hide videos shorter / longer than this many seconds (0 = no limit). */
+  minDurationSec: number;
+  maxDurationSec: number;
+  /** Left out of every TwitterAPI.io search, so they cost no credits. */
+  blockedWords: string[];
+  blockedHandles: string[];
+};
+
+export const DEFAULT_FEED: FeedConfig = {
+  dedupe: true,
+  weights: {
+    likes: 1,
+    retweets: 2,
+    replies: 0.5,
+    quotes: 1.5,
+    bookmarks: 0.5,
+    views: 0.005,
+    votes: 50,
+  },
+  gravity: 1.3,
+  authorDecay: 0.5,
+  authorFloor: 0.25,
+  topicDecay: 0.7,
+  topicFloor: 0.2,
+  maxPerAuthor: 3,
+  minDurationSec: 0,
+  maxDurationSec: 0,
+  blockedWords: [],
+  blockedHandles: [],
 };
 
 export const DEFAULT_LIMITS: Limits = {
@@ -82,12 +140,72 @@ export const DEFAULT_LIMITS: Limits = {
     "3d": { refreshMin: 1440, pages: 3, minFaves: 5000 },
     "7d": { refreshMin: 1440, pages: 3, minFaves: 10000 },
   },
+  feed: DEFAULT_FEED,
 };
 
 function int(v: unknown, fallback: number, min: number, max: number): number {
   const n = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN;
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+function dec(v: unknown, fallback: number, min: number, max: number): number {
+  const n = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN;
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n * 1000) / 1000));
+}
+
+function words(v: unknown, ok: (w: string) => boolean, max: number): string[] {
+  const list = Array.isArray(v) ? v : typeof v === "string" ? v.split(/[\n,]/) : [];
+  const out: string[] = [];
+  for (const x of list) {
+    if (typeof x !== "string") continue;
+    const w = x.replace(/\s+/g, " ").trim().toLowerCase();
+    if (w && ok(w) && !out.includes(w)) out.push(w);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+/** Words may hold letters, digits, spaces, # _ ' - ; nothing that changes the search's meaning. */
+const BLOCKED_WORD = /^[\p{L}\p{N}#_' -]{1,40}$/u;
+const HANDLE = /^[a-z0-9_]{1,15}$/;
+
+export function parseFeed(raw: unknown): FeedConfig {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const d = DEFAULT_FEED;
+  const w = (r["weights"] && typeof r["weights"] === "object" ? r["weights"] : {}) as Record<
+    string,
+    unknown
+  >;
+  const weights = {} as Weights;
+  for (const k of Object.keys(d.weights) as (keyof Weights)[]) {
+    weights[k] = dec(w[k], d.weights[k], 0, 10_000);
+  }
+  const floor = (k: "authorFloor" | "topicFloor") => dec(r[k], d[k], 0, 1);
+  return {
+    dedupe: typeof r["dedupe"] === "boolean" ? r["dedupe"] : d.dedupe,
+    weights,
+    gravity: dec(r["gravity"], d.gravity, 0, 3),
+    authorDecay: dec(r["authorDecay"], d.authorDecay, 0, 1),
+    authorFloor: floor("authorFloor"),
+    topicDecay: dec(r["topicDecay"], d.topicDecay, 0, 1),
+    topicFloor: floor("topicFloor"),
+    maxPerAuthor: int(r["maxPerAuthor"], d.maxPerAuthor, 0, 100),
+    minDurationSec: int(r["minDurationSec"], d.minDurationSec, 0, 36_000),
+    maxDurationSec: int(r["maxDurationSec"], d.maxDurationSec, 0, 36_000),
+    blockedWords: words(r["blockedWords"], (x) => BLOCKED_WORD.test(x), 30),
+    blockedHandles: words(
+      Array.isArray(r["blockedHandles"]) || typeof r["blockedHandles"] === "string"
+        ? (Array.isArray(r["blockedHandles"])
+            ? r["blockedHandles"]
+            : String(r["blockedHandles"]).split(/[\n,\s]/)
+          ).map((h) => (typeof h === "string" ? h.replace(/^@/, "") : h))
+        : [],
+      (x) => HANDLE.test(x),
+      30,
+    ),
+  };
 }
 
 /** Reads stored or submitted limits: unknown fields are dropped, numbers are clamped to safe ranges. */
@@ -135,6 +253,7 @@ export function parseLimits(raw: unknown): Limits {
     paused: typeof r["paused"] === "boolean" ? r["paused"] : d.paused,
     packs,
     ranges,
+    feed: parseFeed(r["feed"]),
   };
 }
 
@@ -181,20 +300,36 @@ export function trendingQuery(
   range: Range,
   nowMs: number,
   minFaves = DEFAULT_LIMITS.ranges[range].minFaves,
+  feed: FeedConfig = DEFAULT_FEED,
 ): string {
   const since = Math.floor(nowMs / 1000) - RANGES[range].hours * 3600;
-  return `filter:native_video min_faves:${minFaves} -filter:replies -filter:retweets since_time:${since}`;
+  return `filter:native_video min_faves:${minFaves} -filter:replies -filter:retweets since_time:${since}${exclusions(feed)}`;
+}
+
+/** " -word -\"two words\" -from:handle": blocked terms are dropped by X, so they cost no credits. */
+export function exclusions(feed: FeedConfig): string {
+  const parts = [
+    ...feed.blockedWords.map((w) => (w.includes(" ") ? `-"${w.replace(/"/g, "")}"` : `-${w}`)),
+    ...feed.blockedHandles.map((h) => `-from:${h}`),
+  ];
+  // X rejects very long queries; keep the exclusions to a safe length.
+  let out = "";
+  for (const p of parts) {
+    if (out.length + p.length + 1 > 350) break;
+    out += ` ${p}`;
+  }
+  return out;
 }
 
 /** Cleans a user search into a safe query fragment (≤ 100 chars, no operators that widen the search). */
-export function searchQuery(q: string): string | null {
+export function searchQuery(q: string, feed: FeedConfig = DEFAULT_FEED): string | null {
   const cleaned = q
     .replace(/\p{Cc}/gu, " ")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 100);
   if (!cleaned) return null;
-  return `${cleaned} filter:native_video -filter:replies -filter:retweets`;
+  return `${cleaned} filter:native_video -filter:replies -filter:retweets${exclusions(feed)}`;
 }
 
 export function searchKey(q: string): string {
@@ -387,33 +522,138 @@ export function fxVideo(body: J): Video["video"] | null {
 }
 
 /** Engagement score with time decay, so a fresh post with fast likes beats an old post with more. */
-export function trendScore(v: Video, nowMs: number): number {
+export function trendScore(
+  v: Video,
+  nowMs: number,
+  w: Weights = DEFAULT_FEED.weights,
+  gravity = DEFAULT_FEED.gravity,
+): number {
   const s = v.stats;
-  // An xvideo vote counts like 50 likes on X, so viewers can lift a video.
+  // By default an xvideo vote counts like 50 likes on X, so viewers can lift a video.
   const engagement =
-    50 * (v.votes ?? 0) +
-    s.likes +
-    2 * s.retweets +
-    0.5 * s.replies +
-    1.5 * s.quotes +
-    0.5 * s.bookmarks +
-    s.views / 200;
+    w.votes * (v.votes ?? 0) +
+    w.likes * s.likes +
+    w.retweets * s.retweets +
+    w.replies * s.replies +
+    w.quotes * s.quotes +
+    w.bookmarks * s.bookmarks +
+    w.views * s.views;
   const hours = Math.max(0, (nowMs - Date.parse(v.createdAt)) / 3_600_000);
-  return engagement / Math.pow(hours + 2, 1.3);
+  return engagement / Math.pow(hours + 2, gravity);
 }
 
-export function sortVideos(videos: Video[], sort: Sort, nowMs: number): Video[] {
-  const out = [...videos];
+/** The video's media id from its MP4 URL: shared across every tweet that re-posts the same upload. */
+export function mediaId(url: string): string | null {
+  return /\/(?:amplify_video|ext_tw_video)\/(\d+)\//.exec(url)?.[1] ?? null;
+}
+
+/**
+ * Keeps the first of each video, in the order given. Two tweets are the same video when they carry the
+ * same media (X's MediaIdDeduplicationFilter), or when the file has the same length to the millisecond
+ * and the same shape (a re-upload of the same file; X uses visual clusters we don't have).
+ */
+export function dedupeVideos(videos: Video[]): Video[] {
+  const media = new Set<string>();
+  const files = new Map<number, number[]>();
+  const out: Video[] = [];
+  for (const v of videos) {
+    const m = mediaId(v.video.url);
+    if (m && media.has(m)) continue;
+    const d = v.video.durationMs;
+    const ar = v.video.width && v.video.height ? v.video.width / v.video.height : null;
+    // Very short clips collide by chance, so length only counts from 4 seconds.
+    if (d && d >= 4000 && ar) {
+      const seen = files.get(d) ?? [];
+      if (seen.some((x) => Math.abs(x - ar) / x < 0.02)) continue;
+      seen.push(ar);
+      files.set(d, seen);
+    }
+    if (m) media.add(m);
+    out.push(v);
+  }
+  return out;
+}
+
+export function hashtags(text: string): string[] {
+  return [
+    ...new Set(
+      [...text.matchAll(/#([\p{L}\p{N}_]{2,60})/gu)].map((m) => (m[1] ?? "").toLowerCase()),
+    ),
+  ];
+}
+
+/** X's listwise diversity discount: (1 - floor) · decay^n + floor for the nth earlier video of the same group. */
+export function discount(n: number, decay: number, floor: number): number {
+  return (1 - floor) * Math.pow(decay, n) + floor;
+}
+
+/** Most engaging first: picks which copy of a duplicate survives. */
+const engagement = (v: Video) =>
+  v.stats.likes + 2 * v.stats.retweets + v.stats.views / 200 + 50 * (v.votes ?? 0);
+
+export function sortVideos(
+  videos: Video[],
+  sort: Sort,
+  nowMs: number,
+  feed: FeedConfig = DEFAULT_FEED,
+): Video[] {
+  let out = videos.filter((v) => {
+    const sec = (v.video.durationMs ?? 0) / 1000;
+    if (feed.minDurationSec && v.video.durationMs && sec < feed.minDurationSec) return false;
+    if (feed.maxDurationSec && sec > feed.maxDurationSec) return false;
+    if (feed.blockedHandles.includes(v.author.handle.toLowerCase())) return false;
+    const text = v.text.toLowerCase();
+    return !feed.blockedWords.some((w) => text.includes(w));
+  });
+  if (feed.dedupe) out = dedupeVideos([...out].sort((a, b) => engagement(b) - engagement(a)));
+
   switch (sort) {
     case "likes":
-      return out.sort((a, b) => b.stats.likes - a.stats.likes);
+      out.sort((a, b) => b.stats.likes - a.stats.likes);
+      break;
     case "views":
-      return out.sort((a, b) => b.stats.views - a.stats.views);
+      out.sort((a, b) => b.stats.views - a.stats.views);
+      break;
     case "latest":
-      return out.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-    default:
-      return out.sort((a, b) => trendScore(b, nowMs) - trendScore(a, nowMs));
+      out.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+      break;
+    default: {
+      const base = new Map(
+        out.map((v) => [v.id, trendScore(v, nowMs, feed.weights, feed.gravity)]),
+      );
+      out.sort((a, b) => base.get(b.id)! - base.get(a.id)!);
+      // Walk the list best-first and discount repeats of an account or a hashtag, then re-rank.
+      const byAuthor = new Map<string, number>();
+      const byTag = new Map<string, number>();
+      const final = new Map<string, number>();
+      for (const v of out) {
+        const a = v.author.handle.toLowerCase();
+        const tags = hashtags(v.text);
+        const na = byAuthor.get(a) ?? 0;
+        const nt = Math.max(0, ...tags.map((t) => byTag.get(t) ?? 0));
+        final.set(
+          v.id,
+          base.get(v.id)! *
+            discount(na, feed.authorDecay, feed.authorFloor) *
+            discount(nt, feed.topicDecay, feed.topicFloor),
+        );
+        byAuthor.set(a, na + 1);
+        for (const t of tags) byTag.set(t, (byTag.get(t) ?? 0) + 1);
+      }
+      out.sort((a, b) => final.get(b.id)! - final.get(a.id)!);
+    }
   }
+
+  if (feed.maxPerAuthor > 0) {
+    const count = new Map<string, number>();
+    out = out.filter((v) => {
+      const a = v.author.handle.toLowerCase();
+      const n = (count.get(a) ?? 0) + 1;
+      count.set(a, n);
+      return n <= feed.maxPerAuthor;
+    });
+  }
+  return out;
 }
 
 // ---- database row mapping (public.twitpic_videos) ----
