@@ -112,29 +112,14 @@ struct RankingView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Trending videos")
-                .font(.system(size: 28, weight: .heavy))
-            HStack(spacing: 6) {
-                LiveDot()
-                Text(updatedText)
-                    .font(.system(size: 14))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                PaidRefreshButton(range: model.range, refreshedAt: model.refreshedAt) {
-                    await model.load(filter: filter, force: true)
-                }
+        HStack {
+            Spacer(minLength: 0)
+            PaidRefreshButton(range: model.range, refreshedAt: model.refreshedAt) {
+                await model.load(filter: filter, force: true)
             }
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
-    }
-
-    private var updatedText: String {
-        guard let d = model.refreshedAt else { return "Updates daily from X" }
-        let ago = Format.timeAgo(d)
-        return ago == "now" ? "Updated just now" : "Updated \(ago) ago"
     }
 
     @ViewBuilder private var content: some View {

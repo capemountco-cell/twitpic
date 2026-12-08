@@ -3,7 +3,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { AppShell } from "@/components/twitpic/AppShell";
 import { Segmented } from "@/components/twitpic/Segmented";
-import { PaidRefresh, updatedLabel } from "@/components/twitpic/Coins";
+import { PaidRefresh } from "@/components/twitpic/Coins";
 import { PlayerDialog } from "@/components/twitpic/PlayerDialog";
 import { StatusMessage, pillButton } from "@/components/twitpic/StatusMessage";
 import { TileSkeleton, VideoTile } from "@/components/twitpic/VideoTile";
@@ -58,19 +58,8 @@ function Ranking() {
   return (
     <AppShell>
       <section className="mx-auto max-w-6xl px-4 pt-5">
-        <div className="flex items-end justify-between gap-3">
-          <div>
-            <h1 className="text-[26px] font-extrabold leading-tight tracking-tight">
-              Trending videos
-            </h1>
-            <p className="mt-0.5 flex items-center gap-1.5 text-[14px] text-muted-foreground">
-              <span className="relative flex size-2">
-                <span className="absolute inline-flex size-full animate-ping rounded-full bg-like opacity-60" />
-                <span className="relative inline-flex size-2 rounded-full bg-like" />
-              </span>
-              {updatedLabel(first?.refreshedAt)}
-            </p>
-          </div>
+        <h1 className="sr-only">Trending videos</h1>
+        <div className="flex justify-end">
           <PaidRefresh range={range} refreshedAt={first?.refreshedAt} onDone={() => q.refetch()} />
         </div>
 

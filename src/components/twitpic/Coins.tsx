@@ -11,7 +11,6 @@ import {
   useCoinsDialog,
   useWallet,
 } from "@/lib/twitpic/coins";
-import { timeAgo } from "@/lib/twitpic/format";
 import type { Range } from "@/lib/twitpic/types";
 
 /** Header pill with the coin balance; opens the shop. */
@@ -265,10 +264,4 @@ export function PaidRefresh({
       )}
     </button>
   );
-}
-
-export function updatedLabel(refreshedAt: string | null | undefined): string {
-  if (!refreshedAt) return "Updates daily";
-  const t = timeAgo(refreshedAt);
-  return t === "now" ? "Updated just now" : `Updated ${t} ago`;
 }

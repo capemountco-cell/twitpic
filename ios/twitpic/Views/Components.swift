@@ -321,22 +321,6 @@ struct ChipPicker<T: Hashable & Identifiable>: View {
     }
 }
 
-struct LiveDot: View {
-    @State private var pulse = false
-
-    var body: some View {
-        ZStack {
-            Circle().fill(Theme.like.opacity(0.5)).frame(width: 8, height: 8)
-                .scaleEffect(pulse ? 2.2 : 1).opacity(pulse ? 0 : 1)
-            Circle().fill(Theme.like).frame(width: 8, height: 8)
-        }
-        .onAppear {
-            withAnimation(.easeOut(duration: 1.2).repeatForever(autoreverses: false)) { pulse = true }
-        }
-        .accessibilityHidden(true)
-    }
-}
-
 struct StatusView: View {
     let title: String
     let message: String
