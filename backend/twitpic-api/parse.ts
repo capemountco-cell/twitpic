@@ -671,6 +671,12 @@ export function sortVideos(
     }
   }
 
+  return capDiversity(out, feed);
+}
+
+/** Keeps, in order, at most maxPerAuthor videos per account and maxPerTopic per hashtag. */
+export function capDiversity(videos: Video[], feed: FeedConfig): Video[] {
+  let out = videos;
   if (feed.maxPerAuthor > 0) {
     const count = new Map<string, number>();
     out = out.filter((v) => {
