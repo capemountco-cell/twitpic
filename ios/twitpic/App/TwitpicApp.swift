@@ -128,7 +128,6 @@ struct RootView: View {
                 Image(systemName: on ? icon + ".fill" : icon)
                     .font(.system(size: 22, weight: .medium))
                     .frame(width: 60, height: 32)
-                    .background(on ? Theme.accent.opacity(0.2) : .clear, in: Capsule())
                 Text(label)
                     .font(.system(size: 12, weight: on ? .bold : .semibold))
             }
