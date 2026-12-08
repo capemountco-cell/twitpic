@@ -118,10 +118,12 @@ struct StatsLine: View {
 }
 
 /// Full-screen player for a list (ranking, search, library), TikTok-style: swipe up for the next video,
-/// down for the previous one; tap to pause, double-tap to like. The close button sits top left.
+/// down for the previous one (on the first video, pulling down closes it); tap to pause, double-tap to
+/// like. The close button sits top left.
 struct PlayerScreen: View {
     let videos: [Video]
     @State private var position: Int?
+    @State private var closing = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
 
@@ -142,6 +144,13 @@ struct PlayerScreen: View {
                     }
                 }
                 .scrollTargetLayout()
+                // Above the first video the list bounces down; pulled far enough, that closes the player.
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView).minY } action: { y in
+                    if y > 110, !closing {
+                        closing = true
+                        dismiss()
+                    }
+                }
             }
             .scrollTargetBehavior(.paging)
             .scrollPosition(id: $position)
