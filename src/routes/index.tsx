@@ -146,7 +146,7 @@ function Ranking() {
               ))}
             </ol>
             {q.hasNextPage && (
-              <div className="flex justify-center py-6">
+              <div className="flex justify-center py-8">
                 <button
                   type="button"
                   className={pillButton}
