@@ -26,7 +26,8 @@ struct SearchView: View {
     @AppStorage(Settings.sensitiveOnlyKey) private var sensitiveOnly = false
     private var filter: ContentFilter { Settings.contentFilter(showSensitive: showSensitive, sensitiveOnly: sensitiveOnly) }
 
-    static let suggestions = ["NBA", "cats", "F1", "anime", "music", "football", "gaming", "news"]
+    /// What's trending on X right now; nil until loaded. The server pulls it hourly, so it costs no search.
+    @State private var trends: [String]?
 
     private var recent: [String] { recentRaw.split(separator: "\n").map(String.init) }
 
@@ -131,10 +132,17 @@ struct SearchView: View {
                     }
                 }
             }
+            if trends == nil || trends?.isEmpty == false {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Popular topics").font(.system(size: 17, weight: .heavy))
+                Text("Trending now").font(.system(size: 17, weight: .heavy))
                 FlowLayout(spacing: 8) {
-                    ForEach(Self.suggestions, id: \.self) { term in
+                    if trends == nil {
+                        ForEach([72, 96, 64, 110, 84, 70], id: \.self) { w in
+                            Capsule().fill(Color(.secondarySystemBackground)).frame(width: CGFloat(w), height: 44)
+                        }
+                        .accessibilityHidden(true)
+                    }
+                    ForEach(trends ?? [], id: \.self) { term in
                         Button { query = term; run(term) } label: {
                             Text(term)
                                 .font(.system(size: 15, weight: .semibold))
@@ -147,8 +155,14 @@ struct SearchView: View {
                     }
                 }
             }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .task {
+            // Loaded once per launch (the server's list changes hourly at most); retried if it came back empty.
+            guard trends?.isEmpty ?? true else { return }
+            trends = (try? await APIClient.shared.topics()) ?? []
+        }
     }
 
     private func run(_ raw: String) {

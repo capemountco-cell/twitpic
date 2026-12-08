@@ -57,6 +57,13 @@ struct APIClient: Sendable {
         return c.url!
     }
 
+    /// What's trending on X right now (worldwide), refreshed hourly by the server.
+    func topics() async throws -> [String] {
+        struct Topics: Decodable { let topics: [String] }
+        let t: Topics = try await get(actionURL("topics"))
+        return t.topics
+    }
+
     func wallet() async throws -> Wallet {
         try await get(actionURL("wallet"))
     }
