@@ -1,0 +1,98 @@
+import SwiftData
+import SwiftUI
+
+struct LibraryView: View {
+    enum Section: String, CaseIterable, Identifiable {
+        case saved = "Saved", history = "History"
+        var id: String { rawValue }
+    }
+
+    @State private var section: Section = .saved
+    @State private var player: PlayerTarget?
+    @State private var confirmClear = false
+    @Query(sort: \SavedVideo.savedAt, order: .reverse) private var saved: [SavedVideo]
+    @Query(sort: \WatchedVideo.watchedAt, order: .reverse) private var history: [WatchedVideo]
+    @Environment(\.modelContext) private var context
+
+    private var videos: [Video] {
+        section == .saved ? saved.compactMap(\.video) : history.compactMap(\.video)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Picker("Library", selection: $section) {
+                        Text(saved.isEmpty ? "Saved" : "Saved · \(saved.count)").tag(Section.saved)
+                        Text("History").tag(Section.history)
+                    }
+                    .pickerStyle(.segmented)
+                    .controlSize(.large)
+
+                    if videos.isEmpty {
+                        StatusView(
+                            title: section == .saved ? "Nothing saved yet" : "No history yet",
+                            message: section == .saved
+                                ? "Tap Save on any video to keep it here. Saved videos stay on this iPhone."
+                                : "Videos you watch show up here.",
+                            systemImage: section == .saved ? "bookmark" : "clock"
+                        )
+                        .padding(.top, 40)
+                    } else {
+                        VideoGrid(videos: videos) { player = PlayerTarget(videos: videos, index: $0) }
+                    }
+                }
+                .padding(16)
+            }
+            .navigationTitle("Library")
+            .toolbar {
+                if section == .history && !history.isEmpty {
+                    Button("Clear", role: .destructive) { confirmClear = true }
+                }
+            }
+            .confirmationDialog("Clear watch history?", isPresented: $confirmClear, titleVisibility: .visible) {
+                Button("Clear History", role: .destructive) { Library.clearHistory(in: context) }
+            }
+            .fullScreenCover(item: $player) { PlayerScreen(videos: $0.videos, startIndex: $0.index) }
+        }
+    }
+}
+
+struct SettingsView: View {
+    @AppStorage(Settings.showSensitiveKey) private var showSensitive = false
+    @AppStorage(Settings.startMutedKey) private var startMuted = true
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
+    @State private var cleared = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Toggle("Start live feed muted", isOn: $startMuted)
+                    Toggle("Show sensitive videos", isOn: $showSensitive)
+                } footer: {
+                    Text("Sensitive videos are the ones X marks as possibly sensitive. They're hidden unless you turn this on.")
+                }
+                Section {
+                    Button(cleared ? "History cleared" : "Clear watch history", role: .destructive) {
+                        Library.clearHistory(in: context)
+                        cleared = true
+                    }
+                    .disabled(cleared)
+                }
+                Section("About") {
+                    LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0")
+                    Text("twitpic ranks the most-liked videos posted on X and refreshes the list live. Videos play from X's servers; twitpic doesn't host them.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+    }
+}

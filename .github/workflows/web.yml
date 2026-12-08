@@ -1,0 +1,23 @@
+name: Web
+
+on:
+  push:
+    branches: ["**"]
+    paths-ignore: ["ios/**"]
+  pull_request:
+    paths-ignore: ["ios/**"]
+  workflow_dispatch:
+
+jobs:
+  check:
+    name: Lint, typecheck, test, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bunx tsc --noEmit -p .
+      - run: bunx eslint src backend
+      - run: bunx vitest run
+      - run: bunx vite build

@@ -1,0 +1,197 @@
+import { describe, expect, it } from "vitest";
+import {
+  bestVariant,
+  cleanText,
+  fromRow,
+  fxVideo,
+  parseRange,
+  parseSearchPage,
+  parseSort,
+  parseTwitterDate,
+  searchKey,
+  searchQuery,
+  sortVideos,
+  toRow,
+  toVideo,
+  trendingQuery,
+  type Video,
+} from "../../backend/twitpic-api/parse.ts";
+
+const tweet = (over: Record<string, unknown> = {}) => ({
+  type: "tweet",
+  id: "1866000000000000001",
+  url: "https://x.com/alice/status/1866000000000000001",
+  text: "Look at this https://t.co/abc123",
+  createdAt: "Tue Dec 10 07:00:30 +0000 2024",
+  likeCount: 12000,
+  retweetCount: 800,
+  replyCount: 90,
+  quoteCount: 10,
+  viewCount: 900000,
+  bookmarkCount: 50,
+  lang: "en",
+  possiblySensitive: false,
+  author: {
+    userName: "alice",
+    name: "Alice",
+    profilePicture: "https://pbs.twimg.com/a_normal.jpg",
+    isBlueVerified: true,
+  },
+  extendedEntities: {
+    media: [
+      {
+        type: "video",
+        media_url_https: "https://pbs.twimg.com/thumb.jpg",
+        original_info: { width: 720, height: 1280 },
+        video_info: {
+          duration_millis: 15400,
+          variants: [
+            { content_type: "application/x-mpegURL", url: "https://video.twimg.com/pl.m3u8" },
+            { content_type: "video/mp4", bitrate: 632000, url: "https://video.twimg.com/320.mp4" },
+            { content_type: "video/mp4", bitrate: 2176000, url: "https://video.twimg.com/720.mp4" },
+            {
+              content_type: "video/mp4",
+              bitrate: 10368000,
+              url: "https://video.twimg.com/1080.mp4",
+            },
+          ],
+        },
+      },
+    ],
+  },
+  ...over,
+});
+
+describe("twitpic backend parsing", () => {
+  it("parses classic X dates with offsets", () => {
+    expect(parseTwitterDate("Tue Dec 10 07:00:30 +0000 2024")).toBe("2024-12-10T07:00:30.000Z");
+    expect(parseTwitterDate("Tue Dec 10 09:00:30 +0200 2024")).toBe("2024-12-10T07:00:30.000Z");
+    expect(parseTwitterDate("2024-12-10T07:00:30Z")).toBe("2024-12-10T07:00:30.000Z");
+    expect(parseTwitterDate("nope")).toBeNull();
+    expect(parseTwitterDate(undefined)).toBeNull();
+  });
+
+  it("picks the best MP4 under the bitrate cap", () => {
+    expect(bestVariant(tweet().extendedEntities.media[0]!.video_info.variants)).toBe(
+      "https://video.twimg.com/720.mp4",
+    );
+    expect(bestVariant([{ content_type: "video/mp4", bitrate: 9e6, url: "https://v/x.mp4" }])).toBe(
+      "https://v/x.mp4",
+    );
+    expect(
+      bestVariant([{ content_type: "application/x-mpegURL", url: "https://v/x.m3u8" }]),
+    ).toBeNull();
+  });
+
+  it("turns a tweet into a video", () => {
+    const v = toVideo(tweet())!;
+    expect(v.id).toBe("1866000000000000001");
+    expect(v.text).toBe("Look at this");
+    expect(v.author).toEqual({
+      handle: "alice",
+      name: "Alice",
+      avatar: "https://pbs.twimg.com/a_bigger.jpg",
+      verified: true,
+    });
+    expect(v.video).toEqual({
+      url: "https://video.twimg.com/720.mp4",
+      poster: "https://pbs.twimg.com/thumb.jpg",
+      durationMs: 15400,
+      width: 720,
+      height: 1280,
+    });
+    expect(v.stats.likes).toBe(12000);
+    expect(v.stats.views).toBe(900000);
+  });
+
+  it("resolves retweets to the original and skips tweets without video", () => {
+    const rt = tweet({ id: "5", retweeted_tweet: tweet({ id: "77" }) });
+    expect(toVideo(rt)?.id).toBe("77");
+    expect(toVideo(tweet({ extendedEntities: { media: [{ type: "photo" }] } }))).toBeNull();
+  });
+
+  it("reports tweets without media fields as missing so they can be looked up", () => {
+    const page = parseSearchPage({
+      tweets: [tweet(), tweet(), tweet({ id: "2", extendedEntities: undefined })],
+      has_next_page: true,
+      next_cursor: "c1",
+    });
+    expect(page.videos).toHaveLength(1);
+    expect(page.missing).toHaveLength(1);
+    expect(page.nextCursor).toBe("c1");
+    expect(
+      parseSearchPage({ tweets: [], has_next_page: false, next_cursor: "" }).nextCursor,
+    ).toBeNull();
+    expect(parseSearchPage(null).videos).toEqual([]);
+  });
+
+  it("builds video info from fxtwitter", () => {
+    const fx = fxVideo({
+      tweet: {
+        media: {
+          videos: [
+            {
+              type: "video",
+              url: "https://video.twimg.com/a.mp4",
+              thumbnail_url: "https://pbs/t.jpg",
+              width: 1280,
+              height: 720,
+              duration: 12.5,
+            },
+          ],
+        },
+      },
+    });
+    expect(fx).toEqual({
+      url: "https://video.twimg.com/a.mp4",
+      poster: "https://pbs/t.jpg",
+      durationMs: 12500,
+      width: 1280,
+      height: 720,
+    });
+    expect(toVideo(tweet({ extendedEntities: undefined }), fx)?.video.url).toBe(
+      "https://video.twimg.com/a.mp4",
+    );
+    expect(fxVideo({})).toBeNull();
+  });
+
+  it("builds safe queries", () => {
+    expect(trendingQuery("24h", 1_700_000_000_000)).toBe(
+      "filter:native_video min_faves:1500 -filter:replies -filter:retweets since_time:1699913600",
+    );
+    expect(searchQuery("  cats \n dogs ")).toBe(
+      "cats dogs filter:native_video -filter:replies -filter:retweets",
+    );
+    expect(searchQuery("   ")).toBeNull();
+    expect(searchQuery("x".repeat(300))!.startsWith("x".repeat(100) + " ")).toBe(true);
+    expect(searchKey(" Cats  Dogs")).toBe("search:cats dogs");
+  });
+
+  it("validates range and sort", () => {
+    expect(parseRange("7d")).toBe("7d");
+    expect(parseRange("bogus")).toBe("24h");
+    expect(parseSort("views")).toBe("views");
+    expect(parseSort(null)).toBe("trending");
+  });
+
+  it("ranks fresh fast videos above old ones when trending", () => {
+    const now = Date.parse("2024-12-10T12:00:00Z");
+    const old = {
+      ...toVideo(
+        tweet({ id: "1", createdAt: "Mon Dec 09 12:00:00 +0000 2024", likeCount: 20000 }),
+      )!,
+    };
+    const fresh = {
+      ...toVideo(tweet({ id: "2", createdAt: "Tue Dec 10 11:00:00 +0000 2024", likeCount: 8000 }))!,
+    };
+    expect(sortVideos([old, fresh], "trending", now).map((v) => v.id)).toEqual(["2", "1"]);
+    expect(sortVideos([fresh, old], "likes", now).map((v) => v.id)).toEqual(["1", "2"]);
+    expect(sortVideos([old, fresh], "latest", now).map((v) => v.id)).toEqual(["2", "1"]);
+  });
+
+  it("round-trips through a database row", () => {
+    const v = toVideo(tweet()) as Video;
+    expect(fromRow(toRow(v))).toEqual(v);
+    expect(cleanText("hi https://t.co/x1")).toBe("hi");
+  });
+});

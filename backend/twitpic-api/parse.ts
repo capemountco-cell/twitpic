@@ -1,0 +1,367 @@
+// twitpic: pure helpers for turning TwitterAPI.io search results into feed videos.
+// No I/O here so they can be unit-tested with Vitest (src/test/backend-parse.test.ts).
+
+export type Video = {
+  id: string;
+  url: string;
+  text: string;
+  author: { handle: string; name: string; avatar: string | null; verified: boolean };
+  video: {
+    url: string;
+    poster: string | null;
+    durationMs: number | null;
+    width: number | null;
+    height: number | null;
+  };
+  stats: {
+    likes: number;
+    retweets: number;
+    replies: number;
+    quotes: number;
+    views: number;
+    bookmarks: number;
+  };
+  lang: string | null;
+  sensitive: boolean;
+  createdAt: string; // ISO 8601
+};
+
+export type Range = "live" | "24h" | "3d" | "7d";
+export type Sort = "trending" | "likes" | "views" | "latest";
+
+export const RANGES: Record<
+  Range,
+  {
+    hours: number;
+    minFaves: number;
+    queryType: "Top" | "Latest";
+    pages: number;
+    refreshMin: number;
+  }
+> = {
+  live: { hours: 6, minFaves: 300, queryType: "Latest", pages: 2, refreshMin: 5 },
+  "24h": { hours: 24, minFaves: 1500, queryType: "Top", pages: 3, refreshMin: 15 },
+  "3d": { hours: 72, minFaves: 5000, queryType: "Top", pages: 3, refreshMin: 30 },
+  "7d": { hours: 168, minFaves: 10000, queryType: "Top", pages: 3, refreshMin: 60 },
+};
+
+export function parseRange(s: string | null | undefined): Range {
+  return s === "live" || s === "3d" || s === "7d" ? s : "24h";
+}
+export function parseSort(s: string | null | undefined): Sort {
+  return s === "likes" || s === "views" || s === "latest" ? s : "trending";
+}
+
+/** Search query for a trending window. since_time is Unix seconds (TwitterAPI.io does not accept since:YYYY-MM-DD_…). */
+export function trendingQuery(range: Range, nowMs: number): string {
+  const r = RANGES[range];
+  const since = Math.floor(nowMs / 1000) - r.hours * 3600;
+  return `filter:native_video min_faves:${r.minFaves} -filter:replies -filter:retweets since_time:${since}`;
+}
+
+/** Cleans a user search into a safe query fragment (≤ 100 chars, no operators that widen the search). */
+export function searchQuery(q: string): string | null {
+  const cleaned = q
+    .replace(/\p{Cc}/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 100);
+  if (!cleaned) return null;
+  return `${cleaned} filter:native_video -filter:replies -filter:retweets`;
+}
+
+export function searchKey(q: string): string {
+  return "search:" + q.toLowerCase().replace(/\s+/g, " ").trim().slice(0, 100);
+}
+
+/** "Tue Dec 10 07:00:30 +0000 2024" (classic X) or ISO → ISO string, or null. */
+export function parseTwitterDate(s: unknown): string | null {
+  if (typeof s !== "string" || !s) return null;
+  const m = s.match(/^\w{3} (\w{3}) (\d{1,2}) (\d{2}):(\d{2}):(\d{2}) ([+-]\d{4}) (\d{4})$/);
+  if (m) {
+    const months = [
+      "Jan",
+      "Feb",
+      "Mar",
+      "Apr",
+      "May",
+      "Jun",
+      "Jul",
+      "Aug",
+      "Sep",
+      "Oct",
+      "Nov",
+      "Dec",
+    ];
+    const mon = months.indexOf(m[1]!);
+    if (mon < 0) return null;
+    const off = m[6]!;
+    const offMin =
+      (off[0] === "-" ? -1 : 1) * (Number(off.slice(1, 3)) * 60 + Number(off.slice(3, 5)));
+    const t =
+      Date.UTC(Number(m[7]), mon, Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5])) -
+      offMin * 60_000;
+    return new Date(t).toISOString();
+  }
+  const t = Date.parse(s);
+  return Number.isNaN(t) ? null : new Date(t).toISOString();
+}
+
+// deno-lint-ignore no-explicit-any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped third-party JSON, read defensively
+type J = any;
+
+const num = (v: unknown): number => {
+  const n = typeof v === "string" ? Number(v) : typeof v === "number" ? v : 0;
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+};
+const str = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
+const httpsURL = (v: unknown): string | null => {
+  const s = str(v);
+  if (!s) return null;
+  try {
+    const u = new URL(s);
+    return u.protocol === "https:" || u.protocol === "http:"
+      ? u.toString().replace(/^http:/, "https:")
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Picks the best MP4 (highest bitrate, capped so phones on cellular cope) from a video_info.variants list. */
+export function bestVariant(variants: J[]): string | null {
+  const mp4 = (Array.isArray(variants) ? variants : [])
+    .filter((v) => (v?.content_type ?? v?.contentType) === "video/mp4" && httpsURL(v?.url))
+    .map((v) => ({ url: httpsURL(v.url)!, bitrate: num(v.bitrate ?? v.bit_rate) }))
+    .sort((a, b) => b.bitrate - a.bitrate);
+  if (!mp4.length) return null;
+  const capped = mp4.find((v) => v.bitrate <= 2_500_000);
+  return (capped ?? mp4[mp4.length - 1]!).url;
+}
+
+function mediaList(t: J): J[] {
+  const lists = [
+    t?.extendedEntities?.media,
+    t?.extended_entities?.media,
+    t?.media,
+    t?.entities?.media,
+  ];
+  for (const l of lists) if (Array.isArray(l) && l.length) return l;
+  return [];
+}
+
+/** First video (not photo) in a tweet, from whichever media field the API filled. */
+export function extractVideo(t: J): Video["video"] | null {
+  for (const m of mediaList(t)) {
+    if (m?.type !== "video" && m?.type !== "animated_gif") continue;
+    const url = bestVariant(m?.video_info?.variants ?? m?.videoInfo?.variants ?? m?.variants ?? []);
+    if (!url) continue;
+    const ar = m?.video_info?.aspect_ratio;
+    const w =
+      num(m?.original_info?.width ?? m?.sizes?.large?.w ?? (Array.isArray(ar) ? ar[0] : 0)) || null;
+    const h =
+      num(m?.original_info?.height ?? m?.sizes?.large?.h ?? (Array.isArray(ar) ? ar[1] : 0)) ||
+      null;
+    return {
+      url,
+      poster: httpsURL(m?.media_url_https ?? m?.media_url ?? m?.thumbnail),
+      durationMs: num(m?.video_info?.duration_millis ?? m?.duration_millis) || null,
+      width: w,
+      height: h,
+    };
+  }
+  return null;
+}
+
+/** Strips the trailing t.co media link X appends to text. */
+export function cleanText(text: string): string {
+  return text.replace(/\s*https:\/\/t\.co\/\w+\s*$/g, "").trim();
+}
+
+/** A TwitterAPI.io tweet → Video, or null if it has no playable video. Retweets resolve to the original. */
+export function toVideo(raw: J, override?: Video["video"] | null): Video | null {
+  const t = raw?.retweeted_tweet ?? raw;
+  const id = str(t?.id);
+  if (!id || !/^\d+$/.test(id)) return null;
+  const video = extractVideo(t) ?? override ?? null;
+  if (!video) return null;
+  const createdAt = parseTwitterDate(t?.createdAt ?? t?.created_at);
+  if (!createdAt) return null;
+  const a = t?.author ?? {};
+  const handle = str(a.userName) ?? str(a.screen_name) ?? "";
+  return {
+    id,
+    url: httpsURL(t?.url) ?? `https://x.com/${handle || "i"}/status/${id}`,
+    text: cleanText(str(t?.text) ?? ""),
+    author: {
+      handle,
+      name: str(a.name) ?? handle,
+      avatar: httpsURL(a.profilePicture)?.replace("_normal.", "_bigger.") ?? null,
+      verified: a.isBlueVerified === true || !!str(a.verifiedType),
+    },
+    video,
+    stats: {
+      likes: num(t?.likeCount),
+      retweets: num(t?.retweetCount),
+      replies: num(t?.replyCount),
+      quotes: num(t?.quoteCount),
+      views: num(t?.viewCount),
+      bookmarks: num(t?.bookmarkCount),
+    },
+    lang: str(t?.lang),
+    sensitive: t?.possiblySensitive === true,
+    createdAt,
+  };
+}
+
+/** Tweet id whose video must be looked up elsewhere (the search result carried no media fields). */
+export function tweetId(raw: J): string | null {
+  const id = str((raw?.retweeted_tweet ?? raw)?.id);
+  return id && /^\d+$/.test(id) ? id : null;
+}
+
+export function parseSearchPage(body: J): {
+  videos: Video[];
+  missing: J[];
+  nextCursor: string | null;
+} {
+  const tweets: J[] = Array.isArray(body?.tweets) ? body.tweets : [];
+  const seen = new Set<string>();
+  const videos: Video[] = [];
+  const missing: J[] = [];
+  for (const t of tweets) {
+    const id = tweetId(t);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const v = toVideo(t);
+    if (v) videos.push(v);
+    else missing.push(t);
+  }
+  const nextCursor = body?.has_next_page && str(body?.next_cursor) ? body.next_cursor : null;
+  return { videos, missing, nextCursor };
+}
+
+/** api.fxtwitter.com/status/<id> → video, used when TwitterAPI.io omits media. */
+export function fxVideo(body: J): Video["video"] | null {
+  const vids: J[] = body?.tweet?.media?.videos ?? [];
+  const v = vids.find((m) => m?.type === "video" || m?.type === "gif") ?? vids[0];
+  const url = httpsURL(v?.url);
+  if (!url) return null;
+  const dur = typeof v?.duration === "number" ? Math.round(v.duration * 1000) : 0;
+  return {
+    url,
+    poster: httpsURL(v?.thumbnail_url),
+    durationMs: dur || null,
+    width: num(v?.width) || null,
+    height: num(v?.height) || null,
+  };
+}
+
+/** Engagement score with time decay, so a fresh post with fast likes beats an old post with more. */
+export function trendScore(v: Video, nowMs: number): number {
+  const s = v.stats;
+  const engagement =
+    s.likes + 2 * s.retweets + 0.5 * s.replies + 1.5 * s.quotes + 0.5 * s.bookmarks + s.views / 200;
+  const hours = Math.max(0, (nowMs - Date.parse(v.createdAt)) / 3_600_000);
+  return engagement / Math.pow(hours + 2, 1.3);
+}
+
+export function sortVideos(videos: Video[], sort: Sort, nowMs: number): Video[] {
+  const out = [...videos];
+  switch (sort) {
+    case "likes":
+      return out.sort((a, b) => b.stats.likes - a.stats.likes);
+    case "views":
+      return out.sort((a, b) => b.stats.views - a.stats.views);
+    case "latest":
+      return out.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    default:
+      return out.sort((a, b) => trendScore(b, nowMs) - trendScore(a, nowMs));
+  }
+}
+
+// ---- database row mapping (public.twitpic_videos) ----
+
+export type Row = {
+  tweet_id: string;
+  tweet_url: string;
+  text: string;
+  author_handle: string;
+  author_name: string;
+  author_avatar: string | null;
+  author_verified: boolean;
+  video_url: string;
+  poster_url: string | null;
+  duration_ms: number | null;
+  width: number | null;
+  height: number | null;
+  like_count: number;
+  retweet_count: number;
+  reply_count: number;
+  quote_count: number;
+  view_count: number;
+  bookmark_count: number;
+  lang: string | null;
+  sensitive: boolean;
+  tweeted_at: string;
+  updated_at?: string;
+};
+
+export function toRow(v: Video): Row {
+  return {
+    tweet_id: v.id,
+    tweet_url: v.url,
+    text: v.text,
+    author_handle: v.author.handle,
+    author_name: v.author.name,
+    author_avatar: v.author.avatar,
+    author_verified: v.author.verified,
+    video_url: v.video.url,
+    poster_url: v.video.poster,
+    duration_ms: v.video.durationMs,
+    width: v.video.width,
+    height: v.video.height,
+    like_count: v.stats.likes,
+    retweet_count: v.stats.retweets,
+    reply_count: v.stats.replies,
+    quote_count: v.stats.quotes,
+    view_count: v.stats.views,
+    bookmark_count: v.stats.bookmarks,
+    lang: v.lang,
+    sensitive: v.sensitive,
+    tweeted_at: v.createdAt,
+  };
+}
+
+export function fromRow(r: Row): Video {
+  return {
+    id: r.tweet_id,
+    url: r.tweet_url,
+    text: r.text,
+    author: {
+      handle: r.author_handle,
+      name: r.author_name,
+      avatar: r.author_avatar,
+      verified: r.author_verified,
+    },
+    video: {
+      url: r.video_url,
+      poster: r.poster_url,
+      durationMs: r.duration_ms,
+      width: r.width,
+      height: r.height,
+    },
+    stats: {
+      likes: Number(r.like_count),
+      retweets: Number(r.retweet_count),
+      replies: Number(r.reply_count),
+      quotes: Number(r.quote_count),
+      views: Number(r.view_count),
+      bookmarks: Number(r.bookmark_count),
+    },
+    lang: r.lang,
+    sensitive: r.sensitive,
+    createdAt: new Date(r.tweeted_at).toISOString(),
+  };
+}
