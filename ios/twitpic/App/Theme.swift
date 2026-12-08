@@ -3,7 +3,7 @@ import SwiftUI
 enum Theme {
     /// X blue #1D9BF0.
     static let accent = Color(red: 29 / 255, green: 155 / 255, blue: 240 / 255)
-    /// Like red #F91880 is X's; twitpic uses #F4212E for likes and the live dot.
+    /// Like red #F91880 is X's; xvideo uses #F4212E for likes and the live dot.
     static let like = Color(red: 244 / 255, green: 33 / 255, blue: 46 / 255)
     static let gold = Color(red: 1, green: 212 / 255, blue: 0)
     static let silver = Color(red: 192 / 255, green: 198 / 255, blue: 204 / 255)

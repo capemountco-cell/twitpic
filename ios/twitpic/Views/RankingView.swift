@@ -146,7 +146,7 @@ struct RankingView: View {
             StatusView(
                 title: model.sourceOffline ? "The live source is offline" : "No videos yet",
                 message: model.sourceOffline
-                    ? "twitpic couldn't reach X just now. The ranking fills in automatically as soon as it's back."
+                    ? "xvideo couldn't reach X just now. The ranking fills in automatically as soon as it's back."
                     : "Nothing has crossed the like threshold in this window yet. Try a longer range.",
                 systemImage: model.sourceOffline ? "antenna.radiowaves.left.and.right.slash" : "film.stack",
                 actionTitle: "Check again"
@@ -174,10 +174,10 @@ struct BrandMark: View {
                 .foregroundStyle(.white)
                 .frame(width: 26, height: 26)
                 .background(Theme.accent, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            (Text("twit").foregroundStyle(.primary) + Text("pic").foregroundStyle(Theme.accent))
+            (Text("x").foregroundStyle(.primary) + Text("video").foregroundStyle(Theme.accent))
                 .font(.system(size: 20, weight: .heavy))
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("twitpic")
+        .accessibilityLabel("xvideo")
     }
 }

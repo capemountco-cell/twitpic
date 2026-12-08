@@ -41,7 +41,7 @@ struct Video: Codable, Identifiable, Hashable, Sendable {
     let lang: String?
     let sensitive: Bool
     let createdAt: Date
-    /// Thumbs-up votes from twitpic viewers (absent in older cached payloads).
+    /// Thumbs-up votes from xvideo viewers (absent in older cached payloads).
     var votes: Int?
 }
 

@@ -98,7 +98,7 @@ struct SettingsView: View {
                 }
                 Section("About") {
                     LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0")
-                    Text("twitpic ranks the most-liked videos posted on X and refreshes the list live. Videos play from X's servers; twitpic doesn't host them.")
+                    Text("xvideo ranks the most-liked videos posted on X and refreshes the list live. Videos play from X's servers; xvideo doesn't host them.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

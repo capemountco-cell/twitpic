@@ -8,7 +8,7 @@ import { AuthorRow } from "@/components/twitpic/PlayerDialog";
 import { StatusMessage, pillButton } from "@/components/twitpic/StatusMessage";
 import { shareVideo, useIsSaved } from "@/components/twitpic/VideoActions";
 import { useVote } from "@/components/twitpic/VideoTile";
-import { fetchFeed } from "@/lib/twitpic/api";
+import { fetchFeed, recordView } from "@/lib/twitpic/api";
 import { compact } from "@/lib/twitpic/format";
 import { addHistory, toggleSaved, updateLibrary } from "@/lib/twitpic/library";
 import { mergeFeed } from "@/lib/twitpic/merge";
@@ -18,9 +18,9 @@ import type { Video } from "@/lib/twitpic/types";
 export const Route = createFileRoute("/feed")({
   head: () => ({
     meta: [
-      { title: "Live feed — twitpic" },
+      { title: "Live feed — xvideo" },
       { name: "description", content: "Swipe through the hottest videos on X, refreshed live." },
-      { property: "og:title", content: "Live feed — twitpic" },
+      { property: "og:title", content: "Live feed — xvideo" },
       {
         property: "og:description",
         content: "Swipe through the hottest videos on X, refreshed live.",
@@ -85,7 +85,7 @@ function Feed() {
           to="/"
           className="absolute left-4 top-[max(1rem,env(safe-area-inset-top))] z-20 text-[20px] font-extrabold drop-shadow"
         >
-          twit<span className="text-primary">pic</span>{" "}
+          x<span className="text-primary">video</span>{" "}
           <span className="ml-1 rounded bg-like px-1.5 py-0.5 align-middle text-[11px] font-bold">
             LIVE
           </span>
@@ -203,6 +203,7 @@ function FeedItem({
         el.play().catch(() => setPaused(true));
       });
       updateLibrary((l) => addHistory(l, video));
+      recordView(video.id);
     } else {
       el.pause();
       el.currentTime = 0;

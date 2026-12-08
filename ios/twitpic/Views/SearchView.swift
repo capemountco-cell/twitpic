@@ -59,7 +59,7 @@ struct SearchView: View {
             CoinIcon(size: 18)
             Group {
                 if let free = coins.freeSearchesLeft, free > 0 {
-                    Text("**\(free) free search\(free == 1 ? "" : "es") left today** for everyone on twitpic. After that, each search costs \(coins.costs.search) coin.")
+                    Text("**\(free) free search\(free == 1 ? "" : "es") left today** for everyone on xvideo. After that, each search costs \(coins.costs.search) coin.")
                 } else if coins.freeSearchesLeft != nil {
                     Text("Today's free searches are used up. Each search costs **\(coins.costs.search) coin**. You have \(coins.balance).")
                 } else {

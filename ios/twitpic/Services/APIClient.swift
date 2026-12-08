@@ -76,6 +76,12 @@ struct APIClient: Sendable {
         try await post("checkout", ["pack": pack, "platform": "ios"])
     }
 
+    /// Counts a view for the admin center (one per install per video per day). Fire and forget.
+    func recordView(_ id: String) {
+        struct OK: Decodable {}
+        Task { _ = try? await post("view", ["id": id]) as OK }
+    }
+
     /// Credits a paid Checkout session to this device (safe to repeat).
     func claim(sessionID: String) async throws -> ClaimResult {
         try await post("claim", ["sessionId": sessionID])

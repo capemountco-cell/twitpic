@@ -103,7 +103,7 @@ final class CoinStore {
             } catch APIError.unpaid {
                 if attempt < 3 { try? await Task.sleep(for: .seconds(2)) }
             } catch {
-                message = "\(error.localizedDescription) Your purchase is saved and will be added the next time you open twitpic."
+                message = "\(error.localizedDescription) Your purchase is saved and will be added the next time you open xvideo."
                 return
             }
         }

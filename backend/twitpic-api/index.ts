@@ -1,4 +1,4 @@
-// twitpic-api: public read API for the twitpic iOS and web apps.
+// twitpic-api: public read API for the xvideo iOS and web apps.
 //
 //   GET  ?action=feed&range=live|24h|3d|7d&sort=trending|likes|views|latest&limit=30&offset=0&safe=1
 //   GET  ?action=video&id=<tweet id>
@@ -12,17 +12,17 @@
 //   POST ?action=checkout  {"pack", "platform": "web"|"ios"}    → {"url"}   (Stripe Checkout)
 //   POST ?action=claim     {"sessionId"}                        → {"balance", "added"}
 //   GET  ?action=checkout_done&session_id=…  (iOS return page: redirects to twitpic://coins?…)
+//   POST ?action=view      {"id"}   (counts one site view per device per video per day)
+//   Admin center (header X-Admin-Key: the XVIDEO_ADMIN_KEY secret):
+//   POST ?action=admin_stats {"days"} · admin_limits {"limits"} · admin_refresh {"range"} · admin_grant {"device","coins"}
 //
 // Trending windows are pulled from TwitterAPI.io (advanced search, native videos only) once a day, or
 // when a viewer pays for a refresh, cached in public.twitpic_videos and served from there. Spending is
-// capped at DAILY_CREDIT_CAP TwitterAPI.io credits per UTC day. The TwitterAPI.io and Stripe keys
+// capped at the admin-set daily TwitterAPI.io credit cap. The TwitterAPI.io and Stripe keys
 // (TWITTERAPI_IO_KEY, STRIPE_SECRET_KEY) stay in this function's secrets and never reach a device.
 import {
-  COSTS,
-  DAILY_CREDIT_CAP,
-  FREE_SEARCHES_PER_DAY,
-  PACKS,
-  REFRESH_COOLDOWN_MIN,
+  DEFAULT_LIMITS,
+  parseLimits,
   creditsFor,
   findPack,
   isAllowedOrigin,
@@ -41,6 +41,7 @@ import {
   sortVideos,
   toRow,
   trendingQuery,
+  type Limits,
   type Range,
   type Row,
   type Video,
@@ -56,12 +57,29 @@ const EXTRA_ORIGINS = (Deno.env.get("TWITPIC_SITE_ORIGINS") ?? "")
   .map((s) => s.trim())
   .filter(Boolean);
 const SELF_URL = `${SUPABASE_URL}/functions/v1/twitpic-api`;
-const SEARCH_CACHE_MIN = 20;
+const ADMIN_KEY = Deno.env.get("XVIDEO_ADMIN_KEY") ?? "";
+
+// ---------- limits (editable in the admin center) ----------
+
+let limitsCache: { at: number; value: Limits } | null = null;
+
+async function getLimits(): Promise<Limits> {
+  if (limitsCache && Date.now() - limitsCache.at < 15_000) return limitsCache.value;
+  let value = DEFAULT_LIMITS;
+  try {
+    const r = await db("twitpic_settings?id=eq.1&select=limits");
+    if (r.ok) value = parseLimits(((await r.json()) as { limits: unknown }[])[0]?.limits ?? {});
+  } catch (e) {
+    console.error("limits", e);
+  }
+  limitsCache = { at: Date.now(), value };
+  return value;
+}
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
-    "apikey, authorization, content-type, x-client-info, x-twitpic-device",
+    "apikey, authorization, content-type, x-client-info, x-twitpic-device, x-admin-key",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
 };
 
@@ -93,7 +111,8 @@ async function searchTwitter(
   const all = new Map<string, Video>();
   let cursor = "";
   for (let p = 0; p < pages; p++) {
-    if ((await creditsToday()) >= DAILY_CREDIT_CAP) {
+    const lim = await getLimits();
+    if (lim.paused || (await creditsToday()) >= lim.dailyCreditCap) {
       if (p === 0) throw new BudgetError();
       break;
     }
@@ -241,9 +260,13 @@ async function recordFetch(key: string, ids: string[], error: string | null, ref
 /** Pulls a window from TwitterAPI.io into the cache. Returns whether it worked. */
 async function refreshRange(range: Range): Promise<boolean> {
   const key = `range:${range}`;
-  const cfg = RANGES[range];
+  const cfg = { ...RANGES[range], ...(await getLimits()).ranges[range] };
   try {
-    const videos = await searchTwitter(trendingQuery(range, Date.now()), cfg.queryType, cfg.pages);
+    const videos = await searchTwitter(
+      trendingQuery(range, Date.now(), cfg.minFaves),
+      cfg.queryType,
+      cfg.pages,
+    );
     await upsertVideos(videos);
     await recordFetch(
       key,
@@ -273,7 +296,7 @@ async function feed(p: URLSearchParams): Promise<Response> {
   const limit = Math.min(Math.max(Number(p.get("limit")) || 30, 1), 60);
   const offset = Math.min(Math.max(Number(p.get("offset")) || 0, 0), 600);
   const safe = p.get("safe") !== "0";
-  const cfg = RANGES[range];
+  const cfg = { ...RANGES[range], ...(await getLimits()).ranges[range] };
   const key = `range:${range}`;
 
   const state = await getFetch(key);
@@ -381,7 +404,7 @@ const notEnough = (balance: number, cost: number) =>
 const budgetSpent = () =>
   json(
     {
-      error: "twitpic has used today's search allowance. Try again tomorrow.",
+      error: "xvideo has used today's search allowance. Try again tomorrow.",
       code: "budget",
     },
     503,
@@ -394,25 +417,27 @@ async function freeSearchesLeft(): Promise<number> {
   const day = new Date().toISOString().slice(0, 10);
   const r = await db(`twitpic_usage?caller=eq.${FREE_POOL}&day=eq.${day}&select=calls`);
   const used = r.ok ? Number(((await r.json()) as { calls: number }[])[0]?.calls ?? 0) : 0;
-  return Math.max(0, FREE_SEARCHES_PER_DAY - used);
+  return Math.max(0, (await getLimits()).freeSearchesPerDay - used);
 }
 
 /** Takes one search from today's free pool; false once it's used up. */
 async function takeFreeSearch(): Promise<boolean> {
   if ((await freeSearchesLeft()) <= 0) return false;
   const n = await rpcNumber("twitpic_bump_usage", { p_caller: FREE_POOL });
-  return n <= FREE_SEARCHES_PER_DAY;
+  return n <= (await getLimits()).freeSearchesPerDay;
 }
 
 async function wallet(req: Request): Promise<Response> {
   const device = deviceOf(req);
   if (!device) return noDevice();
+  const lim = await getLimits();
+  await markActive(device);
   return json({
     balance: await balanceOf(device),
     freeSearchesLeft: await freeSearchesLeft(),
-    costs: COSTS,
-    packs: PACKS,
-    refreshCooldownMin: REFRESH_COOLDOWN_MIN,
+    costs: { search: lim.searchCost, refresh: lim.refreshCost },
+    packs: lim.packs,
+    refreshCooldownMin: lim.refreshCooldownMin,
     payments: !!STRIPE_KEY,
   });
 }
@@ -431,20 +456,26 @@ async function search(req: Request): Promise<Response> {
   if (!q) return json({ error: "Type something to search" }, 400);
   const safe = body["safe"] !== false;
   const key = searchKey(raw);
+  const lim = await getLimits();
+  const cost = lim.searchCost;
 
   const state = await getFetch(key);
   const cached =
     !!state &&
     !state.error &&
-    Date.now() - Date.parse(state.fetched_at) < SEARCH_CACHE_MIN * 60_000;
-  if (!cached && (await creditsToday()) >= DAILY_CREDIT_CAP) return budgetSpent();
+    Date.now() - Date.parse(state.fetched_at) < lim.searchCacheMin * 60_000;
+  if (!cached && (lim.paused || (await creditsToday()) >= lim.dailyCreditCap)) {
+    return budgetSpent();
+  }
 
-  const free = await takeFreeSearch();
+  // Free while today's pool lasts (or when searches cost nothing), then coins.
+  const free = cost <= 0 || (await takeFreeSearch());
   const balance = free
     ? await balanceOf(device)
-    : await spend(device, COSTS.search, `search: ${raw.slice(0, 60)}`);
-  if (balance === null) return notEnough(await balanceOf(device), COSTS.search);
-  const meta = { balance, free, freeSearchesLeft: free ? await freeSearchesLeft() : 0 };
+    : await spend(device, cost, `search: ${raw.slice(0, 60)}`);
+  if (balance === null) return notEnough(await balanceOf(device), cost);
+  const meta = { balance, free, freeSearchesLeft: await freeSearchesLeft() };
+  await logSearch(raw, device, free, cached);
 
   let ids: string[];
   if (cached) {
@@ -466,7 +497,7 @@ async function search(req: Request): Promise<Response> {
       });
     } catch (e) {
       console.error("search", e);
-      const back = free ? balance : await refund(device, COSTS.search, "search failed");
+      const back = free ? balance : await refund(device, cost, "search failed");
       if (e instanceof BudgetError) return budgetSpent();
       return json(
         {
@@ -494,34 +525,40 @@ async function paidRefresh(req: Request): Promise<Response> {
   const body = await readBody(req);
   const range = parseRange(typeof body["range"] === "string" ? body["range"] : null);
   const key = `range:${range}`;
+  const lim = await getLimits();
+  const cost = lim.refreshCost;
+  const cooldown = lim.refreshCooldownMin;
 
   const state = await getFetch(key);
   const ageMin = state ? (Date.now() - Date.parse(state.fetched_at)) / 60_000 : Infinity;
-  if (ageMin < REFRESH_COOLDOWN_MIN) {
+  if (ageMin < cooldown) {
     return json(
       {
         error: "This ranking was just updated.",
         code: "cooldown",
         refreshedAt: lastRefresh(state),
-        retryInSec: Math.ceil((REFRESH_COOLDOWN_MIN - ageMin) * 60),
+        retryInSec: Math.ceil((cooldown - ageMin) * 60),
         balance: await balanceOf(device),
       },
       409,
     );
   }
-  if ((await creditsToday()) >= DAILY_CREDIT_CAP) return budgetSpent();
+  if (lim.paused || (await creditsToday()) >= lim.dailyCreditCap) return budgetSpent();
 
-  const balance = await spend(device, COSTS.refresh, `refresh: ${range}`);
-  if (balance === null) return notEnough(await balanceOf(device), COSTS.refresh);
-  if (!(await claim(key, REFRESH_COOLDOWN_MIN))) {
-    const back = await refund(device, COSTS.refresh, "refresh already running");
+  const charge = (reason: string) => (cost > 0 ? spend(device, cost, reason) : balanceOf(device));
+  const giveBack = (reason: string) =>
+    cost > 0 ? refund(device, cost, reason) : balanceOf(device);
+  const balance = await charge(`refresh: ${range}`);
+  if (balance === null) return notEnough(await balanceOf(device), cost);
+  if (!(await claim(key, cooldown))) {
+    const back = await giveBack("refresh already running");
     return json(
       { error: "Someone just refreshed this ranking.", code: "cooldown", balance: back },
       409,
     );
   }
   if (!(await refreshRange(range))) {
-    const back = await refund(device, COSTS.refresh, "refresh failed");
+    const back = await giveBack("refresh failed");
     const f = await getFetch(key);
     if (f?.error?.startsWith("budget")) return budgetSpent();
     return json(
@@ -554,7 +591,7 @@ async function checkout(req: Request): Promise<Response> {
   if (!device) return noDevice();
   if (!STRIPE_KEY) return json({ error: "Coin purchases aren't set up yet." }, 503);
   const body = await readBody(req);
-  const pack = findPack(body["pack"]);
+  const pack = findPack((await getLimits()).packs, body["pack"]);
   if (!pack) return json({ error: "Unknown coin pack" }, 400);
 
   let success: string;
@@ -575,11 +612,12 @@ async function checkout(req: Request): Promise<Response> {
     client_reference_id: device,
     "metadata[device]": device,
     "metadata[pack]": pack.id,
+    "metadata[coins]": String(pack.coins),
     "line_items[0][quantity]": "1",
     "line_items[0][price_data][currency]": "usd",
     "line_items[0][price_data][unit_amount]": String(pack.cents),
-    "line_items[0][price_data][product_data][name]": `${pack.coins} twitpic coins`,
-    "line_items[0][price_data][product_data][description]": `Use coins to search and refresh rankings on twitpic.`,
+    "line_items[0][price_data][product_data][name]": `${pack.coins} xvideo coins`,
+    "line_items[0][price_data][product_data][description]": `Use coins to search and refresh rankings on xvideo.`,
   });
   try {
     const session = await stripe("checkout/sessions", f);
@@ -614,16 +652,28 @@ async function claimCoins(req: Request): Promise<Response> {
       402,
     );
   }
-  const pack = findPack(meta["pack"]);
-  if (!pack) return json({ error: "Unknown coin pack" }, 400);
+  // The coins bought are fixed at checkout, so changing pack sizes later doesn't change old purchases.
+  const coins = Number(meta["coins"]);
+  if (!Number.isInteger(coins) || coins < 1 || coins > 100_000) {
+    return json({ error: "Unknown coin pack" }, 400);
+  }
   const before = await balanceOf(device);
   const balance = await rpcNumber("twitpic_grant_coins", {
     p_device: device,
-    p_amount: pack.coins,
-    p_reason: `purchase: ${pack.id}`,
+    p_amount: coins,
+    p_reason: `purchase: ${meta["pack"] ?? "pack"}`,
     p_ref: id,
   });
-  return json({ balance, added: balance - before > 0 ? pack.coins : 0 });
+  const added = balance - before > 0 ? coins : 0;
+  if (added) {
+    // Revenue for the admin center.
+    await db(`twitpic_coin_ledger?ref=eq.${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { Prefer: "return=minimal" },
+      body: JSON.stringify({ cents: Number(session["amount_total"]) || null }),
+    });
+  }
+  return json({ balance, added });
 }
 
 /** Stripe's success/cancel page for the iOS app: hands the result back to the app. */
@@ -633,6 +683,130 @@ function checkoutDone(p: URLSearchParams): Response {
     ? `twitpic://coins?session_id=${id}`
     : "twitpic://coins?cancel=1";
   return new Response(null, { status: 303, headers: { Location: target } });
+}
+
+// ---------- usage tracking ----------
+
+const today = () => new Date().toISOString().slice(0, 10);
+
+async function markActive(device: string): Promise<void> {
+  await db("twitpic_active?on_conflict=day,device_id", {
+    method: "POST",
+    headers: { Prefer: "resolution=ignore-duplicates,return=minimal" },
+    body: JSON.stringify({ day: today(), device_id: device }),
+  }).catch(() => {});
+}
+
+async function logSearch(q: string, device: string, free: boolean, cached: boolean) {
+  await db("twitpic_search_log", {
+    method: "POST",
+    headers: { Prefer: "return=minimal" },
+    body: JSON.stringify({ query: q.slice(0, 100), device_id: device, free, cached }),
+  }).catch(() => {});
+}
+
+/** One view per device per video per UTC day. */
+async function view(req: Request): Promise<Response> {
+  const device = deviceOf(req);
+  if (!device) return noDevice();
+  const body = await readBody(req);
+  const id = typeof body["id"] === "string" ? body["id"] : "";
+  if (!/^\d{1,25}$/.test(id)) return json({ error: "Bad id" }, 400);
+  await db("twitpic_views?on_conflict=tweet_id,device_id,day", {
+    method: "POST",
+    headers: { Prefer: "resolution=ignore-duplicates,return=minimal" },
+    body: JSON.stringify({ tweet_id: id, device_id: device, day: today() }),
+  });
+  await markActive(device);
+  return json({ ok: true });
+}
+
+// ---------- admin center ----------
+
+async function sha256(s: string): Promise<Uint8Array> {
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
+}
+
+/** Constant-time check of the X-Admin-Key header against the XVIDEO_ADMIN_KEY secret. */
+async function isAdmin(req: Request): Promise<boolean> {
+  const given = req.headers.get("x-admin-key") ?? "";
+  if (!ADMIN_KEY || !given) return false;
+  const [a, b] = await Promise.all([sha256(given), sha256(ADMIN_KEY)]);
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i]! ^ b[i]!;
+  return diff === 0;
+}
+
+async function admin(req: Request, action: string): Promise<Response> {
+  if (!ADMIN_KEY) return json({ error: "Set the XVIDEO_ADMIN_KEY secret in Supabase first." }, 503);
+  if (!(await isAdmin(req))) {
+    await new Promise((r) => setTimeout(r, 800)); // slows down guessing
+    return json({ error: "Wrong admin key" }, 401);
+  }
+  const body = await readBody(req);
+  switch (action) {
+    case "admin_stats": {
+      const days = Number(body["days"]) || 7;
+      const stats = await rpcJson("twitpic_admin_stats", { p_days: days });
+      return json({
+        stats,
+        limits: await getLimits(),
+        defaults: DEFAULT_LIMITS,
+        creditsToday: await creditsToday(),
+        freeSearchesLeft: await freeSearchesLeft(),
+        payments: !!STRIPE_KEY,
+        stripeMode: STRIPE_KEY.startsWith("sk_live") ? "live" : STRIPE_KEY ? "test" : null,
+      });
+    }
+    case "admin_limits": {
+      const limits = parseLimits(body["limits"]);
+      const r = await db("twitpic_settings?on_conflict=id", {
+        method: "POST",
+        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify({ id: 1, limits, updated_at: new Date().toISOString() }),
+      });
+      if (!r.ok) return json({ error: `Couldn't save (${r.status})` }, 500);
+      limitsCache = { at: Date.now(), value: limits };
+      return json({ limits });
+    }
+    case "admin_refresh": {
+      const range = parseRange(typeof body["range"] === "string" ? body["range"] : null);
+      const key = `range:${range}`;
+      await claim(key, 0);
+      const ok = await refreshRange(range);
+      const f = await getFetch(key);
+      return ok
+        ? json({ refreshedAt: lastRefresh(f), videos: f?.tweet_ids?.length ?? 0 })
+        : json({ error: f?.error ?? "Refresh failed" }, 502);
+    }
+    case "admin_grant": {
+      const device = typeof body["device"] === "string" ? body["device"].trim().toLowerCase() : "";
+      const coins = Math.round(Number(body["coins"]));
+      if (!isVoterId(device)) return json({ error: "That isn't a device id" }, 400);
+      if (!Number.isFinite(coins) || coins === 0 || Math.abs(coins) > 100_000) {
+        return json({ error: "Coins must be a whole number" }, 400);
+      }
+      if (coins > 0) {
+        const balance = await rpcNumber("twitpic_grant_coins", {
+          p_device: device,
+          p_amount: coins,
+          p_reason: "admin grant",
+          p_ref: null,
+        });
+        return json({ balance });
+      }
+      const balance = await spend(device, -coins, "admin removal");
+      if (balance === null) return json({ error: "The device has fewer coins than that" }, 400);
+      return json({ balance });
+    }
+  }
+  return json({ error: "Unknown action" }, 400);
+}
+
+async function rpcJson(fn: string, args: Record<string, unknown>): Promise<unknown> {
+  const r = await db(`rpc/${fn}`, { method: "POST", body: JSON.stringify(args) });
+  if (!r.ok) throw new Error(`${fn} ${r.status} ${await r.text()}`);
+  return await r.json();
 }
 
 async function video(p: URLSearchParams): Promise<Response> {
@@ -683,6 +857,13 @@ Deno.serve(async (req) => {
           return await checkout(req);
         case "claim":
           return await claimCoins(req);
+        case "view":
+          return await view(req);
+        case "admin_stats":
+        case "admin_limits":
+        case "admin_refresh":
+        case "admin_grant":
+          return await admin(req, action);
         default:
           return json({ error: "Unknown action" }, 400);
       }
@@ -701,7 +882,7 @@ Deno.serve(async (req) => {
       case "checkout_done":
         return checkoutDone(p);
       case "search":
-        return json({ error: "Update twitpic: search now costs coins." }, 410);
+        return json({ error: "Update xvideo: search now costs coins." }, 410);
       case "video":
         return await video(p);
       case "health":
@@ -710,7 +891,7 @@ Deno.serve(async (req) => {
           key: !!API_KEY,
           payments: !!STRIPE_KEY,
           creditsToday: await creditsToday(),
-          creditCap: DAILY_CREDIT_CAP,
+          creditCap: (await getLimits()).dailyCreditCap,
         });
       default:
         return json({ error: "Unknown action" }, 400);

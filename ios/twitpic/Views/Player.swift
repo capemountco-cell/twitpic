@@ -134,7 +134,10 @@ struct PlayerScreen: View {
         }
         .preferredColorScheme(.dark)
         .onChange(of: index, initial: true) { _, i in
-            if videos.indices.contains(i) { Library.recordWatch(videos[i], in: context) }
+            if videos.indices.contains(i) {
+                Library.recordWatch(videos[i], in: context)
+                APIClient.shared.recordView(videos[i].id)
+            }
         }
     }
 }

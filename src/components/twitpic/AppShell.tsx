@@ -18,7 +18,7 @@ export function AppShell({ children, bare = false }: { children: ReactNode; bare
       {!bare && (
         <header className="sticky top-0 z-30 border-b bg-background/90 backdrop-blur">
           <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4">
-            <Link to="/" aria-label="twitpic home" className="min-h-11 flex items-center">
+            <Link to="/" aria-label="xvideo home" className="min-h-11 flex items-center">
               <Logo />
             </Link>
             <div className="flex items-center gap-2">

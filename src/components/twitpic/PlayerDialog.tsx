@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight, Eye, Heart, MessageCircle, Repeat2, X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { compact, timeAgo } from "@/lib/twitpic/format";
+import { recordView } from "@/lib/twitpic/api";
 import { addHistory, updateLibrary } from "@/lib/twitpic/library";
 import { pausePreviews } from "@/lib/twitpic/preview";
 import { startPlayback } from "@/lib/twitpic/settings";
@@ -67,7 +68,10 @@ export function PlayerDialog({ videos, index, onIndex }: Props) {
   const ref = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
-    if (video) updateLibrary((l) => addHistory(l, video));
+    if (video) {
+      updateLibrary((l) => addHistory(l, video));
+      recordView(video.id);
+    }
   }, [video]);
 
   const open = index !== null;

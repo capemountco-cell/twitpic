@@ -24,48 +24,122 @@ export type Video = {
   lang: string | null;
   sensitive: boolean;
   createdAt: string; // ISO 8601
-  /** Thumbs-up votes from twitpic viewers. */
+  /** Thumbs-up votes from xvideo viewers. */
   votes: number;
 };
 
 export type Range = "live" | "24h" | "3d" | "7d";
 export type Sort = "trending" | "likes" | "views" | "latest";
 
-export const RANGES: Record<
-  Range,
-  {
-    hours: number;
-    minFaves: number;
-    queryType: "Top" | "Latest";
-    pages: number;
-    refreshMin: number;
-  }
-> = {
-  // Every window refreshes on its own once a day; viewers can pay coins for a fresh pull.
-  live: { hours: 6, minFaves: 300, queryType: "Latest", pages: 2, refreshMin: 1440 },
-  "24h": { hours: 24, minFaves: 1500, queryType: "Top", pages: 3, refreshMin: 1440 },
-  "3d": { hours: 72, minFaves: 5000, queryType: "Top", pages: 3, refreshMin: 1440 },
-  "7d": { hours: 168, minFaves: 10000, queryType: "Top", pages: 3, refreshMin: 1440 },
+/** The fixed shape of each window; its tunable limits (pages, likes, refresh) live in Limits.ranges. */
+export const RANGES: Record<Range, { hours: number; queryType: "Top" | "Latest" }> = {
+  live: { hours: 6, queryType: "Latest" },
+  "24h": { hours: 24, queryType: "Top" },
+  "3d": { hours: 72, queryType: "Top" },
+  "7d": { hours: 168, queryType: "Top" },
 };
 
-// ---- coins and the credit guard ----
-
-/** Coins each paid action costs. */
-export const COSTS = { search: 1, refresh: 2 } as const;
-/** Searches anyone can run for free each UTC day, shared by the whole site, before searches cost coins. */
-export const FREE_SEARCHES_PER_DAY = 100;
-/** After any refresh, nobody can pay for another one of the same window for this long. */
-export const REFRESH_COOLDOWN_MIN = 5;
-/** TwitterAPI.io credits the server may spend per UTC day ($1 = 100,000 credits). */
-export const DAILY_CREDIT_CAP = 200_000;
+// ---- coins and the credit guard (defaults; the admin center can change them) ----
 
 export type Pack = { id: string; coins: number; cents: number };
-export const PACKS: Pack[] = [
-  { id: "small", coins: 50, cents: 99 },
-  { id: "large", coins: 300, cents: 499 },
-];
-export function findPack(id: unknown): Pack | null {
-  return PACKS.find((p) => p.id === id) ?? null;
+export type RangeLimits = { refreshMin: number; pages: number; minFaves: number };
+
+/** Every limit the admin center can change. Stored in public.twitpic_settings; missing fields use DEFAULT_LIMITS. */
+export type Limits = {
+  /** TwitterAPI.io credits the server may spend per UTC day ($1 = 100,000 credits). */
+  dailyCreditCap: number;
+  /** Searches anyone can run for free each UTC day, shared by the whole site. */
+  freeSearchesPerDay: number;
+  /** Coins per search once the free pool is used up (0 = searches stay free). */
+  searchCost: number;
+  /** Coins for a "refresh now" of a ranking (0 = free). */
+  refreshCost: number;
+  /** After any refresh, nobody can pay for another one of the same window for this long. */
+  refreshCooldownMin: number;
+  /** A repeated search within this many minutes reuses the stored results (no TwitterAPI.io call). */
+  searchCacheMin: number;
+  /** Stops every TwitterAPI.io call; the site keeps serving what it has. */
+  paused: boolean;
+  packs: Pack[];
+  ranges: Record<Range, RangeLimits>;
+};
+
+export const DEFAULT_LIMITS: Limits = {
+  dailyCreditCap: 200_000,
+  freeSearchesPerDay: 100,
+  searchCost: 1,
+  refreshCost: 2,
+  refreshCooldownMin: 5,
+  searchCacheMin: 20,
+  paused: false,
+  packs: [
+    { id: "small", coins: 50, cents: 99 },
+    { id: "large", coins: 300, cents: 499 },
+  ],
+  ranges: {
+    live: { refreshMin: 1440, pages: 2, minFaves: 300 },
+    "24h": { refreshMin: 1440, pages: 3, minFaves: 1500 },
+    "3d": { refreshMin: 1440, pages: 3, minFaves: 5000 },
+    "7d": { refreshMin: 1440, pages: 3, minFaves: 10000 },
+  },
+};
+
+function int(v: unknown, fallback: number, min: number, max: number): number {
+  const n = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN;
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+/** Reads stored or submitted limits: unknown fields are dropped, numbers are clamped to safe ranges. */
+export function parseLimits(raw: unknown): Limits {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const d = DEFAULT_LIMITS;
+  const rangesIn = (r["ranges"] && typeof r["ranges"] === "object" ? r["ranges"] : {}) as Record<
+    string,
+    Record<string, unknown> | undefined
+  >;
+  const ranges = {} as Record<Range, RangeLimits>;
+  for (const key of Object.keys(d.ranges) as Range[]) {
+    const x = rangesIn[key] ?? {};
+    const def = d.ranges[key];
+    ranges[key] = {
+      refreshMin: int(x["refreshMin"], def.refreshMin, 5, 10_080),
+      pages: int(x["pages"], def.pages, 1, 10),
+      minFaves: int(x["minFaves"], def.minFaves, 0, 10_000_000),
+    };
+  }
+  let packs = d.packs;
+  if (Array.isArray(r["packs"])) {
+    const seen = new Set<string>();
+    const parsed: Pack[] = [];
+    for (const p of r["packs"] as Record<string, unknown>[]) {
+      const id = typeof p?.["id"] === "string" ? p["id"].trim().toLowerCase() : "";
+      if (!/^[a-z0-9_-]{1,20}$/.test(id) || seen.has(id)) continue;
+      seen.add(id);
+      // Stripe's smallest USD charge is $0.50.
+      parsed.push({
+        id,
+        coins: int(p["coins"], 1, 1, 100_000),
+        cents: int(p["cents"], 99, 50, 100_000),
+      });
+    }
+    if (parsed.length) packs = parsed.slice(0, 6);
+  }
+  return {
+    dailyCreditCap: int(r["dailyCreditCap"], d.dailyCreditCap, 0, 100_000_000),
+    freeSearchesPerDay: int(r["freeSearchesPerDay"], d.freeSearchesPerDay, 0, 1_000_000),
+    searchCost: int(r["searchCost"], d.searchCost, 0, 1000),
+    refreshCost: int(r["refreshCost"], d.refreshCost, 0, 1000),
+    refreshCooldownMin: int(r["refreshCooldownMin"], d.refreshCooldownMin, 0, 1440),
+    searchCacheMin: int(r["searchCacheMin"], d.searchCacheMin, 0, 1440),
+    paused: typeof r["paused"] === "boolean" ? r["paused"] : d.paused,
+    packs,
+    ranges,
+  };
+}
+
+export function findPack(packs: Pack[], id: unknown): Pack | null {
+  return packs.find((p) => p.id === id) ?? null;
 }
 
 /** TwitterAPI.io bills 15 credits per tweet returned, with a 15-credit minimum per call. */
@@ -103,10 +177,13 @@ export function parseSort(s: string | null | undefined): Sort {
 }
 
 /** Search query for a trending window. since_time is Unix seconds (TwitterAPI.io does not accept since:YYYY-MM-DD_…). */
-export function trendingQuery(range: Range, nowMs: number): string {
-  const r = RANGES[range];
-  const since = Math.floor(nowMs / 1000) - r.hours * 3600;
-  return `filter:native_video min_faves:${r.minFaves} -filter:replies -filter:retweets since_time:${since}`;
+export function trendingQuery(
+  range: Range,
+  nowMs: number,
+  minFaves = DEFAULT_LIMITS.ranges[range].minFaves,
+): string {
+  const since = Math.floor(nowMs / 1000) - RANGES[range].hours * 3600;
+  return `filter:native_video min_faves:${minFaves} -filter:replies -filter:retweets since_time:${since}`;
 }
 
 /** Cleans a user search into a safe query fragment (≤ 100 chars, no operators that widen the search). */
@@ -312,7 +389,7 @@ export function fxVideo(body: J): Video["video"] | null {
 /** Engagement score with time decay, so a fresh post with fast likes beats an old post with more. */
 export function trendScore(v: Video, nowMs: number): number {
   const s = v.stats;
-  // A twitpic vote counts like 50 likes on X, so viewers can lift a video.
+  // An xvideo vote counts like 50 likes on X, so viewers can lift a video.
   const engagement =
     50 * (v.votes ?? 0) +
     s.likes +

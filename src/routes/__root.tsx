@@ -82,10 +82,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
-      { title: "twitpic" },
+      { title: "xvideo" },
       { name: "description", content: "Trending videos on X, ranked and refreshed live." },
       { name: "theme-color", content: "#ffffff" },
-      { property: "og:title", content: "twitpic" },
+      { property: "og:title", content: "xvideo" },
       { property: "og:description", content: "Trending videos on X, ranked and refreshed live." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },

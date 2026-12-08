@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  COSTS,
-  DAILY_CREDIT_CAP,
-  FREE_SEARCHES_PER_DAY,
-  PACKS,
-  RANGES,
+  DEFAULT_LIMITS,
+  parseLimits,
   creditsFor,
   findPack,
   isAllowedOrigin,
@@ -226,18 +223,50 @@ describe("coins and credit guard", () => {
     expect(creditsFor(0)).toBe(15);
     expect(creditsFor(3)).toBe(45);
     expect(creditsFor(20)).toBe(300);
-    expect(DAILY_CREDIT_CAP).toBe(200_000);
   });
-  it("refreshes every window once a day and prices actions in coins", () => {
-    for (const r of Object.values(RANGES)) expect(r.refreshMin).toBe(1440);
-    expect(COSTS).toEqual({ search: 1, refresh: 2 });
-    expect(FREE_SEARCHES_PER_DAY).toBe(100);
-    expect(PACKS.map((p) => [p.coins, p.cents])).toEqual([
+  it("defaults: daily refreshes, 100 free searches, coin prices", () => {
+    for (const r of Object.values(DEFAULT_LIMITS.ranges)) expect(r.refreshMin).toBe(1440);
+    expect(DEFAULT_LIMITS.searchCost).toBe(1);
+    expect(DEFAULT_LIMITS.refreshCost).toBe(2);
+    expect(DEFAULT_LIMITS.freeSearchesPerDay).toBe(100);
+    expect(DEFAULT_LIMITS.dailyCreditCap).toBe(200_000);
+    expect(DEFAULT_LIMITS.packs.map((p) => [p.coins, p.cents])).toEqual([
       [50, 99],
       [300, 499],
     ]);
-    expect(findPack("large")?.coins).toBe(300);
-    expect(findPack("free")).toBeNull();
+    expect(findPack(DEFAULT_LIMITS.packs, "large")?.coins).toBe(300);
+    expect(findPack(DEFAULT_LIMITS.packs, "free")).toBeNull();
+  });
+  it("reads admin limits safely", () => {
+    expect(parseLimits(null)).toEqual(DEFAULT_LIMITS);
+    expect(parseLimits({ bogus: 1 })).toEqual(DEFAULT_LIMITS);
+    const l = parseLimits({
+      dailyCreditCap: "500000",
+      freeSearchesPerDay: -5,
+      searchCost: 0,
+      refreshCost: 9999,
+      paused: true,
+      ranges: { live: { refreshMin: 1, pages: 50 }, "7d": { minFaves: 2000 } },
+      packs: [
+        { id: "Big", coins: 1000, cents: 10 },
+        { id: "big", coins: 5, cents: 500 },
+        { id: "bad id!", coins: 1, cents: 99 },
+      ],
+    });
+    expect(l.dailyCreditCap).toBe(500_000);
+    expect(l.freeSearchesPerDay).toBe(0);
+    expect(l.searchCost).toBe(0);
+    expect(l.refreshCost).toBe(1000);
+    expect(l.paused).toBe(true);
+    expect(l.ranges.live).toEqual({ refreshMin: 5, pages: 10, minFaves: 300 });
+    expect(l.ranges["7d"].minFaves).toBe(2000);
+    expect(l.ranges["24h"]).toEqual(DEFAULT_LIMITS.ranges["24h"]);
+    // Duplicate and malformed ids dropped; Stripe's $0.50 minimum enforced.
+    expect(l.packs).toEqual([{ id: "big", coins: 1000, cents: 50 }]);
+    expect(parseLimits({ packs: [] }).packs).toEqual(DEFAULT_LIMITS.packs);
+  });
+  it("uses the admin's like threshold in the trending query", () => {
+    expect(trendingQuery("live", 1_700_000_000_000, 42)).toContain("min_faves:42 ");
   });
   it("only sends buyers back to known sites", () => {
     expect(isAllowedOrigin("https://twitpic.lovable.app")).toBe(true);

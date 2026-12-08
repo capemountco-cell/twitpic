@@ -18,13 +18,13 @@ export const Route = createFileRoute("/")({
   }),
   head: () => ({
     meta: [
-      { title: "twitpic — trending videos on X, ranked live" },
+      { title: "xvideo — trending videos on X, ranked live" },
       {
         name: "description",
         content:
           "The most-liked videos on X right now, ranked and refreshed live. Watch them in one feed.",
       },
-      { property: "og:title", content: "twitpic — trending videos on X" },
+      { property: "og:title", content: "xvideo — trending videos on X" },
       {
         property: "og:description",
         content: "The most-liked videos on X right now, ranked and refreshed live.",
@@ -123,7 +123,7 @@ function Ranking() {
             }
           >
             {first?.error
-              ? "twitpic couldn't reach X just now. The ranking fills in automatically as soon as it's back."
+              ? "xvideo couldn't reach X just now. The ranking fills in automatically as soon as it's back."
               : "Nothing has crossed the like threshold in this window yet. Try a longer range."}
           </StatusMessage>
         ) : (

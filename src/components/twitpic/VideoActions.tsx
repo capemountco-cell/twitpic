@@ -9,7 +9,7 @@ export function shareURL(v: Video): string {
 
 export async function shareVideo(v: Video) {
   const url = shareURL(v);
-  const data = { title: `${v.author.name} on twitpic`, text: v.text.slice(0, 120), url };
+  const data = { title: `${v.author.name} on xvideo`, text: v.text.slice(0, 120), url };
   try {
     if (navigator.share) {
       await navigator.share(data);

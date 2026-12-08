@@ -130,3 +130,8 @@ export async function vote(id: string, voter: string, on: boolean): Promise<numb
     throw new ApiError(body?.error ?? "Vote failed", res.status);
   return body.votes;
 }
+
+/** Counts a site view (one per browser per video per day) for the admin center. Never throws. */
+export function recordView(id: string): void {
+  post("view", { id }).catch(() => {});
+}

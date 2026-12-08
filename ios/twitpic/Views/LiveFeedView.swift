@@ -85,7 +85,10 @@ struct LiveFeedView: View {
             }
         }
         .onChange(of: current) { _, id in
-            if let v = model.videos.first(where: { $0.id == id }) { Library.recordWatch(v, in: context) }
+            if let v = model.videos.first(where: { $0.id == id }) {
+                Library.recordWatch(v, in: context)
+                APIClient.shared.recordView(v.id)
+            }
         }
     }
 
@@ -131,7 +134,7 @@ struct LiveFeedView: View {
     private var topBar: some View {
         HStack {
             HStack(spacing: 6) {
-                (Text("twit").foregroundStyle(.white) + Text("pic").foregroundStyle(Theme.accent))
+                (Text("x").foregroundStyle(.white) + Text("video").foregroundStyle(Theme.accent))
                     .font(.system(size: 20, weight: .heavy))
                 Text("LIVE")
                     .font(.system(size: 11, weight: .bold))

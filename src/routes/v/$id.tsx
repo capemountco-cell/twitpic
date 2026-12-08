@@ -5,17 +5,17 @@ import { AppShell } from "@/components/twitpic/AppShell";
 import { AuthorRow, Stats } from "@/components/twitpic/PlayerDialog";
 import { StatusMessage, pillButton } from "@/components/twitpic/StatusMessage";
 import { VideoActions } from "@/components/twitpic/VideoActions";
-import { fetchVideo } from "@/lib/twitpic/api";
+import { fetchVideo, recordView } from "@/lib/twitpic/api";
 import { addHistory, updateLibrary } from "@/lib/twitpic/library";
 import { startPlayback } from "@/lib/twitpic/settings";
 
 export const Route = createFileRoute("/v/$id")({
   head: () => ({
     meta: [
-      { title: "Video — twitpic" },
-      { name: "description", content: "Watch this trending video from X on twitpic." },
-      { property: "og:title", content: "Video — twitpic" },
-      { property: "og:description", content: "Watch this trending video from X on twitpic." },
+      { title: "Video — xvideo" },
+      { name: "description", content: "Watch this trending video from X on xvideo." },
+      { property: "og:title", content: "Video — xvideo" },
+      { property: "og:description", content: "Watch this trending video from X on xvideo." },
     ],
   }),
   component: VideoPage,
@@ -30,7 +30,10 @@ function VideoPage() {
   });
   const video = q.data;
   useEffect(() => {
-    if (video) updateLibrary((l) => addHistory(l, video));
+    if (video) {
+      updateLibrary((l) => addHistory(l, video));
+      recordView(video.id);
+    }
   }, [video]);
 
   return (

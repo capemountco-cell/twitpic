@@ -9,7 +9,7 @@ export function Logo({ className = "" }: { className?: string }) {
         </svg>
       </span>
       <span className="text-[22px] font-extrabold tracking-tight">
-        twit<span className="text-primary">pic</span>
+        x<span className="text-primary">video</span>
       </span>
     </span>
   );

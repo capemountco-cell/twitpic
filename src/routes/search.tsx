@@ -41,9 +41,9 @@ export const Route = createFileRoute("/search")({
     typeof s["q"] === "string" && s["q"] ? { q: s["q"].slice(0, 100) } : {},
   head: () => ({
     meta: [
-      { title: "Search videos — twitpic" },
+      { title: "Search videos — xvideo" },
       { name: "description", content: "Find popular videos on X by topic." },
-      { property: "og:title", content: "Search videos — twitpic" },
+      { property: "og:title", content: "Search videos — xvideo" },
       { property: "og:description", content: "Find popular videos on X by topic." },
     ],
   }),
@@ -145,7 +145,7 @@ function SearchPage() {
           <div className="mt-6">
             <p className="mb-5 text-[14px] text-muted-foreground">
               {freeLeft > 0
-                ? `${freeLeft} free search${freeLeft === 1 ? "" : "es"} left today for everyone on twitpic. After that, each search costs ${cost} coin.`
+                ? `${freeLeft} free search${freeLeft === 1 ? "" : "es"} left today for everyone on xvideo. After that, each search costs ${cost} coin.`
                 : `Today's free searches are used up. Each search costs ${cost} coin until they reset at midnight UTC.`}
             </p>
             <h2 className="text-[17px] font-extrabold">Popular topics</h2>
