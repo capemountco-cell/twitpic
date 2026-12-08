@@ -558,6 +558,8 @@ async function search(req: Request): Promise<Response> {
   const cached =
     !!state &&
     !state.error &&
+    // An empty result is never reused: X may simply have had a bad moment.
+    state.tweet_ids.length > 0 &&
     Date.now() - Date.parse(state.fetched_at) < lim.searchCacheMin * 60_000;
   if (!cached && (lim.paused || (await creditsToday()) >= lim.dailyCreditCap)) {
     return budgetSpent();
@@ -578,10 +580,13 @@ async function search(req: Request): Promise<Response> {
   } else {
     try {
       let videos: Video[];
-      if (safety === "all") {
-        // X's default search leaves sensitive posts out, so "everything" also runs the sensitive-only query.
+      if (safety !== "safe") {
+        // X's default search leaves posts it marks sensitive out, so both modes also run the sensitive-only
+        // query. "Only" lists those first, then the default results: X marks few adult posts sensitive
+        // one by one (most accounts are flagged as a whole instead), so "-filter:safe" alone often finds
+        // nothing for a search X itself answers with thousands of posts.
         const [plain, sensitive] = await Promise.all([
-          searchTwitter(q, "Top", 1),
+          searchTwitter(searchQuery(raw, lim.feed, "all")!, "Top", 1),
           searchTwitter(searchQuery(raw, lim.feed, "only")!, "Top", 1).catch((e) => {
             console.error("sensitive search", e);
             return [] as Video[];
@@ -589,10 +594,15 @@ async function search(req: Request): Promise<Response> {
         ]);
         await upsertVideos(plain, false);
         await upsertVideos(sensitive, true);
-        videos = interleave(plain, sensitive);
+        if (safety === "only") {
+          const taken = new Set(sensitive.map((v) => v.id));
+          videos = [...sensitive, ...plain.filter((v) => !taken.has(v.id))];
+        } else {
+          videos = interleave(plain, sensitive);
+        }
       } else {
         videos = await searchTwitter(q, "Top", 1);
-        await upsertVideos(videos, safety === "only");
+        await upsertVideos(videos, false);
       }
       ids = videos.map((v) => v.id);
       await db("twitpic_fetches?on_conflict=fetch_key", {
