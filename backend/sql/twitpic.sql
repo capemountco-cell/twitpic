@@ -335,3 +335,9 @@ returns table (feature text, weight real) language sql stable security definer s
   limit 300;
 $$;
 revoke all on function public.twitpic_taste_of(text) from public, anon, authenticated;
+
+-- Migration twitpic_videos_adult: the 18+ check of sensitive videos (null = not checked yet).
+alter table public.twitpic_videos add column if not exists adult boolean;
+create index if not exists twitpic_videos_adult_pending_idx on public.twitpic_videos (tweeted_at desc) where sensitive and adult is null;
+alter table public.twitpic_videos add column if not exists hidden boolean not null default false; -- migration twitpic_videos_hidden: hidden from every mode
+alter table public.twitpic_videos add column if not exists adult_score real, add column if not exists minor_score real;

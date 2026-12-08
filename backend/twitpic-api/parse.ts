@@ -28,6 +28,8 @@ export type Video = {
   votes: number;
   /** 64-bit difference hash of the poster, 16 hex digits; finds re-uploads of the same video. */
   posterHash?: string;
+  /** True once the 18+ check found nudity or sexual content (only sensitive videos are checked). */
+  adult?: boolean;
 };
 
 export type Range = "live" | "24h" | "3d" | "7d";
@@ -42,6 +44,43 @@ export type Safety = "safe" | "all" | "only";
 export function parseSafety(v: unknown): Safety {
   if (v === "only") return "only";
   return v === "0" || v === false || v === "false" || v === "all" ? "all" : "safe";
+}
+
+/**
+ * 18+ adult videos (nudity, sexual content) are a part of what X marks sensitive, told apart by an
+ * image check of each sensitive video's poster. "hide" (the default), "show" alongside the rest, or
+ * "only" those.
+ */
+export type Adult = "hide" | "show" | "only";
+
+export function parseAdult(v: unknown): Adult {
+  return v === "show" || v === "only" ? v : "hide";
+}
+
+/**
+ * Which pull a viewer's two choices need (safe, sensitive or both) and the PostgREST filter for the
+ * stored rows. A sensitive video not yet checked for 18+ counts as adult while 18+ is hidden, and as
+ * not adult in "only", so nothing unchecked slips into either.
+ */
+export function contentPlan(safety: Safety, adult: Adult): { pull: Safety; where: string } {
+  if (adult === "only") return { pull: "only", where: "sensitive=eq.true&adult=eq.true" };
+  if (adult === "show") {
+    if (safety === "safe") return { pull: "all", where: "or=(sensitive.eq.false,adult.eq.true)" };
+    return { pull: safety, where: safety === "only" ? "sensitive=eq.true" : "" };
+  }
+  if (safety === "safe") return { pull: "safe", where: "sensitive=eq.false" };
+  if (safety === "only") return { pull: "only", where: "sensitive=eq.true&adult=eq.false" };
+  return { pull: "all", where: "or=(sensitive.eq.false,adult.eq.false)" };
+}
+
+/** The same rule as contentPlan's filter, for videos already in memory. */
+export function allowedBy(v: Pick<Video, "sensitive" | "adult">, safety: Safety, adult: Adult) {
+  if (!v.sensitive) return adult !== "only" && safety !== "only";
+  if (v.adult === true) return adult !== "hide";
+  if (adult === "only") return false;
+  // Unchecked counts as adult while 18+ is hidden.
+  if (v.adult === undefined && adult === "hide") return false;
+  return safety !== "safe";
 }
 
 /** The search operator for a safety mode ("" for everything). */
@@ -679,11 +718,16 @@ export function dHash(gray: ArrayLike<number>, w: number, h: number): string {
 
 /** The smallest copy of an X poster (about 36×64) for hashing, or null for other hosts. */
 export function tinyPoster(url: string | null): string | null {
+  return sizedPoster(url, "tiny");
+}
+
+/** An X poster at one of its stock sizes (tiny ≈ 64 px, small ≈ 680 px, medium ≈ 1200 px). */
+export function sizedPoster(url: string | null, size: "tiny" | "small" | "medium"): string | null {
   if (!url) return null;
   const m = /^(https:\/\/pbs\.twimg\.com\/[^?#]+?)(?:\.(?:jpg|jpeg|png|webp))?(?:[?#].*)?$/.exec(
     url,
   );
-  return m ? `${m[1]}?format=jpg&name=tiny` : null;
+  return m ? `${m[1]}?format=jpg&name=${size}` : null;
 }
 
 export function hashtags(text: string): string[] {
@@ -835,6 +879,7 @@ export type Row = {
   vote_count?: number;
   /** Poster dHash ("" when the poster is flat); null until hashed. toRow never writes it. */
   poster_hash?: string | null;
+  adult?: boolean | null;
 };
 
 export function toRow(v: Video): Row {
@@ -893,6 +938,7 @@ export function fromRow(r: Row): Video {
     createdAt: new Date(r.tweeted_at).toISOString(),
     votes: Number(r.vote_count ?? 0),
     ...(r.poster_hash ? { posterHash: r.poster_hash } : {}),
+    ...(r.adult != null ? { adult: r.adult } : {}),
   };
 }
 

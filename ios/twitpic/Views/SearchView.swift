@@ -22,9 +22,9 @@ struct SearchView: View {
     @State private var cache: [String: [Video]] = [:]
     private let coins = CoinStore.shared
     @AppStorage("recentSearches") private var recentRaw = ""
-    @AppStorage(Settings.showSensitiveKey) private var showSensitive = false
-    @AppStorage(Settings.sensitiveOnlyKey) private var sensitiveOnly = false
-    private var filter: ContentFilter { Settings.contentFilter(showSensitive: showSensitive, sensitiveOnly: sensitiveOnly) }
+    @AppStorage(Settings.sensitiveKey) private var sensitiveLevel = ContentLevel.hide.rawValue
+    @AppStorage(Settings.adultKey) private var adultLevel = ContentLevel.hide.rawValue
+    private var filter: ContentFilter { Settings.contentFilter(sensitive: sensitiveLevel, adult: adultLevel) }
 
     /// What's trending on X right now; nil until loaded. The server pulls it hourly, so it costs no search.
     @State private var trends: [String]?

@@ -29,6 +29,10 @@ import {
   dedupeVideos,
   dHash,
   tinyPoster,
+  sizedPoster,
+  contentPlan,
+  allowedBy,
+  parseAdult,
   exclusions,
   mediaId,
   parseFeed,
@@ -529,5 +533,38 @@ describe("trendNames", () => {
       ]),
     ).toEqual(["Lakers", "#WWE", "Taylor Swift"]);
     expect(trendNames([])).toEqual([]);
+  });
+
+  it("splits 18+ adult videos from other sensitive ones", () => {
+    expect(parseAdult("only")).toBe("only");
+    expect(parseAdult("show")).toBe("show");
+    expect(parseAdult(undefined)).toBe("hide");
+    expect(parseAdult("yes")).toBe("hide");
+
+    expect(contentPlan("safe", "hide")).toEqual({ pull: "safe", where: "sensitive=eq.false" });
+    expect(contentPlan("safe", "show").pull).toBe("all");
+    expect(contentPlan("all", "only")).toEqual({
+      pull: "only",
+      where: "sensitive=eq.true&adult=eq.true",
+    });
+    expect(contentPlan("only", "hide").where).toBe("sensitive=eq.true&adult=eq.false");
+
+    const safe = { sensitive: false };
+    const gore = { sensitive: true, adult: false };
+    const porn = { sensitive: true, adult: true };
+    const unchecked = { sensitive: true };
+    const see = (s: "safe" | "all" | "only", a: "hide" | "show" | "only") =>
+      [safe, gore, porn, unchecked].map((v) => allowedBy(v, s, a));
+    expect(see("safe", "hide")).toEqual([true, false, false, false]);
+    expect(see("all", "hide")).toEqual([true, true, false, false]);
+    expect(see("safe", "show")).toEqual([true, false, true, false]);
+    expect(see("all", "show")).toEqual([true, true, true, true]);
+    expect(see("only", "hide")).toEqual([false, true, false, false]);
+    expect(see("only", "show")).toEqual([false, true, true, true]);
+    expect(see("all", "only")).toEqual([false, false, true, false]);
+
+    expect(sizedPoster("https://pbs.twimg.com/amplify_video_thumb/1/img/abc.jpg", "small")).toBe(
+      "https://pbs.twimg.com/amplify_video_thumb/1/img/abc?format=jpg&name=small",
+    );
   });
 });

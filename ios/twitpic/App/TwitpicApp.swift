@@ -7,6 +7,7 @@ struct TwitpicApp: App {
     init() {
         // Silent grid previews must not stop the user's music; switch to .playback only for sound.
         AudioSession.usePreviews()
+        Settings.migrateContentSettings()
     }
 
     var body: some Scene {

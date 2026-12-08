@@ -65,10 +65,10 @@ struct RankingView: View {
     @Environment(\.previewsPaused) private var tabHidden
     @Environment(\.bottomBarHeight) private var barHeight
     @State private var showSettings = false
-    @AppStorage(Settings.showSensitiveKey) private var showSensitive = false
-    @AppStorage(Settings.sensitiveOnlyKey) private var sensitiveOnly = false
+    @AppStorage(Settings.sensitiveKey) private var sensitiveLevel = ContentLevel.hide.rawValue
+    @AppStorage(Settings.adultKey) private var adultLevel = ContentLevel.hide.rawValue
     @AppStorage(Settings.tallOnlyKey) private var tallOnly = false
-    private var filter: ContentFilter { Settings.contentFilter(showSensitive: showSensitive, sensitiveOnly: sensitiveOnly) }
+    private var filter: ContentFilter { Settings.contentFilter(sensitive: sensitiveLevel, adult: adultLevel) }
 
     var body: some View {
         NavigationStack {

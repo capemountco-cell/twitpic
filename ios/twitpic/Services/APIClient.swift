@@ -40,7 +40,7 @@ struct APIClient: Sendable {
             URLQueryItem(name: "limit", value: String(limit)),
             URLQueryItem(name: "offset", value: String(offset)),
         ]
-        if filter != .safe { items.append(URLQueryItem(name: "safe", value: filter.rawValue)) }
+        items += filter.queryItems
         c.queryItems = items
         return c.url!
     }
@@ -70,12 +70,12 @@ struct APIClient: Sendable {
 
     /// Free while today's shared pool lasts, then 1 coin.
     func search(_ query: String, filter: ContentFilter = .safe) async throws -> SearchResult {
-        try await post("search", ["q": String(query.prefix(100)), "safe": filter.searchValue])
+        try await post("search", ["q": String(query.prefix(100)), "safe": filter.searchValue, "adult": filter.adult.rawValue])
     }
 
     /// Pulls a fresh ranking for `range` (costs coins).
     func refresh(range: TimeRange, filter: ContentFilter = .safe) async throws -> RefreshResult {
-        try await post("refresh", ["range": range.rawValue, "safe": filter.searchValue])
+        try await post("refresh", ["range": range.rawValue, "safe": filter.searchValue, "adult": filter.adult.rawValue])
     }
 
     /// Starts a Stripe Checkout for a coin pack; the page returns to twitpic://coins.
@@ -99,7 +99,7 @@ struct APIClient: Sendable {
             URLQueryItem(name: "limit", value: String(limit)),
         ]
         if !exclude.isEmpty { items.append(URLQueryItem(name: "exclude", value: exclude.suffix(300).joined(separator: ","))) }
-        if filter != .safe { items.append(URLQueryItem(name: "safe", value: filter.rawValue)) }
+        items += filter.queryItems
         c.queryItems = items
         return try await get(c.url!)
     }

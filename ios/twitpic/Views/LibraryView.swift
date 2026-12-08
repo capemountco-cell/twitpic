@@ -65,9 +65,11 @@ struct LibraryView: View {
 }
 
 struct SettingsView: View {
-    @AppStorage(Settings.showSensitiveKey) private var showSensitive = false
-    @AppStorage(Settings.sensitiveOnlyKey) private var sensitiveOnly = false
-    @State private var askAge = false
+    @AppStorage(Settings.sensitiveKey) private var sensitiveLevel = ContentLevel.hide.rawValue
+    @AppStorage(Settings.adultKey) private var adultLevel = ContentLevel.hide.rawValue
+    @AppStorage(Settings.ageConfirmedKey) private var ageConfirmed = false
+    /// A choice that waits for the age confirmation.
+    @State private var pendingFilter: ContentFilter?
     @AppStorage(Settings.autoplayPreviewsKey) private var autoplayPreviews = true
     @AppStorage(Settings.soundOnOpenKey) private var soundOnOpen = false
     @AppStorage(Settings.showOnXKey) private var showOnX = false
@@ -100,26 +102,27 @@ struct SettingsView: View {
                     Text("Grid previews never play sound, whatever these settings say. They pause in Low Power Mode and with Reduce Motion on.")
                 }
                 Section {
-                    // Turning sensitive videos on asks for an age confirmation first.
-                    Toggle("Show sensitive videos", isOn: Binding(
-                        get: { showSensitive },
-                        set: { on in
-                            if on { askAge = true } else { showSensitive = false; sensitiveOnly = false }
-                        }
-                    ))
-                    if showSensitive {
-                        Toggle("Only show sensitive videos", isOn: $sensitiveOnly)
-                    }
+                    contentRow("Sensitive videos", adultRow: false)
+                        // 18+ only shows nothing else, so the sensitive choice doesn't apply.
+                        .disabled(contentFilter.adult == .only)
+                    contentRow("18+ adult videos", adultRow: true)
+                } header: {
+                    Text("Content")
                 } footer: {
-                    Text(showSensitive && sensitiveOnly
-                         ? "Rankings, For you and Search show only videos X marks as possibly sensitive."
-                         : "Sensitive videos are the ones X marks as possibly sensitive. They're hidden unless you turn this on.")
+                    Text(Settings.contentFooter(contentFilter))
                 }
-                .alert("Are you 18 or older?", isPresented: $askAge) {
-                    Button("I'm 18 or older") { showSensitive = true }
-                    Button("Cancel", role: .cancel) {}
+                .alert("Are you 18 or older?", isPresented: Binding(
+                    get: { pendingFilter != nil },
+                    set: { if !$0 { pendingFilter = nil } }
+                )) {
+                    Button("I'm 18 or older") {
+                        ageConfirmed = true
+                        if let f = pendingFilter { apply(f) }
+                        pendingFilter = nil
+                    }
+                    Button("Cancel", role: .cancel) { pendingFilter = nil }
                 } message: {
-                    Text("Sensitive videos can include nudity, violence or other content X marks as possibly sensitive.")
+                    Text("Sensitive videos can include violence or shocking news. 18+ videos include nudity and sexual content.")
                 }
                 Section {
                     Button(resetLabel, role: .destructive) { askReset = true }
@@ -160,6 +163,34 @@ struct SettingsView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
+    }
+
+    private var contentFilter: ContentFilter {
+        Settings.contentFilter(sensitive: sensitiveLevel, adult: adultLevel)
+    }
+
+    /// One Hide / Show / Only row. Leaving Hide asks once for an age confirmation.
+    private func contentRow(_ title: String, adultRow: Bool) -> some View {
+        let current = adultRow ? contentFilter.adult : contentFilter.sensitive
+        return LabeledContent(title) {
+            Picker(title, selection: Binding(
+                get: { current },
+                set: { level in
+                    let next = Settings.choose(level, adultRow: adultRow, current: contentFilter)
+                    if level != .hide && !ageConfirmed { pendingFilter = next } else { apply(next) }
+                }
+            )) {
+                ForEach(ContentLevel.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+        }
+    }
+
+    private func apply(_ f: ContentFilter) {
+        sensitiveLevel = f.sensitive.rawValue
+        adultLevel = f.adult.rawValue
     }
 
     private var resetLabel: String {
