@@ -84,3 +84,74 @@ begin
   return n;
 end $$;
 revoke all on function public.twitpic_vote(text, text, boolean) from public, anon, authenticated;
+-- twitpic coins (bought with Stripe) and the daily TwitterAPI.io credit guard. Service role only.
+create table if not exists public.twitpic_wallets (
+  device_id text primary key check (device_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),
+  balance integer not null default 0 check (balance >= 0),
+  updated_at timestamptz not null default now()
+);
+create table if not exists public.twitpic_coin_ledger (
+  id bigserial primary key,
+  device_id text not null,
+  delta integer not null,
+  reason text not null,
+  ref text unique,
+  created_at timestamptz not null default now()
+);
+create index if not exists twitpic_coin_ledger_device on public.twitpic_coin_ledger (device_id, created_at desc);
+create table if not exists public.twitpic_credit_spend (
+  day date primary key,
+  credits integer not null default 0
+);
+alter table public.twitpic_wallets enable row level security;
+alter table public.twitpic_coin_ledger enable row level security;
+alter table public.twitpic_credit_spend enable row level security;
+
+-- Takes p_amount coins; returns the new balance, or -1 if the balance is too low (nothing taken).
+create or replace function public.twitpic_spend_coins(p_device text, p_amount integer, p_reason text)
+returns integer language plpgsql security definer set search_path = public as $$
+declare b integer;
+begin
+  update twitpic_wallets set balance = balance - p_amount, updated_at = now()
+    where device_id = p_device and balance >= p_amount
+    returning balance into b;
+  if b is null then return -1; end if;
+  insert into twitpic_coin_ledger (device_id, delta, reason) values (p_device, -p_amount, p_reason);
+  return b;
+end $$;
+
+-- Adds coins once per ref (a Stripe Checkout session id, or a refund id). Returns the balance.
+create or replace function public.twitpic_grant_coins(p_device text, p_amount integer, p_reason text, p_ref text)
+returns integer language plpgsql security definer set search_path = public as $$
+declare b integer;
+begin
+  if p_ref is not null then
+    insert into twitpic_coin_ledger (device_id, delta, reason, ref) values (p_device, p_amount, p_reason, p_ref)
+      on conflict (ref) do nothing;
+    if not found then
+      select balance into b from twitpic_wallets where device_id = p_device;
+      return coalesce(b, 0);
+    end if;
+  else
+    insert into twitpic_coin_ledger (device_id, delta, reason) values (p_device, p_amount, p_reason);
+  end if;
+  insert into twitpic_wallets (device_id, balance) values (p_device, p_amount)
+    on conflict (device_id) do update set balance = twitpic_wallets.balance + excluded.balance, updated_at = now()
+    returning balance into b;
+  return b;
+end $$;
+
+-- Adds TwitterAPI.io credits spent today (UTC); returns today's total.
+create or replace function public.twitpic_add_credits(p_credits integer)
+returns integer language plpgsql security definer set search_path = public as $$
+declare t integer;
+begin
+  insert into twitpic_credit_spend (day, credits) values ((now() at time zone 'utc')::date, p_credits)
+    on conflict (day) do update set credits = twitpic_credit_spend.credits + excluded.credits
+    returning credits into t;
+  return t;
+end $$;
+
+revoke all on function public.twitpic_spend_coins(text, integer, text) from public, anon, authenticated;
+revoke all on function public.twitpic_grant_coins(text, integer, text, text) from public, anon, authenticated;
+revoke all on function public.twitpic_add_credits(integer) from public, anon, authenticated;

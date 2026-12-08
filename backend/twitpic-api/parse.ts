@@ -41,11 +41,57 @@ export const RANGES: Record<
     refreshMin: number;
   }
 > = {
-  live: { hours: 6, minFaves: 300, queryType: "Latest", pages: 2, refreshMin: 5 },
-  "24h": { hours: 24, minFaves: 1500, queryType: "Top", pages: 3, refreshMin: 15 },
-  "3d": { hours: 72, minFaves: 5000, queryType: "Top", pages: 3, refreshMin: 30 },
-  "7d": { hours: 168, minFaves: 10000, queryType: "Top", pages: 3, refreshMin: 60 },
+  // Every window refreshes on its own once a day; viewers can pay coins for a fresh pull.
+  live: { hours: 6, minFaves: 300, queryType: "Latest", pages: 2, refreshMin: 1440 },
+  "24h": { hours: 24, minFaves: 1500, queryType: "Top", pages: 3, refreshMin: 1440 },
+  "3d": { hours: 72, minFaves: 5000, queryType: "Top", pages: 3, refreshMin: 1440 },
+  "7d": { hours: 168, minFaves: 10000, queryType: "Top", pages: 3, refreshMin: 1440 },
 };
+
+// ---- coins and the credit guard ----
+
+/** Coins each paid action costs. */
+export const COSTS = { search: 1, refresh: 2 } as const;
+/** After any refresh, nobody can pay for another one of the same window for this long. */
+export const REFRESH_COOLDOWN_MIN = 5;
+/** TwitterAPI.io credits the server may spend per UTC day ($1 = 100,000 credits). */
+export const DAILY_CREDIT_CAP = 200_000;
+
+export type Pack = { id: string; coins: number; cents: number };
+export const PACKS: Pack[] = [
+  { id: "small", coins: 50, cents: 99 },
+  { id: "large", coins: 300, cents: 499 },
+];
+export function findPack(id: unknown): Pack | null {
+  return PACKS.find((p) => p.id === id) ?? null;
+}
+
+/** TwitterAPI.io bills 15 credits per tweet returned, with a 15-credit minimum per call. */
+export function creditsFor(tweets: number): number {
+  return Math.max(15, 15 * Math.max(0, Math.floor(tweets)));
+}
+
+/** Web origins Stripe may send buyers back to: Lovable hosting, local dev, or ones listed in `extra`. */
+export function isAllowedOrigin(origin: string | null | undefined, extra: string[] = []): boolean {
+  if (!origin) return false;
+  let u: URL;
+  try {
+    u = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (u.origin !== origin) return false;
+  if (extra.includes(origin)) return true;
+  if (u.protocol === "http:") return u.hostname === "localhost" || u.hostname === "127.0.0.1";
+  if (u.protocol !== "https:") return false;
+  return [".lovable.app", ".lovableproject.com", ".lovable.dev"].some((d) =>
+    u.hostname.endsWith(d),
+  );
+}
+
+export function isCheckoutSessionId(s: unknown): s is string {
+  return typeof s === "string" && /^cs_(test|live)_[A-Za-z0-9]{10,200}$/.test(s);
+}
 
 export function parseRange(s: string | null | undefined): Range {
   return s === "live" || s === "3d" || s === "7d" ? s : "24h";
