@@ -93,8 +93,13 @@ final class APIClientTests: XCTestCase {
         XCTAssertEqual(items["limit"], "20")
         XCTAssertNil(items["safe"])
         XCTAssertTrue(url.absoluteString.hasPrefix("https://qxicmbqqyedtggaowvrr.supabase.co/functions/v1/twitpic-api"))
-        let unsafe = APIClient().feedURL(range: .live, sort: .trending, safe: false)
-        XCTAssertTrue(unsafe.absoluteString.contains("safe=0"))
+        let all = APIClient().feedURL(range: .live, sort: .trending, filter: .all)
+        XCTAssertTrue(all.absoluteString.contains("safe=0"))
+        let only = APIClient().feedURL(range: .live, sort: .trending, filter: .only)
+        XCTAssertTrue(only.absoluteString.contains("safe=only"))
+        XCTAssertEqual(Settings.contentFilter(showSensitive: false, sensitiveOnly: true), .safe)
+        XCTAssertEqual(Settings.contentFilter(showSensitive: true, sensitiveOnly: false), .all)
+        XCTAssertEqual(Settings.contentFilter(showSensitive: true, sensitiveOnly: true), .only)
     }
 
     func testActionURL() {

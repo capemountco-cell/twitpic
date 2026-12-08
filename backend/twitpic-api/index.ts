@@ -1,6 +1,7 @@
 // twitpic-api: public read API for the xvideo iOS and web apps.
 //
-//   GET  ?action=feed&range=live|24h|3d|7d&sort=trending|likes|views|latest&limit=30&offset=0&safe=1
+//   GET  ?action=feed&range=live|24h|3d|7d&sort=trending|likes|views|latest&limit=30&offset=0
+//        &safe=1 (X-safe only, default) | 0 (everything) | only (only videos X marks sensitive)
 //   GET  ?action=video&id=<tweet id>
 //   GET  ?action=health
 //   POST ?action=vote      {"id", "voter", "on"}               → {"votes"}
@@ -38,6 +39,7 @@ import {
   parseRange,
   parseSearchPage,
   parseSort,
+  parseSafety,
   searchKey,
   searchQuery,
   sortVideos,
@@ -52,6 +54,7 @@ import {
   pinProblem,
   type Limits,
   type Range,
+  type Safety,
   type Row,
   type Video,
 } from "./parse.ts";
@@ -208,13 +211,16 @@ async function enrich(tweets: unknown[]): Promise<Video[]> {
 
 // ---------- cache ----------
 
-async function upsertVideos(videos: Video[]): Promise<void> {
+/** Saves videos. `sensitive` marks them as X-sensitive (they came from a "-filter:safe" search). */
+async function upsertVideos(videos: Video[], sensitive = false): Promise<void> {
   if (!videos.length) return;
   const now = new Date().toISOString();
   const r = await db("twitpic_videos?on_conflict=tweet_id", {
     method: "POST",
     headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-    body: JSON.stringify(videos.map((v) => ({ ...toRow(v), updated_at: now }))),
+    body: JSON.stringify(
+      videos.map((v) => ({ ...toRow(v), updated_at: now, ...(sensitive ? { sensitive } : {}) })),
+    ),
   });
   if (!r.ok) console.error("upsert", r.status, await r.text());
 }
@@ -265,18 +271,32 @@ async function recordFetch(key: string, ids: string[], error: string | null, ref
   });
 }
 
+/** The cache key of a window's safe pull, or of its sensitive-only pull. */
+const rangeKey = (range: Range, sensitive = false) =>
+  `range:${range}${sensitive ? ":sensitive" : ""}`;
+
+/** Sensitive posts get far fewer likes (X limits their reach), so their pulls need fewer to qualify. */
+const SENSITIVE_FAVES = 0.2;
+
 /** Pulls a window from TwitterAPI.io into the cache. Returns whether it worked. */
-async function refreshRange(range: Range): Promise<boolean> {
-  const key = `range:${range}`;
+async function refreshRange(range: Range, sensitive = false): Promise<boolean> {
+  const key = rangeKey(range, sensitive);
   const lim = await getLimits();
   const cfg = { ...RANGES[range], ...lim.ranges[range] };
   try {
     const videos = await searchTwitter(
-      trendingQuery(range, Date.now(), cfg.minFaves, lim.feed),
-      cfg.queryType,
+      trendingQuery(
+        range,
+        Date.now(),
+        sensitive ? Math.round(cfg.minFaves * SENSITIVE_FAVES) : cfg.minFaves,
+        lim.feed,
+        sensitive,
+      ),
+      // X's Latest search leaves sensitive posts out, so their pulls always use Top.
+      sensitive ? "Top" : cfg.queryType,
       cfg.pages,
     );
-    await upsertVideos(videos);
+    await upsertVideos(videos, sensitive);
     await recordFetch(
       key,
       videos.map((v) => v.id),
@@ -304,36 +324,24 @@ async function feed(p: URLSearchParams): Promise<Response> {
   const sort = parseSort(p.get("sort"));
   const limit = Math.min(Math.max(Number(p.get("limit")) || 30, 1), 60);
   const offset = Math.min(Math.max(Number(p.get("offset")) || 0, 0), 600);
-  const safe = p.get("safe") !== "0";
+  const safety = parseSafety(p.get("safe"));
   const lim = await getLimits();
   const cfg = { ...RANGES[range], ...lim.ranges[range] };
-  const key = `range:${range}`;
-
-  const state = await getFetch(key);
-  const ageMin = state ? (Date.now() - Date.parse(state.fetched_at)) / 60_000 : Infinity;
-  const hasData = !!state?.tweet_ids?.length;
-  if (ageMin > cfg.refreshMin && (await claim(key, cfg.refreshMin))) {
-    // First ever load waits for data; afterwards the refresh runs in the background.
-    if (!hasData) {
-      await refreshRange(range);
-    } else {
-      const rt = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } })
-        .EdgeRuntime;
-      if (rt) rt.waitUntil(refreshRange(range));
-      else void refreshRange(range);
-    }
-  }
+  // "safe" uses the safe pull, "only" the sensitive pull, "all" both. Each pull only runs (and costs
+  // credits) once someone asks for it.
+  const pulls = safety === "safe" ? [false] : safety === "only" ? [true] : [false, true];
+  const states = await Promise.all(pulls.map((s) => ensureFresh(range, s, cfg.refreshMin)));
 
   // Serve the videos of the last successful pull (refreshes are daily, so a clock-based window would
   // empty out); fall back to the time window before the first pull.
-  const fresh = await getFetch(key);
-  const ids = fresh?.tweet_ids ?? [];
+  const fresh = states[0] ?? null;
+  const ids = [...new Set(states.flatMap((s) => s?.tweet_ids ?? []))];
   const since = new Date(Date.now() - cfg.hours * 3600_000).toISOString();
   const filter = [
     ids.length
       ? `tweet_id=in.(${ids.map((i) => `"${i}"`).join(",")})`
       : `tweeted_at=gte.${encodeURIComponent(since)}`,
-    safe ? "sensitive=eq.false" : "",
+    safety === "safe" ? "sensitive=eq.false" : safety === "only" ? "sensitive=eq.true" : "",
   ]
     .filter(Boolean)
     .join("&");
@@ -363,6 +371,25 @@ async function feed(p: URLSearchParams): Promise<Response> {
     200,
     30,
   );
+}
+
+/** Refreshes a pull if it's stale (waiting only when there's nothing to show yet); returns its state. */
+async function ensureFresh(range: Range, sensitive: boolean, refreshMin: number) {
+  const key = rangeKey(range, sensitive);
+  const state = await getFetch(key);
+  const ageMin = state ? (Date.now() - Date.parse(state.fetched_at)) / 60_000 : Infinity;
+  const hasData = !!state?.tweet_ids?.length;
+  if (ageMin > refreshMin && (await claim(key, refreshMin))) {
+    if (!hasData) {
+      await refreshRange(range, sensitive);
+    } else {
+      const rt = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } })
+        .EdgeRuntime;
+      if (rt) rt.waitUntil(refreshRange(range, sensitive));
+      else void refreshRange(range, sensitive);
+    }
+  }
+  return await getFetch(key);
 }
 
 /** When the window's videos were last pulled successfully (fetched_at is backdated after errors). */
@@ -463,10 +490,10 @@ async function search(req: Request): Promise<Response> {
   const body = await readBody(req);
   const raw = typeof body["q"] === "string" ? body["q"] : "";
   const lim = await getLimits();
-  const q = searchQuery(raw, lim.feed);
+  const safety: Safety = parseSafety(body["safe"]);
+  const q = searchQuery(raw, lim.feed, safety);
   if (!q) return json({ error: "Type something to search" }, 400);
-  const safe = body["safe"] !== false;
-  const key = searchKey(raw);
+  const key = searchKey(raw) + (safety === "safe" ? "" : `|${safety}`);
   const cost = lim.searchCost;
 
   const state = await getFetch(key);
@@ -493,7 +520,7 @@ async function search(req: Request): Promise<Response> {
   } else {
     try {
       const videos = await searchTwitter(q, "Top", 1);
-      await upsertVideos(videos);
+      await upsertVideos(videos, safety === "only");
       ids = videos.map((v) => v.id);
       await db("twitpic_fetches?on_conflict=fetch_key", {
         method: "POST",
@@ -522,7 +549,7 @@ async function search(req: Request): Promise<Response> {
   }
   if (!ids.length) return json({ query: raw, videos: [], ...meta });
   const rows = await loadRows(
-    `select=*&tweet_id=in.(${ids.map((i) => `"${i}"`).join(",")})${safe ? "&sensitive=eq.false" : ""}`,
+    `select=*&tweet_id=in.(${ids.map((i) => `"${i}"`).join(",")})${safety === "safe" ? "&sensitive=eq.false" : ""}`,
   );
   const byId = new Map(rows.map((v) => [v.id, v]));
   const ordered = ids.map((i) => byId.get(i)).filter((v): v is Video => !!v);
@@ -535,7 +562,9 @@ async function paidRefresh(req: Request): Promise<Response> {
   if (!device) return noDevice();
   const body = await readBody(req);
   const range = parseRange(typeof body["range"] === "string" ? body["range"] : null);
-  const key = `range:${range}`;
+  // A viewer who only sees sensitive videos refreshes that pull; everyone else the safe one.
+  const sensitive = parseSafety(body["safe"]) === "only";
+  const key = rangeKey(range, sensitive);
   const lim = await getLimits();
   const cost = lim.refreshCost;
   const cooldown = lim.refreshCooldownMin;
@@ -568,7 +597,7 @@ async function paidRefresh(req: Request): Promise<Response> {
       409,
     );
   }
-  if (!(await refreshRange(range))) {
+  if (!(await refreshRange(range, sensitive))) {
     const back = await giveBack("refresh failed");
     const f = await getFetch(key);
     if (f?.error?.startsWith("budget")) return budgetSpent();
@@ -892,7 +921,7 @@ async function admin(req: Request, action: string): Promise<Response> {
     }
     case "admin_refresh": {
       const range = parseRange(typeof body["range"] === "string" ? body["range"] : null);
-      const key = `range:${range}`;
+      const key = rangeKey(range);
       await claim(key, 0);
       const ok = await refreshRange(range);
       const f = await getFetch(key);

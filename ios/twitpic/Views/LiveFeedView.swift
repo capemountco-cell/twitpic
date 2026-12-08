@@ -16,14 +16,14 @@ final class LiveFeedModel {
     init(api: APIClient = .shared) { self.api = api }
 
     /// Live window first; tops up from the 24-hour ranking when the live window is thin.
-    func refresh(safe: Bool) async {
+    func refresh(filter: ContentFilter) async {
         isLoading = videos.isEmpty
         defer { isLoading = false }
         do {
-            let live = try await api.feed(range: .live, sort: .trending, limit: 60, safe: safe)
+            let live = try await api.feed(range: .live, sort: .trending, limit: 60, filter: filter)
             var incoming = live.videos
             if incoming.count < 5 {
-                incoming += (try? await api.feed(range: .day, sort: .trending, limit: 60, safe: safe).videos) ?? []
+                incoming += (try? await api.feed(range: .day, sort: .trending, limit: 60, filter: filter).videos) ?? []
             }
             sourceOffline = live.error != nil
             refreshedAt = live.refreshedAt
@@ -48,6 +48,8 @@ struct LiveFeedView: View {
     @AppStorage(Settings.soundOnOpenKey) private var soundOn = false
     private var muted: Binding<Bool> { Binding(get: { !soundOn }, set: { soundOn = !$0 }) }
     @AppStorage(Settings.showSensitiveKey) private var showSensitive = false
+    @AppStorage(Settings.sensitiveOnlyKey) private var sensitiveOnly = false
+    private var filter: ContentFilter { Settings.contentFilter(showSensitive: showSensitive, sensitiveOnly: sensitiveOnly) }
     @Environment(\.modelContext) private var context
 
     var body: some View {
@@ -57,7 +59,7 @@ struct LiveFeedView: View {
                 ProgressView().tint(.white).controlSize(.large).frame(maxHeight: .infinity)
             } else if let error = model.error {
                 StatusView(title: "Couldn't load the feed", message: error, actionTitle: "Try again") {
-                    Task { await model.refresh(safe: !showSensitive) }
+                    Task { await model.refresh(filter: filter) }
                 }
                 .foregroundStyle(.white)
             } else if model.videos.isEmpty {
@@ -68,7 +70,7 @@ struct LiveFeedView: View {
                         : "New videos appear here as they take off.",
                     systemImage: "play.tv",
                     actionTitle: "Check again"
-                ) { Task { await model.refresh(safe: !showSensitive) } }
+                ) { Task { await model.refresh(filter: filter) } }
             } else {
                 feed
             }
@@ -77,12 +79,12 @@ struct LiveFeedView: View {
         .preferredColorScheme(.dark)
         .toolbarBackground(.black, for: .tabBar)
         .toolbarBackground(.visible, for: .tabBar)
-        .task(id: showSensitive) {
-            await model.refresh(safe: !showSensitive)
+        .task(id: filter.rawValue) {
+            await model.refresh(filter: filter)
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(120))
                 if Task.isCancelled { break }
-                await model.refresh(safe: !showSensitive)
+                await model.refresh(filter: filter)
             }
         }
         .onChange(of: current) { _, id in
@@ -146,7 +148,7 @@ struct LiveFeedView: View {
             .shadow(radius: 4)
             Spacer()
             PaidRefreshButton(range: .live, refreshedAt: model.refreshedAt, dark: true) {
-                await model.refresh(safe: !showSensitive)
+                await model.refresh(filter: filter)
             }
             CoinBadge(dark: true)
             Button { soundOn.toggle() } label: {

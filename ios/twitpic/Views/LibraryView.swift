@@ -61,6 +61,8 @@ struct LibraryView: View {
 
 struct SettingsView: View {
     @AppStorage(Settings.showSensitiveKey) private var showSensitive = false
+    @AppStorage(Settings.sensitiveOnlyKey) private var sensitiveOnly = false
+    @State private var askAge = false
     @AppStorage(Settings.autoplayPreviewsKey) private var autoplayPreviews = true
     @AppStorage(Settings.soundOnOpenKey) private var soundOnOpen = false
     @Environment(\.dismiss) private var dismiss
@@ -85,9 +87,26 @@ struct SettingsView: View {
                     Text("Grid previews never play sound, whatever these settings say. They pause in Low Power Mode and with Reduce Motion on.")
                 }
                 Section {
-                    Toggle("Show sensitive videos", isOn: $showSensitive)
+                    // Turning sensitive videos on asks for an age confirmation first.
+                    Toggle("Show sensitive videos", isOn: Binding(
+                        get: { showSensitive },
+                        set: { on in
+                            if on { askAge = true } else { showSensitive = false; sensitiveOnly = false }
+                        }
+                    ))
+                    if showSensitive {
+                        Toggle("Only show sensitive videos", isOn: $sensitiveOnly)
+                    }
                 } footer: {
-                    Text("Sensitive videos are the ones X marks as possibly sensitive. They're hidden unless you turn this on.")
+                    Text(showSensitive && sensitiveOnly
+                         ? "Rankings, Live and Search show only videos X marks as possibly sensitive."
+                         : "Sensitive videos are the ones X marks as possibly sensitive. They're hidden unless you turn this on.")
+                }
+                .alert("Are you 18 or older?", isPresented: $askAge) {
+                    Button("I'm 18 or older") { showSensitive = true }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("Sensitive videos can include nudity, violence or other content X marks as possibly sensitive.")
                 }
                 Section {
                     Button(cleared ? "History cleared" : "Clear watch history", role: .destructive) {

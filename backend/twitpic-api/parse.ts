@@ -30,6 +30,22 @@ export type Video = {
 
 export type Range = "live" | "24h" | "3d" | "7d";
 export type Sort = "trending" | "likes" | "views" | "latest";
+/**
+ * Which videos a viewer wants: X's safe ones (the default), everything, or only the ones X marks as
+ * possibly sensitive. TwitterAPI.io doesn't return X's sensitive flag, so it comes from the search
+ * itself: "filter:safe" keeps only safe posts and "-filter:safe" only sensitive ones.
+ */
+export type Safety = "safe" | "all" | "only";
+
+export function parseSafety(v: unknown): Safety {
+  if (v === "only") return "only";
+  return v === "0" || v === false || v === "false" || v === "all" ? "all" : "safe";
+}
+
+/** The search operator for a safety mode ("" for everything). */
+export function safetyFilter(s: Safety): string {
+  return s === "safe" ? " filter:safe" : s === "only" ? " -filter:safe" : "";
+}
 
 /** The fixed shape of each window; its tunable limits (pages, likes, refresh) live in Limits.ranges. */
 export const RANGES: Record<Range, { hours: number; queryType: "Top" | "Latest" }> = {
@@ -301,9 +317,10 @@ export function trendingQuery(
   nowMs: number,
   minFaves = DEFAULT_LIMITS.ranges[range].minFaves,
   feed: FeedConfig = DEFAULT_FEED,
+  sensitive = false,
 ): string {
   const since = Math.floor(nowMs / 1000) - RANGES[range].hours * 3600;
-  return `filter:native_video min_faves:${minFaves} -filter:replies -filter:retweets since_time:${since}${exclusions(feed)}`;
+  return `filter:native_video min_faves:${minFaves} -filter:replies -filter:retweets since_time:${since}${safetyFilter(sensitive ? "only" : "safe")}${exclusions(feed)}`;
 }
 
 /** " -word -\"two words\" -from:handle": blocked terms are dropped by X, so they cost no credits. */
@@ -322,14 +339,18 @@ export function exclusions(feed: FeedConfig): string {
 }
 
 /** Cleans a user search into a safe query fragment (≤ 100 chars, no operators that widen the search). */
-export function searchQuery(q: string, feed: FeedConfig = DEFAULT_FEED): string | null {
+export function searchQuery(
+  q: string,
+  feed: FeedConfig = DEFAULT_FEED,
+  safety: Safety = "safe",
+): string | null {
   const cleaned = q
     .replace(/\p{Cc}/gu, " ")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 100);
   if (!cleaned) return null;
-  return `${cleaned} filter:native_video -filter:replies -filter:retweets${exclusions(feed)}`;
+  return `${cleaned} filter:native_video -filter:replies -filter:retweets${safetyFilter(safety)}${exclusions(feed)}`;
 }
 
 export function searchKey(q: string): string {
@@ -678,7 +699,8 @@ export type Row = {
   view_count: number;
   bookmark_count: number;
   lang: string | null;
-  sensitive: boolean;
+  /** Set to true by sensitive-only pulls; toRow leaves it out so other pulls never clear it. */
+  sensitive?: boolean;
   tweeted_at: string;
   updated_at?: string;
   /** Maintained by twitpic_vote(); toRow never writes it, so refreshes don't reset votes. */
@@ -706,7 +728,6 @@ export function toRow(v: Video): Row {
     view_count: v.stats.views,
     bookmark_count: v.stats.bookmarks,
     lang: v.lang,
-    sensitive: v.sensitive,
     tweeted_at: v.createdAt,
   };
 }
@@ -738,7 +759,7 @@ export function fromRow(r: Row): Video {
       bookmarks: Number(r.bookmark_count),
     },
     lang: r.lang,
-    sensitive: r.sensitive,
+    sensitive: r.sensitive === true,
     createdAt: new Date(r.tweeted_at).toISOString(),
     votes: Number(r.vote_count ?? 0),
   };

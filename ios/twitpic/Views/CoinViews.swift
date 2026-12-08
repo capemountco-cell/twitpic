@@ -200,7 +200,7 @@ struct PaidRefreshButton: View {
         working = true
         defer { working = false }
         do {
-            let r = try await store.api.refresh(range: range)
+            let r = try await store.api.refresh(range: range, filter: Settings.contentFilter())
             store.set(balance: r.balance)
             await onDone()
         } catch APIError.notEnoughCoins(let balance, let cost) {

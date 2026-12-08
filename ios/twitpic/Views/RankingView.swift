@@ -19,15 +19,15 @@ final class RankingModel {
 
     var key: String { "\(range.rawValue)|\(sort.rawValue)" }
 
-    func load(safe: Bool, force: Bool = false) async {
-        let key = self.key + "|\(safe)"
+    func load(filter: ContentFilter, force: Bool = false) async {
+        let key = self.key + "|\(filter.rawValue)"
         if !force, key == loadedKey, !videos.isEmpty { return }
         if key != loadedKey { videos = []; nextOffset = nil }
         isLoading = videos.isEmpty
         defer { isLoading = false }
         do {
-            let page = try await api.feed(range: range, sort: sort, offset: 0, limit: 30, safe: safe)
-            guard key == self.key + "|\(safe)" else { return } // the user switched tabs meanwhile
+            let page = try await api.feed(range: range, sort: sort, offset: 0, limit: 30, filter: filter)
+            guard key == self.key + "|\(filter.rawValue)" else { return } // the user switched tabs meanwhile
             videos = page.videos
             nextOffset = page.nextOffset
             refreshedAt = page.refreshedAt
@@ -41,11 +41,11 @@ final class RankingModel {
         }
     }
 
-    func loadMore(safe: Bool) async {
+    func loadMore(filter: ContentFilter) async {
         guard let offset = nextOffset, !isLoadingMore else { return }
         isLoadingMore = true
         defer { isLoadingMore = false }
-        if let page = try? await api.feed(range: range, sort: sort, offset: offset, limit: 30, safe: safe) {
+        if let page = try? await api.feed(range: range, sort: sort, offset: offset, limit: 30, filter: filter) {
             videos = FeedMerge.merge(videos, page.videos).list
             nextOffset = page.nextOffset
         }
@@ -63,6 +63,8 @@ struct RankingView: View {
     @State private var player: PlayerTarget?
     @State private var showSettings = false
     @AppStorage(Settings.showSensitiveKey) private var showSensitive = false
+    @AppStorage(Settings.sensitiveOnlyKey) private var sensitiveOnly = false
+    private var filter: ContentFilter { Settings.contentFilter(showSensitive: showSensitive, sensitiveOnly: sensitiveOnly) }
 
     var body: some View {
         NavigationStack {
@@ -78,7 +80,7 @@ struct RankingView: View {
                     content.padding(16)
                 }
             }
-            .refreshable { await model.load(safe: !showSensitive, force: true) }
+            .refreshable { await model.load(filter: filter, force: true) }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { BrandMark() }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -95,15 +97,15 @@ struct RankingView: View {
             .fullScreenCover(item: $player) { target in
                 PlayerScreen(videos: target.videos, startIndex: target.index)
             }
-            .task(id: model.key + "\(showSensitive)") {
-                await model.load(safe: !showSensitive)
+            .task(id: model.key + filter.rawValue) {
+                await model.load(filter: filter)
             }
             .task {
                 // Rankings refresh daily on the server (or when someone pays); pick that up while the screen is up.
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(120))
                     if Task.isCancelled { break }
-                    await model.load(safe: !showSensitive, force: true)
+                    await model.load(filter: filter, force: true)
                 }
             }
         }
@@ -121,7 +123,7 @@ struct RankingView: View {
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 PaidRefreshButton(range: model.range, refreshedAt: model.refreshedAt) {
-                    await model.load(safe: !showSensitive, force: true)
+                    await model.load(filter: filter, force: true)
                 }
             }
         }
@@ -140,7 +142,7 @@ struct RankingView: View {
             SkeletonGrid()
         } else if let error = model.error {
             StatusView(title: "Couldn't load the ranking", message: error, actionTitle: "Try again") {
-                Task { await model.load(safe: !showSensitive, force: true) }
+                Task { await model.load(filter: filter, force: true) }
             }
         } else if model.videos.isEmpty {
             StatusView(
@@ -151,7 +153,7 @@ struct RankingView: View {
                 systemImage: model.sourceOffline ? "antenna.radiowaves.left.and.right.slash" : "film.stack",
                 actionTitle: "Check again"
             ) {
-                Task { await model.load(safe: !showSensitive, force: true) }
+                Task { await model.load(filter: filter, force: true) }
             }
         } else {
             VideoGrid(videos: model.videos, showRank: model.sort.showsRank) { index in
@@ -160,7 +162,7 @@ struct RankingView: View {
             if model.nextOffset != nil {
                 ProgressView()
                     .frame(maxWidth: .infinity, minHeight: 60)
-                    .task { await model.loadMore(safe: !showSensitive) }
+                    .task { await model.loadMore(filter: filter) }
             }
         }
     }

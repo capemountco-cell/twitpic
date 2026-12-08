@@ -29,6 +29,7 @@ import {
   exclusions,
   mediaId,
   parseFeed,
+  parseSafety,
   discount,
   toRow,
   toVideo,
@@ -176,10 +177,10 @@ describe("twitpic backend parsing", () => {
 
   it("builds safe queries", () => {
     expect(trendingQuery("24h", 1_700_000_000_000)).toBe(
-      "filter:native_video min_faves:1500 -filter:replies -filter:retweets since_time:1699913600",
+      "filter:native_video min_faves:1500 -filter:replies -filter:retweets since_time:1699913600 filter:safe",
     );
     expect(searchQuery("  cats \n dogs ")).toBe(
-      "cats dogs filter:native_video -filter:replies -filter:retweets",
+      "cats dogs filter:native_video -filter:replies -filter:retweets filter:safe",
     );
     expect(searchQuery("   ")).toBeNull();
     expect(searchQuery("x".repeat(300))!.startsWith("x".repeat(100) + " ")).toBe(true);
@@ -436,6 +437,23 @@ describe("admin account", () => {
       expect(f.maxPerAuthor).toBe(100);
       expect(parseLimits({}).feed).toEqual(DEFAULT_FEED);
     });
+  });
+
+  it("asks X for safe, sensitive-only or all videos", () => {
+    expect(parseSafety(null)).toBe("safe");
+    expect(parseSafety("1")).toBe("safe");
+    expect(parseSafety("0")).toBe("all");
+    expect(parseSafety(false)).toBe("all");
+    expect(parseSafety("only")).toBe("only");
+    expect(trendingQuery("live", 1_700_000_000_000, 300, DEFAULT_FEED, true)).toContain(
+      "since_time:1699978400 -filter:safe",
+    );
+    expect(searchQuery("cats", DEFAULT_FEED, "only")).toMatch(/ -filter:safe$/);
+    expect(searchQuery("cats", DEFAULT_FEED, "all")).not.toContain("filter:safe");
+    // Rows never write the flag themselves, so a later safe pull can't clear a sensitive mark.
+    const v = { ...toVideo(tweet())!, sensitive: true };
+    expect("sensitive" in toRow(v)).toBe(false);
+    expect(fromRow({ ...toRow(v), sensitive: true }).sensitive).toBe(true);
   });
 });
 

@@ -12,6 +12,8 @@ struct SearchView: View {
     private let coins = CoinStore.shared
     @AppStorage("recentSearches") private var recentRaw = ""
     @AppStorage(Settings.showSensitiveKey) private var showSensitive = false
+    @AppStorage(Settings.sensitiveOnlyKey) private var sensitiveOnly = false
+    private var filter: ContentFilter { Settings.contentFilter(showSensitive: showSensitive, sensitiveOnly: sensitiveOnly) }
 
     static let suggestions = ["NBA", "cats", "F1", "anime", "music", "football", "gaming", "news"]
 
@@ -116,7 +118,7 @@ struct SearchView: View {
     private func run(_ raw: String) {
         let q = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
-        let key = q.lowercased() + "|\(showSensitive)"
+        let key = q.lowercased() + "|\(filter.rawValue)"
         if let hit = cache[key] {
             submitted = q
             remember(q)
@@ -134,7 +136,7 @@ struct SearchView: View {
         error = nil
         Task {
             do {
-                let found = try await APIClient.shared.search(q, safe: !showSensitive)
+                let found = try await APIClient.shared.search(q, filter: filter)
                 coins.apply(found)
                 cache[key] = found.videos
                 if submitted == q { results = found.videos }

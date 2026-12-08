@@ -20,8 +20,33 @@ enum Theme {
     }
 }
 
+/// Which videos to ask the server for: X-safe only (default), everything, or only sensitive ones.
+enum ContentFilter: String {
+    case safe = "1", all = "0", only = "only"
+
+    /// The value sent as the search request's "safe" field.
+    var searchValue: Any {
+        switch self {
+        case .safe: return true
+        case .all: return false
+        case .only: return "only"
+        }
+    }
+}
+
 enum Settings {
     static let showSensitiveKey = "showSensitive"
+    /// With sensitive videos on: show only those (X's "possibly sensitive" posts) and nothing else.
+    static let sensitiveOnlyKey = "sensitiveOnly"
+
+    static func contentFilter(showSensitive: Bool, sensitiveOnly: Bool) -> ContentFilter {
+        showSensitive ? (sensitiveOnly ? .only : .all) : .safe
+    }
+
+    static func contentFilter(_ defaults: UserDefaults = .standard) -> ContentFilter {
+        contentFilter(showSensitive: defaults.bool(forKey: showSensitiveKey),
+                      sensitiveOnly: defaults.bool(forKey: sensitiveOnlyKey))
+    }
     /// Grid tiles play a silent preview of the video you're scrolling past (default on).
     static let autoplayPreviewsKey = "autoplayPreviews"
     /// The full player and the Live feed start with sound (default off). Grid previews never have sound.

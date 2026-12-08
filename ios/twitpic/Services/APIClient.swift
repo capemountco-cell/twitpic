@@ -31,7 +31,7 @@ struct APIClient: Sendable {
     var base: URL = APIClient.defaultBase
     var session: URLSession = .shared
 
-    func feedURL(range: TimeRange, sort: SortOrder, offset: Int = 0, limit: Int = 30, safe: Bool = true) -> URL {
+    func feedURL(range: TimeRange, sort: SortOrder, offset: Int = 0, limit: Int = 30, filter: ContentFilter = .safe) -> URL {
         var c = URLComponents(url: base, resolvingAgainstBaseURL: false)!
         var items = [
             URLQueryItem(name: "action", value: "feed"),
@@ -40,13 +40,13 @@ struct APIClient: Sendable {
             URLQueryItem(name: "limit", value: String(limit)),
             URLQueryItem(name: "offset", value: String(offset)),
         ]
-        if !safe { items.append(URLQueryItem(name: "safe", value: "0")) }
+        if filter != .safe { items.append(URLQueryItem(name: "safe", value: filter.rawValue)) }
         c.queryItems = items
         return c.url!
     }
 
-    func feed(range: TimeRange, sort: SortOrder, offset: Int = 0, limit: Int = 30, safe: Bool = true) async throws -> FeedPage {
-        try await get(feedURL(range: range, sort: sort, offset: offset, limit: limit, safe: safe))
+    func feed(range: TimeRange, sort: SortOrder, offset: Int = 0, limit: Int = 30, filter: ContentFilter = .safe) async throws -> FeedPage {
+        try await get(feedURL(range: range, sort: sort, offset: offset, limit: limit, filter: filter))
     }
 
     // MARK: Coins (the wallet is keyed by this install's random id)
@@ -62,13 +62,13 @@ struct APIClient: Sendable {
     }
 
     /// Free while today's shared pool lasts, then 1 coin.
-    func search(_ query: String, safe: Bool = true) async throws -> SearchResult {
-        try await post("search", ["q": String(query.prefix(100)), "safe": safe])
+    func search(_ query: String, filter: ContentFilter = .safe) async throws -> SearchResult {
+        try await post("search", ["q": String(query.prefix(100)), "safe": filter.searchValue])
     }
 
     /// Pulls a fresh ranking for `range` (costs coins).
-    func refresh(range: TimeRange) async throws -> RefreshResult {
-        try await post("refresh", ["range": range.rawValue])
+    func refresh(range: TimeRange, filter: ContentFilter = .safe) async throws -> RefreshResult {
+        try await post("refresh", ["range": range.rawValue, "safe": filter.searchValue])
     }
 
     /// Starts a Stripe Checkout for a coin pack; the page returns to twitpic://coins.
