@@ -264,7 +264,7 @@ private struct SideActions: View {
                 item(isLiked ? "heart.fill" : "heart", Format.compact(video.stats.likes), tint: isLiked ? Theme.like : .white)
             }
             .accessibilityLabel(isLiked ? "Unlike" : "Like")
-            ShareLink(item: video.url) { item("square.and.arrow.up", "Share") }
+            ShareLink(item: Shortlink.url(for: video)) { item("square.and.arrow.up", "Share") }
                 .simultaneousGesture(TapGesture().onEnded { Taste.track(.share, video.id) })
             Button {
                 Taste.track(.openX, video.id)

@@ -14,6 +14,7 @@ import { Route as AaravosRouteImport } from './routes/aaravos'
 import { Route as FeedRouteImport } from './routes/feed'
 import { Route as SavedRouteImport } from './routes/saved'
 import { Route as SearchRouteImport } from './routes/search'
+import { Route as SCodeRouteImport } from './routes/s/$code'
 import { Route as VIdRouteImport } from './routes/v/$id'
 
 const IndexRoute = IndexRouteImport.update({
@@ -41,6 +42,11 @@ const SearchRoute = SearchRouteImport.update({
   path: '/search',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SCodeRoute = SCodeRouteImport.update({
+  id: '/s/$code',
+  path: '/s/$code',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const VIdRoute = VIdRouteImport.update({
   id: '/v/$id',
   path: '/v/$id',
@@ -53,6 +59,7 @@ export interface FileRoutesByFullPath {
   '/feed': typeof FeedRoute
   '/saved': typeof SavedRoute
   '/search': typeof SearchRoute
+  '/s/$code': typeof SCodeRoute
   '/v/$id': typeof VIdRoute
 }
 export interface FileRoutesByTo {
@@ -61,6 +68,7 @@ export interface FileRoutesByTo {
   '/feed': typeof FeedRoute
   '/saved': typeof SavedRoute
   '/search': typeof SearchRoute
+  '/s/$code': typeof SCodeRoute
   '/v/$id': typeof VIdRoute
 }
 export interface FileRoutesById {
@@ -70,14 +78,24 @@ export interface FileRoutesById {
   '/feed': typeof FeedRoute
   '/saved': typeof SavedRoute
   '/search': typeof SearchRoute
+  '/s/$code': typeof SCodeRoute
   '/v/$id': typeof VIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/aaravos' | '/feed' | '/saved' | '/search' | '/v/$id'
+  fullPaths:
+    '/' | '/aaravos' | '/feed' | '/saved' | '/search' | '/s/$code' | '/v/$id'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/aaravos' | '/feed' | '/saved' | '/search' | '/v/$id'
-  id: '__root__' | '/' | '/aaravos' | '/feed' | '/saved' | '/search' | '/v/$id'
+  to: '/' | '/aaravos' | '/feed' | '/saved' | '/search' | '/s/$code' | '/v/$id'
+  id:
+    | '__root__'
+    | '/'
+    | '/aaravos'
+    | '/feed'
+    | '/saved'
+    | '/search'
+    | '/s/$code'
+    | '/v/$id'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -86,6 +104,7 @@ export interface RootRouteChildren {
   FeedRoute: typeof FeedRoute
   SavedRoute: typeof SavedRoute
   SearchRoute: typeof SearchRoute
+  SCodeRoute: typeof SCodeRoute
   VIdRoute: typeof VIdRoute
 }
 
@@ -126,6 +145,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SearchRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/s/$code': {
+      id: '/s/$code'
+      path: '/s/$code'
+      fullPath: '/s/$code'
+      preLoaderRoute: typeof SCodeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/v/$id': {
       id: '/v/$id'
       path: '/v/$id'
@@ -142,6 +168,7 @@ const rootRouteChildren: RootRouteChildren = {
   FeedRoute: FeedRoute,
   SavedRoute: SavedRoute,
   SearchRoute: SearchRoute,
+  SCodeRoute: SCodeRoute,
   VIdRoute: VIdRoute,
 }
 export const routeTree = rootRouteImport

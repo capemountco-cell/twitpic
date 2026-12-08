@@ -273,4 +273,9 @@ final class CoinTests: XCTestCase {
         XCTAssertFalse(CoinStore.canSearch(freeLeft: 0, balance: 0, cost: 1))
         XCTAssertTrue(CoinStore.canSearch(freeLeft: nil, balance: 0, cost: 1)) // unknown: let the server decide
     }
+
+    func testShortlinkCode() {
+        XCTAssertEqual(Shortlink.code(for: "1866392615822012801"), "2dS64DIYqS5")
+        XCTAssertNil(Shortlink.code(for: "abc"))
+    }
 }

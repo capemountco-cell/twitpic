@@ -1,33 +1,18 @@
 import { ExternalLink, Heart, Share } from "lucide-react";
-import { toast } from "sonner";
 import { vote } from "@/lib/twitpic/api";
 import { compact } from "@/lib/twitpic/format";
 import { setVoted, toggleSaved, updateLibrary, useLibrary, voterId } from "@/lib/twitpic/library";
 import { track } from "@/lib/twitpic/taste";
+import { openShare, tinyURL } from "./ShareSheet";
 import type { Video } from "@/lib/twitpic/types";
 
 export function shareURL(v: Video): string {
-  return typeof window !== "undefined" ? `${window.location.origin}/v/${v.id}` : `/v/${v.id}`;
+  return tinyURL(v);
 }
 
-export async function shareVideo(v: Video) {
-  const url = shareURL(v);
-  track({ kind: "share", id: v.id });
-  const data = { title: `${v.author.name} on xvideo`, text: v.text.slice(0, 120), url };
-  try {
-    if (navigator.share) {
-      await navigator.share(data);
-      return;
-    }
-  } catch {
-    return; // user dismissed the share sheet
-  }
-  try {
-    await navigator.clipboard.writeText(url);
-    toast.success("Link copied");
-  } catch {
-    toast.error("Couldn't copy the link");
-  }
+/** Every Share button opens the share sheet with the video's tiny link. */
+export function shareVideo(v: Video) {
+  openShare(v);
 }
 
 export function useIsSaved(id: string) {
