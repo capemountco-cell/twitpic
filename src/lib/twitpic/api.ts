@@ -54,3 +54,17 @@ export async function fetchVideo(id: string, signal?: AbortSignal): Promise<Vide
   u.searchParams.set("id", id);
   return (await get<{ video: Video }>(u.toString(), signal)).video;
 }
+
+export async function vote(id: string, voter: string, on: boolean): Promise<number> {
+  const u = new URL(API_BASE);
+  u.searchParams.set("action", "vote");
+  const res = await fetch(u.toString(), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id, voter, on }),
+  });
+  const body = (await res.json().catch(() => null)) as { votes?: number; error?: string } | null;
+  if (!res.ok || typeof body?.votes !== "number")
+    throw new ApiError(body?.error ?? "Vote failed", res.status);
+  return body.votes;
+}

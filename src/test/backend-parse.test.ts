@@ -3,6 +3,7 @@ import {
   bestVariant,
   cleanText,
   fromRow,
+  isVoterId,
   fxVideo,
   parseRange,
   parseSearchPage,
@@ -187,6 +188,21 @@ describe("twitpic backend parsing", () => {
     expect(sortVideos([old, fresh], "trending", now).map((v) => v.id)).toEqual(["2", "1"]);
     expect(sortVideos([fresh, old], "likes", now).map((v) => v.id)).toEqual(["1", "2"]);
     expect(sortVideos([old, fresh], "latest", now).map((v) => v.id)).toEqual(["2", "1"]);
+  });
+
+  it("lets twitpic votes lift a video in the trending sort", () => {
+    const now = Date.parse("2024-12-10T12:00:00Z");
+    const a = toVideo(tweet({ id: "1", likeCount: 1000 }))!;
+    const b = { ...toVideo(tweet({ id: "2", likeCount: 900 }))!, votes: 10 };
+    expect(sortVideos([a, b], "trending", now).map((v) => v.id)).toEqual(["2", "1"]);
+    expect(isVoterId("3f2a1c4e-1111-4a2b-9c3d-123456789abc")).toBe(true);
+    expect(isVoterId("nope")).toBe(false);
+  });
+
+  it("never writes votes when upserting, and reads them back", () => {
+    const v = toVideo(tweet())!;
+    expect("vote_count" in toRow(v)).toBe(false);
+    expect(fromRow({ ...toRow(v), vote_count: 7 }).votes).toBe(7);
   });
 
   it("round-trips through a database row", () => {

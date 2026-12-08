@@ -14,7 +14,7 @@ struct TwitpicApp: App {
             RootView()
                 .tint(Theme.accent)
         }
-        .modelContainer(for: [SavedVideo.self, WatchedVideo.self])
+        .modelContainer(for: [SavedVideo.self, WatchedVideo.self, VotedVideo.self])
     }
 }
 

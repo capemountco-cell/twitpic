@@ -24,6 +24,8 @@ export type Video = {
   lang: string | null;
   sensitive: boolean;
   createdAt: string; // ISO 8601
+  /** Thumbs-up votes from twitpic viewers. */
+  votes: number;
 };
 
 export type Range = "live" | "24h" | "3d" | "7d";
@@ -212,6 +214,7 @@ export function toVideo(raw: J, override?: Video["video"] | null): Video | null 
     lang: str(t?.lang),
     sensitive: t?.possiblySensitive === true,
     createdAt,
+    votes: 0,
   };
 }
 
@@ -261,8 +264,15 @@ export function fxVideo(body: J): Video["video"] | null {
 /** Engagement score with time decay, so a fresh post with fast likes beats an old post with more. */
 export function trendScore(v: Video, nowMs: number): number {
   const s = v.stats;
+  // A twitpic vote counts like 50 likes on X, so viewers can lift a video.
   const engagement =
-    s.likes + 2 * s.retweets + 0.5 * s.replies + 1.5 * s.quotes + 0.5 * s.bookmarks + s.views / 200;
+    50 * (v.votes ?? 0) +
+    s.likes +
+    2 * s.retweets +
+    0.5 * s.replies +
+    1.5 * s.quotes +
+    0.5 * s.bookmarks +
+    s.views / 200;
   const hours = Math.max(0, (nowMs - Date.parse(v.createdAt)) / 3_600_000);
   return engagement / Math.pow(hours + 2, 1.3);
 }
@@ -306,6 +316,8 @@ export type Row = {
   sensitive: boolean;
   tweeted_at: string;
   updated_at?: string;
+  /** Maintained by twitpic_vote(); toRow never writes it, so refreshes don't reset votes. */
+  vote_count?: number;
 };
 
 export function toRow(v: Video): Row {
@@ -363,5 +375,14 @@ export function fromRow(r: Row): Video {
     lang: r.lang,
     sensitive: r.sensitive,
     createdAt: new Date(r.tweeted_at).toISOString(),
+    votes: Number(r.vote_count ?? 0),
   };
+}
+
+/** Per-install voter id sent by the apps: a random UUID. */
+export function isVoterId(s: unknown): s is string {
+  return (
+    typeof s === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)
+  );
 }

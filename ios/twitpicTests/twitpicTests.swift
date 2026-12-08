@@ -10,7 +10,7 @@ final class DecodingTests: XCTestCase {
        "author":{"handle":"alice","name":"Alice","avatar":"https://pbs.twimg.com/a_bigger.jpg","verified":true},
        "video":{"url":"https://video.twimg.com/720.mp4","poster":"https://pbs.twimg.com/thumb.jpg","durationMs":15400,"width":720,"height":1280},
        "stats":{"likes":12000,"retweets":800,"replies":90,"quotes":10,"views":9000000000,"bookmarks":50},
-       "lang":"en","sensitive":false,"createdAt":"2024-12-10T07:00:30.000Z"},
+       "lang":"en","sensitive":false,"createdAt":"2024-12-10T07:00:30.000Z","votes":4},
       {"id":"2","url":"https://x.com/b/status/2","text":"",
        "author":{"handle":"b","name":"B","avatar":null,"verified":false},
        "video":{"url":"https://video.twimg.com/b.mp4","poster":null,"durationMs":null,"width":null,"height":null},
@@ -32,6 +32,8 @@ final class DecodingTests: XCTestCase {
         XCTAssertEqual(v.video.durationMs, 15400)
         XCTAssertEqual(v.video.aspectRatio, 720.0 / 1280.0, accuracy: 0.0001)
         XCTAssertEqual(v.createdAt.timeIntervalSince1970, 1_733_814_030, accuracy: 0.5)
+        XCTAssertEqual(v.votes, 4)
+        XCTAssertNil(page.videos[1].votes)
         XCTAssertNil(page.videos[1].video.poster)
         XCTAssertEqual(page.videos[1].video.aspectRatio, 9.0 / 16.0, accuracy: 0.0001)
     }
@@ -128,7 +130,7 @@ final class FeedMergeTests: XCTestCase {
 
     @MainActor
     func testLibrarySaveAndHistory() throws {
-        let container = try ModelContainer(for: SavedVideo.self, WatchedVideo.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let container = try ModelContainer(for: SavedVideo.self, WatchedVideo.self, VotedVideo.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let ctx = container.mainContext
         let a = video("1"), b = video("2")
 
@@ -149,8 +151,25 @@ final class FeedMergeTests: XCTestCase {
     }
 
     @MainActor
+    func testLocalVoteState() throws {
+        let container = try ModelContainer(for: SavedVideo.self, WatchedVideo.self, VotedVideo.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let ctx = container.mainContext
+        Library.setVoted("9", true, in: ctx)
+        Library.setVoted("9", true, in: ctx)
+        XCTAssertEqual(try ctx.fetchCount(FetchDescriptor<VotedVideo>()), 1)
+        Library.setVoted("9", false, in: ctx)
+        XCTAssertEqual(try ctx.fetchCount(FetchDescriptor<VotedVideo>()), 0)
+    }
+
+    func testVoterIDIsStableUUID() {
+        let a = APIClient.voterID, b = APIClient.voterID
+        XCTAssertEqual(a, b)
+        XCTAssertNotNil(UUID(uuidString: a))
+    }
+
+    @MainActor
     func testHistoryIsCapped() throws {
-        let container = try ModelContainer(for: SavedVideo.self, WatchedVideo.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let container = try ModelContainer(for: SavedVideo.self, WatchedVideo.self, VotedVideo.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let ctx = container.mainContext
         for i in 0..<(Library.historyLimit + 5) {
             Library.recordWatch(video("\(i)"), in: ctx, now: Date(timeIntervalSince1970: TimeInterval(i)))

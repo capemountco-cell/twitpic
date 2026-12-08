@@ -106,7 +106,7 @@ function Ranking() {
         </div>
 
         {q.isPending ? (
-          <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 lg:grid-cols-4 xl:grid-cols-5">
+          <div className="mt-4 grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4">
             {Array.from({ length: 15 }, (_, i) => (
               <TileSkeleton key={i} />
             ))}
@@ -137,7 +137,7 @@ function Ranking() {
           </StatusMessage>
         ) : (
           <>
-            <ol className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 lg:grid-cols-4 xl:grid-cols-5">
+            <ol className="mt-4 grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4">
               {videos.map((v, i) => (
                 <li key={v.id}>
                   <VideoTile

@@ -53,6 +53,34 @@ struct APIClient: Sendable {
         return result.videos
     }
 
+    /// Records (or removes) this install's thumbs-up. Returns the video's vote count.
+    @discardableResult
+    func vote(id: String, voter: String, on: Bool) async throws -> Int {
+        var c = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+        c.queryItems = [URLQueryItem(name: "action", value: "vote")]
+        var request = URLRequest(url: c.url!)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["id": id, "voter": voter, "on": on])
+        let (data, response) = try await session.data(for: request)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        struct VoteBody: Decodable { let votes: Int?; let error: String? }
+        let body = try? JSONDecoder().decode(VoteBody.self, from: data)
+        guard (200..<300).contains(code), let votes = body?.votes else {
+            throw APIError.server(body?.error ?? "Couldn't record your vote.")
+        }
+        return votes
+    }
+
+    /// Random per-install id used for votes (not tied to a person).
+    static var voterID: String {
+        let key = "twitpic.voterID"
+        if let id = UserDefaults.standard.string(forKey: key), UUID(uuidString: id) != nil { return id }
+        let id = UUID().uuidString.lowercased()
+        UserDefaults.standard.set(id, forKey: key)
+        return id
+    }
+
     private struct ErrorBody: Decodable { let error: String? }
 
     func get<T: Decodable>(_ url: URL) async throws -> T {

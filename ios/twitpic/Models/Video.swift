@@ -41,6 +41,8 @@ struct Video: Codable, Identifiable, Hashable, Sendable {
     let lang: String?
     let sensitive: Bool
     let createdAt: Date
+    /// Thumbs-up votes from twitpic viewers (absent in older cached payloads).
+    var votes: Int?
 }
 
 struct FeedPage: Codable, Sendable {

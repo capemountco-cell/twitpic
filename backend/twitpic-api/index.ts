@@ -4,12 +4,14 @@
 //   GET ?action=search&q=<text>&safe=1
 //   GET ?action=video&id=<tweet id>
 //   GET ?action=health
+//   POST ?action=vote  {"id": "<tweet id>", "voter": "<install uuid>", "on": true|false} → {"votes": n}
 //
 // Trending windows are pulled from TwitterAPI.io (advanced search, native videos only) at most once per
 // window's refresh interval, cached in public.twitpic_videos and served from there. The TwitterAPI.io key
 // (TWITTERAPI_IO_KEY) stays in this function's secrets and never reaches a device.
 import {
   RANGES,
+  isVoterId,
   fromRow,
   fxVideo,
   toVideo,
@@ -37,7 +39,7 @@ const SEARCHES_PER_DAY = 80;
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "apikey, authorization, content-type, x-client-info",
-  "Access-Control-Allow-Methods": "GET, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
 };
 
 function json(body: unknown, status = 200, maxAge = 0): Response {
@@ -320,10 +322,42 @@ async function video(p: URLSearchParams): Promise<Response> {
   return rows[0] ? json({ video: rows[0] }, 200, 60) : json({ error: "Not found" }, 404);
 }
 
+async function vote(req: Request): Promise<Response> {
+  const body = (await req.json().catch(() => null)) as {
+    id?: unknown;
+    voter?: unknown;
+    on?: unknown;
+  } | null;
+  const id = typeof body?.id === "string" ? body.id : "";
+  const voter = body?.voter;
+  const on = body?.on;
+  if (!/^\d{1,25}$/.test(id) || !isVoterId(voter) || typeof on !== "boolean") {
+    return json({ error: "Bad vote" }, 400);
+  }
+  const r = await db("rpc/twitpic_vote", {
+    method: "POST",
+    body: JSON.stringify({ p_tweet_id: id, p_voter: voter.toLowerCase(), p_on: on }),
+  });
+  if (!r.ok)
+    return json(
+      { error: r.status === 409 ? "Not found" : "Couldn't record the vote" },
+      r.status === 409 ? 404 : 500,
+    );
+  return json({ votes: Number(await r.json()) });
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
-  if (req.method !== "GET") return json({ error: "Use GET" }, 405);
   const p = new URL(req.url).searchParams;
+  if (req.method === "POST" && p.get("action") === "vote") {
+    try {
+      return await vote(req);
+    } catch (e) {
+      console.error(e);
+      return json({ error: "Something went wrong" }, 500);
+    }
+  }
+  if (req.method !== "GET") return json({ error: "Use GET" }, 405);
   try {
     switch (p.get("action") ?? "feed") {
       case "feed":

@@ -1,13 +1,35 @@
 import SwiftData
 import SwiftUI
 
+/// Ranking card, as on the reference site: tall 9:16 thumbnail, "No.N" pill, X badge, Save pill and thumbs-up.
 struct VideoTile: View {
     let video: Video
     var rank: Int?
+    var onOpen: () -> Void = {}
+
+    @Environment(\.modelContext) private var context
+    @Environment(\.openURL) private var openURL
+    @Query private var saved: [SavedVideo]
+    @Query private var voted: [VotedVideo]
+
+    init(video: Video, rank: Int? = nil, onOpen: @escaping () -> Void = {}) {
+        self.video = video
+        self.rank = rank
+        self.onOpen = onOpen
+        let id = video.id
+        _saved = Query(filter: #Predicate<SavedVideo> { $0.videoID == id })
+        _voted = Query(filter: #Predicate<VotedVideo> { $0.videoID == id })
+    }
+
+    static let glass = Color(white: 0.27).opacity(0.6)
+    static let voteTeal = Color(red: 62 / 255, green: 124 / 255, blue: 128 / 255)
+    static let voteBackground = Color(red: 214 / 255, green: 222 / 255, blue: 225 / 255)
 
     var body: some View {
+        let isSaved = !saved.isEmpty
+        let isVoted = !voted.isEmpty
         Color(.secondarySystemBackground)
-            .aspectRatio(1, contentMode: .fit)
+            .aspectRatio(9.0 / 16.0, contentMode: .fit)
             .overlay {
                 AsyncImage(url: video.video.poster, transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
                     if let image = phase.image {
@@ -17,48 +39,73 @@ struct VideoTile: View {
                     }
                 }
             }
-            .overlay {
-                LinearGradient(colors: [.black.opacity(0.1), .clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
-            }
-            .overlay(alignment: .topLeading) {
-                if let rank {
-                    Text("\(rank)")
-                        .font(.system(size: 13, weight: .bold).monospacedDigit())
-                        .foregroundStyle(rank <= 3 ? .black : .white)
-                        .frame(minWidth: 28, minHeight: 28)
-                        .padding(.horizontal, rank > 9 ? 4 : 0)
-                        .background(Theme.rankColor(rank), in: RoundedRectangle(cornerRadius: 6))
-                        .padding(8)
-                }
-            }
-            .overlay(alignment: .topTrailing) {
-                let d = Format.duration(video.video.durationMs)
-                if !d.isEmpty {
-                    Text(d)
-                        .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 4))
-                        .padding(8)
-                }
-            }
-            .overlay(alignment: .bottomLeading) {
-                HStack(spacing: 10) {
-                    Label(Format.compact(video.stats.likes), systemImage: "heart.fill")
-                    if video.stats.views > 0 {
-                        Label(Format.compact(video.stats.views), systemImage: "eye")
-                    }
-                }
-                .labelStyle(TightLabel())
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white)
-                .padding(8)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: Theme.tileRadius, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: Theme.tileRadius, style: .continuous))
+            .clipped()
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onOpen)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(accessibilityText)
             .accessibilityAddTraits(.isButton)
+            .accessibilityAction(.default, onOpen)
+            .overlay(alignment: .topLeading) {
+                if let rank {
+                    Text("No.\(rank)")
+                        .font(.system(size: 15).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .frame(height: 32)
+                        .background(Self.glass, in: Capsule())
+                        .padding(5)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                Button { openURL(video.url) } label: {
+                    XLogo()
+                        .frame(width: 20, height: 20)
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .background(.black, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .padding(5)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Open on X")
+            }
+            .overlay(alignment: .bottomLeading) {
+                Button {
+                    Library.toggleSave(video, in: context)
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("Save")
+                        Image(systemName: "star.fill").foregroundStyle(isSaved ? Theme.gold : .white)
+                    }
+                    .font(.system(size: 16))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .frame(height: 44)
+                    .background(Self.glass, in: Capsule())
+                    .padding(5)
+                }
+                .accessibilityLabel(isSaved ? "Saved" : "Save")
+                .accessibilityAddTraits(isSaved ? .isSelected : [])
+            }
+            .overlay(alignment: .bottomTrailing) {
+                Button {
+                    Library.toggleVote(video.id, currentlyVoted: isVoted, in: context)
+                } label: {
+                    Image(systemName: "hand.thumbsup.fill")
+                        .font(.system(size: 22))
+                        .foregroundStyle(isVoted ? .white : Self.voteTeal)
+                        .frame(width: 44, height: 44)
+                        .background(isVoted ? Self.voteTeal : Self.voteBackground, in: RoundedRectangle(cornerRadius: 3))
+                        .padding(5)
+                }
+                .accessibilityLabel(isVoted ? "Remove thumbs up" : "Thumbs up")
+                .accessibilityAddTraits(isVoted ? .isSelected : [])
+            }
+            .buttonStyle(.plain)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 
     private var accessibilityText: String {
@@ -68,6 +115,30 @@ struct VideoTile: View {
         parts.append("\(Format.compact(video.stats.likes)) likes")
         if !video.text.isEmpty { parts.append(String(video.text.prefix(80))) }
         return parts.joined(separator: ", ")
+    }
+}
+
+/// The X logo, drawn as a shape so it scales crisply.
+struct XLogo: View {
+    var body: some View {
+        XLogoShape().fill(style: FillStyle(eoFill: true))
+    }
+}
+
+struct XLogoShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        // Normalised from the 24×24 X glyph.
+        let s = min(rect.width, rect.height) / 24
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * s, y: rect.minY + y * s) }
+        var path = Path()
+        path.move(to: p(18.244, 2.25)); path.addLine(to: p(21.552, 2.25)); path.addLine(to: p(14.325, 10.51))
+        path.addLine(to: p(22.827, 21.75)); path.addLine(to: p(16.17, 21.75)); path.addLine(to: p(10.956, 14.933))
+        path.addLine(to: p(4.99, 21.75)); path.addLine(to: p(1.68, 21.75)); path.addLine(to: p(9.41, 12.915))
+        path.addLine(to: p(1.254, 2.25)); path.addLine(to: p(8.08, 2.25)); path.addLine(to: p(12.793, 8.481))
+        path.closeSubpath()
+        path.move(to: p(17.083, 19.77)); path.addLine(to: p(18.916, 19.77)); path.addLine(to: p(7.084, 4.126))
+        path.addLine(to: p(5.117, 4.126)); path.closeSubpath()
+        return path
     }
 }
 
@@ -85,15 +156,12 @@ struct VideoGrid: View {
     var showRank = false
     let onOpen: (Int) -> Void
 
-    private let columns = [GridItem(.adaptive(minimum: 150, maximum: 260), spacing: 8)]
+    private let columns = [GridItem(.adaptive(minimum: 160, maximum: 280), spacing: 12)]
 
     var body: some View {
-        LazyVGrid(columns: columns, spacing: 8) {
+        LazyVGrid(columns: columns, spacing: 12) {
             ForEach(Array(videos.enumerated()), id: \.element.id) { index, video in
-                Button { onOpen(index) } label: {
-                    VideoTile(video: video, rank: showRank ? index + 1 : nil)
-                }
-                .buttonStyle(PressableStyle())
+                VideoTile(video: video, rank: showRank ? index + 1 : nil) { onOpen(index) }
             }
         }
     }
@@ -195,15 +263,15 @@ struct StatusView: View {
 
 struct SkeletonGrid: View {
     var count = 12
-    private let columns = [GridItem(.adaptive(minimum: 150, maximum: 260), spacing: 8)]
+    private let columns = [GridItem(.adaptive(minimum: 160, maximum: 280), spacing: 12)]
     @State private var dim = false
 
     var body: some View {
-        LazyVGrid(columns: columns, spacing: 8) {
+        LazyVGrid(columns: columns, spacing: 12) {
             ForEach(0..<count, id: \.self) { _ in
-                RoundedRectangle(cornerRadius: Theme.tileRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(Color(.secondarySystemBackground))
-                    .aspectRatio(1, contentMode: .fit)
+                    .aspectRatio(9.0 / 16.0, contentMode: .fit)
                     .opacity(dim ? 0.5 : 1)
             }
         }

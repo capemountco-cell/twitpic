@@ -230,17 +230,25 @@ private struct SideActions: View {
     @Environment(\.modelContext) private var context
     @Environment(\.openURL) private var openURL
     @Query private var saved: [SavedVideo]
+    @Query private var voted: [VotedVideo]
 
     init(video: Video) {
         self.video = video
         let id = video.id
         _saved = Query(filter: #Predicate<SavedVideo> { $0.videoID == id })
+        _voted = Query(filter: #Predicate<VotedVideo> { $0.videoID == id })
     }
 
     var body: some View {
         let isSaved = !saved.isEmpty
+        let isVoted = !voted.isEmpty
         VStack(spacing: 16) {
-            item("heart.fill", Format.compact(video.stats.likes)).accessibilityLabel("\(Format.compact(video.stats.likes)) likes")
+            Button {
+                Library.toggleVote(video.id, currentlyVoted: isVoted, in: context)
+            } label: {
+                item("hand.thumbsup.fill", isVoted ? "Voted" : Format.compact(video.stats.likes), tint: isVoted ? VideoTile.voteTeal : .white)
+            }
+            .accessibilityLabel(isVoted ? "Remove thumbs up" : "Thumbs up")
             Button {
                 Library.toggleSave(video, in: context)
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()

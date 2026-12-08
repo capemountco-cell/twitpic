@@ -64,7 +64,7 @@ function SavedPage() {
               : "Videos you watch show up here."}
           </StatusMessage>
         ) : (
-          <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 lg:grid-cols-4 xl:grid-cols-5">
+          <div className="mt-4 grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4">
             {videos.map((v, i) => (
               <VideoTile key={v.id} video={v} onOpen={() => setOpen(i)} />
             ))}

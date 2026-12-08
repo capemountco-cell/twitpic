@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { compact, duration, timeAgo } from "@/lib/twitpic/format";
-import { addHistory, clearHistory, parseLibrary, toggleSaved } from "@/lib/twitpic/library";
+import {
+  addHistory,
+  clearHistory,
+  parseLibrary,
+  setVoted,
+  toggleSaved,
+} from "@/lib/twitpic/library";
 import { mergeFeed } from "@/lib/twitpic/merge";
 import { feedURL } from "@/lib/twitpic/api";
 import type { Video } from "@/lib/twitpic/types";
@@ -21,6 +27,7 @@ const v = (id: string, likes = 1): Video => ({
   lang: null,
   sensitive: false,
   createdAt: "2024-12-10T00:00:00.000Z",
+  votes: 0,
 });
 
 describe("format", () => {
@@ -62,11 +69,19 @@ describe("library", () => {
     expect(lib.history.map((e) => e.video.id)).toEqual(["1", "2"]);
     expect(clearHistory(lib).history).toEqual([]);
   });
+  it("records thumbs-up votes once per video", () => {
+    let lib = parseLibrary(null);
+    lib = setVoted(lib, "1", true);
+    lib = setVoted(lib, "1", true);
+    expect(lib.voted).toEqual(["1"]);
+    expect(setVoted(lib, "1", false).voted).toEqual([]);
+  });
   it("survives corrupt storage", () => {
-    expect(parseLibrary("{not json")).toEqual({ saved: [], history: [] });
+    expect(parseLibrary("{not json")).toEqual({ saved: [], history: [], voted: [] });
     expect(parseLibrary(JSON.stringify({ saved: [{ bad: 1 }], history: "x" }))).toEqual({
       saved: [],
       history: [],
+      voted: [],
     });
   });
 });

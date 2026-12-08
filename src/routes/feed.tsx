@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { Bookmark, ExternalLink, Heart, Share, Volume2, VolumeX } from "lucide-react";
+import { Bookmark, ExternalLink, Share, ThumbsUp, Volume2, VolumeX } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AppShell } from "@/components/twitpic/AppShell";
 import { AuthorRow } from "@/components/twitpic/PlayerDialog";
 import { StatusMessage, pillButton } from "@/components/twitpic/StatusMessage";
 import { shareVideo, useIsSaved } from "@/components/twitpic/VideoActions";
+import { useVote } from "@/components/twitpic/VideoTile";
 import { fetchFeed } from "@/lib/twitpic/api";
 import { compact } from "@/lib/twitpic/format";
 import { addHistory, toggleSaved, updateLibrary } from "@/lib/twitpic/library";
@@ -169,6 +170,7 @@ function FeedItem({
 }) {
   const ref = useRef<HTMLVideoElement>(null);
   const saved = useIsSaved(video.id);
+  const { voted, toggle: toggleVote } = useVote(video);
   const [paused, setPaused] = useState(false);
 
   useEffect(() => {
@@ -230,12 +232,12 @@ function FeedItem({
       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/80 to-transparent" />
 
       <div className="absolute bottom-[calc(5.5rem+env(safe-area-inset-bottom))] right-3 flex flex-col gap-4 md:bottom-8">
-        <div className={side}>
-          <span className={sideBtn}>
-            <Heart className="size-6 fill-white" />
+        <button type="button" className={side} aria-pressed={voted} onClick={toggleVote}>
+          <span className={`${sideBtn} ${voted ? "bg-[#3e7c80]" : ""}`}>
+            <ThumbsUp className="size-6 fill-white" strokeWidth={1.5} />
           </span>
-          {compact(video.stats.likes)}
-        </div>
+          {voted ? "Voted" : compact(video.stats.likes)}
+        </button>
         <button
           type="button"
           className={side}

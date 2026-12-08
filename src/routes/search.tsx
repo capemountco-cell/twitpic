@@ -95,7 +95,7 @@ function SearchPage() {
             </div>
           </div>
         ) : res.isPending ? (
-          <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 lg:grid-cols-4 xl:grid-cols-5">
+          <div className="mt-4 grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4">
             {Array.from({ length: 10 }, (_, i) => (
               <TileSkeleton key={i} />
             ))}
@@ -111,7 +111,7 @@ function SearchPage() {
             <p className="mt-4 text-[14px] text-muted-foreground">
               {videos.length} popular video{videos.length === 1 ? "" : "s"} for “{q}”
             </p>
-            <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 lg:grid-cols-4 xl:grid-cols-5">
+            <div className="mt-2 grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4">
               {videos.map((v, i) => (
                 <VideoTile key={v.id} video={v} onOpen={() => setOpen(i)} />
               ))}

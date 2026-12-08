@@ -58,3 +58,29 @@ begin
   return n;
 end $$;
 revoke all on function public.twitpic_bump_usage(text) from public, anon, authenticated;
+
+-- migration twitpic_votes: thumbs-up votes (one per install per video)
+alter table public.twitpic_videos add column if not exists vote_count integer not null default 0;
+
+create table if not exists public.twitpic_votes (
+  tweet_id text not null references public.twitpic_videos(tweet_id) on delete cascade,
+  voter text not null,
+  created_at timestamptz not null default now(),
+  primary key (tweet_id, voter)
+);
+alter table public.twitpic_votes enable row level security;
+
+create or replace function public.twitpic_vote(p_tweet_id text, p_voter text, p_on boolean)
+returns integer language plpgsql security definer set search_path = public as $$
+declare n integer;
+begin
+  if p_on then
+    insert into twitpic_votes (tweet_id, voter) values (p_tweet_id, p_voter) on conflict do nothing;
+  else
+    delete from twitpic_votes where tweet_id = p_tweet_id and voter = p_voter;
+  end if;
+  select count(*) into n from twitpic_votes where tweet_id = p_tweet_id;
+  update twitpic_videos set vote_count = n where tweet_id = p_tweet_id;
+  return n;
+end $$;
+revoke all on function public.twitpic_vote(text, text, boolean) from public, anon, authenticated;

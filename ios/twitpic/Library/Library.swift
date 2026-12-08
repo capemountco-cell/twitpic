@@ -1,5 +1,6 @@
 import Foundation
 import SwiftData
+import UIKit
 
 /// A video the user saved. The full video JSON is kept so Saved works offline and after it leaves the ranking.
 @Model
@@ -31,6 +32,18 @@ final class WatchedVideo {
     }
 
     var video: Video? { try? JSON.decoder.decode(Video.self, from: payload) }
+}
+
+/// A video this install gave a thumbs-up (mirrors the vote stored on the server).
+@Model
+final class VotedVideo {
+    @Attribute(.unique) var videoID: String
+    var votedAt: Date
+
+    init(videoID: String, votedAt: Date = .now) {
+        self.videoID = videoID
+        self.votedAt = votedAt
+    }
 }
 
 @MainActor
@@ -69,6 +82,27 @@ enum Library {
         }
         trimHistory(in: context)
         try? context.save()
+    }
+
+    static func setVoted(_ id: String, _ on: Bool, in context: ModelContext) {
+        let existing = (try? context.fetch(FetchDescriptor<VotedVideo>(predicate: #Predicate { $0.videoID == id }))) ?? []
+        if on, existing.isEmpty { context.insert(VotedVideo(videoID: id)) }
+        if !on { existing.forEach(context.delete) }
+        try? context.save()
+    }
+
+    /// Optimistic thumbs-up: flips local state, tells the server, and rolls back if that fails.
+    static func toggleVote(_ id: String, currentlyVoted: Bool, in context: ModelContext, api: APIClient = .shared) {
+        let on = !currentlyVoted
+        setVoted(id, on, in: context)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Task {
+            do {
+                try await api.vote(id: id, voter: APIClient.voterID, on: on)
+            } catch {
+                setVoted(id, !on, in: context)
+            }
+        }
     }
 
     static func clearHistory(in context: ModelContext) {
