@@ -1,0 +1,157 @@
+import AVFoundation
+import SwiftData
+import SwiftUI
+
+@main
+struct TwitpicApp: App {
+    init() {
+        // Silent grid previews must not stop the user's music; switch to .playback only for sound.
+        AudioSession.usePreviews()
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .tint(Theme.accent)
+                .preferredColorScheme(.dark)
+        }
+        .modelContainer(for: [SavedVideo.self, WatchedVideo.self, VotedVideo.self])
+    }
+}
+
+struct RootView: View {
+    enum Tab: Hashable { case ranking, live, like }
+    @State private var tab: Tab = .ranking
+    @State private var coins = CoinStore.shared
+    @State private var query = ""
+    @State private var request: SearchRequest?
+    @State private var searching = false
+    @FocusState private var fieldFocused: Bool
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ZStack {
+            page(RankingView(), shown: tab == .ranking && !searching)
+            page(LiveFeedView(isActive: tab == .live && !searching), shown: tab == .live && !searching)
+            page(LibraryView(), shown: tab == .like && !searching)
+            page(SearchView(query: $query, request: request), shown: searching)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
+        .sheet(isPresented: $coins.showSheet) { CoinsSheet() }
+        .task { await coins.load() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await coins.load() } }
+            if phase == .background { Taste.flush() }
+        }
+        .onChange(of: fieldFocused) { _, focused in
+            if focused { withAnimation(.easeOut(duration: 0.2)) { searching = true } }
+        }
+    }
+
+    /// Keeps every tab alive (scroll position, loaded videos) and shows one at a time.
+    private func page<V: View>(_ view: V, shown: Bool) -> some View {
+        view
+            .opacity(shown ? 1 : 0)
+            .allowsHitTesting(shown)
+            .accessibilityHidden(!shown)
+            .environment(\.previewsPaused, !shown)
+    }
+
+    /// The search field sits on top; the three tabs, icons only, sit under it.
+    private var bottomBar: some View {
+        VStack(spacing: 14) {
+            HStack(spacing: 10) {
+                HStack(spacing: 12) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .accessibilityHidden(true)
+                    TextField("Search videos", text: $query)
+                        .font(.system(size: 17))
+                        .submitLabel(.search)
+                        .autocorrectionDisabled()
+                        .focused($fieldFocused)
+                        .onSubmit(submit)
+                    if !query.isEmpty {
+                        Button { query = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 32, height: 44)
+                        }
+                        .accessibilityLabel("Clear search")
+                    }
+                }
+                .padding(.horizontal, 18)
+                .frame(height: 50)
+                .background(Color(.secondarySystemBackground), in: Capsule())
+                .overlay(Capsule().strokeBorder(fieldFocused ? Theme.accent : Color(.separator)))
+                .contentShape(Capsule())
+                .onTapGesture { fieldFocused = true }
+
+                if searching {
+                    Button(action: endSearch) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 50, height: 50)
+                            .background(Color(.secondarySystemBackground), in: Circle())
+                            .overlay(Circle().strokeBorder(Color(.separator)))
+                    }
+                    .accessibilityLabel("Close search")
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
+            }
+            if !searching {
+                HStack(spacing: 8) {
+                    tabButton(.ranking, icon: "flame", label: "Top")
+                    tabButton(.live, icon: "sparkles", label: "For you")
+                    tabButton(.like, icon: "heart", label: "Like")
+                }
+                .transition(.opacity)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 8)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
+        .environment(\.colorScheme, tab == .live && !searching ? .dark : colorScheme)
+    }
+
+    private func tabButton(_ t: Tab, icon: String, label: String) -> some View {
+        let on = tab == t
+        return Button {
+            tab = t
+        } label: {
+            VStack(spacing: 5) {
+                Image(systemName: on ? icon + ".fill" : icon)
+                    .font(.system(size: 22, weight: .medium))
+                    .frame(width: 60, height: 32)
+                    .background(on ? Theme.accent.opacity(0.2) : .clear, in: Capsule())
+                Text(label)
+                    .font(.system(size: 12, weight: on ? .bold : .semibold))
+            }
+            .foregroundStyle(on ? Theme.accent : Color.secondary)
+            .frame(maxWidth: .infinity, minHeight: 60)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func submit() {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        request = SearchRequest(text: q)
+        fieldFocused = false
+    }
+
+    private func endSearch() {
+        fieldFocused = false
+        query = ""
+        request = nil
+        withAnimation(.easeOut(duration: 0.2)) { searching = false }
+    }
+}

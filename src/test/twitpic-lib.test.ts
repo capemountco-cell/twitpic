@@ -1,0 +1,138 @@
+import { describe, expect, it } from "vitest";
+import { compact, duration, timeAgo } from "@/lib/twitpic/format";
+import {
+  addHistory,
+  clearHistory,
+  parseLibrary,
+  setVoted,
+  toggleSaved,
+} from "@/lib/twitpic/library";
+import { mergeFeed } from "@/lib/twitpic/merge";
+import { feedURL } from "@/lib/twitpic/api";
+import { pickActive } from "@/lib/twitpic/preview";
+import { DEFAULT_SETTINGS, parseSettings } from "@/lib/twitpic/settings";
+import type { Video } from "@/lib/twitpic/types";
+
+const v = (id: string, likes = 1): Video => ({
+  id,
+  url: `https://x.com/a/status/${id}`,
+  text: "",
+  author: { handle: "a", name: "A", avatar: null, verified: false },
+  video: {
+    url: `https://video.twimg.com/${id}.mp4`,
+    poster: null,
+    durationMs: null,
+    width: null,
+    height: null,
+  },
+  stats: { likes, retweets: 0, replies: 0, quotes: 0, views: 0, bookmarks: 0 },
+  lang: null,
+  sensitive: false,
+  createdAt: "2024-12-10T00:00:00.000Z",
+  votes: 0,
+});
+
+describe("format", () => {
+  it("compacts numbers", () => {
+    expect(compact(999)).toBe("999");
+    expect(compact(1000)).toBe("1K");
+    expect(compact(1250)).toBe("1.2K");
+    expect(compact(123_456)).toBe("123K");
+    expect(compact(1_250_000)).toBe("1.2M");
+    expect(compact(-3)).toBe("0");
+  });
+  it("formats durations", () => {
+    expect(duration(83_000)).toBe("1:23");
+    expect(duration(3_723_000)).toBe("1:02:03");
+    expect(duration(null)).toBe("");
+  });
+  it("formats relative times", () => {
+    const now = Date.parse("2024-12-10T12:00:00Z");
+    expect(timeAgo("2024-12-10T11:59:30Z", now)).toBe("now");
+    expect(timeAgo("2024-12-10T11:55:00Z", now)).toBe("5m");
+    expect(timeAgo("2024-12-10T09:00:00Z", now)).toBe("3h");
+    expect(timeAgo("2024-12-08T12:00:00Z", now)).toBe("2d");
+    expect(timeAgo("2024-11-01T12:00:00Z", now)).toBe("Nov 1");
+  });
+});
+
+describe("library", () => {
+  it("toggles saved videos", () => {
+    let lib = parseLibrary(null);
+    lib = toggleSaved(lib, v("1"));
+    lib = toggleSaved(lib, v("2"));
+    expect(lib.saved.map((e) => e.video.id)).toEqual(["2", "1"]);
+    lib = toggleSaved(lib, v("1"));
+    expect(lib.saved.map((e) => e.video.id)).toEqual(["2"]);
+  });
+  it("keeps history unique, newest first, and clears it", () => {
+    let lib = parseLibrary(null);
+    for (const id of ["1", "2", "1"]) lib = addHistory(lib, v(id));
+    expect(lib.history.map((e) => e.video.id)).toEqual(["1", "2"]);
+    expect(clearHistory(lib).history).toEqual([]);
+  });
+  it("records thumbs-up votes once per video", () => {
+    let lib = parseLibrary(null);
+    lib = setVoted(lib, "1", true);
+    lib = setVoted(lib, "1", true);
+    expect(lib.voted).toEqual(["1"]);
+    expect(setVoted(lib, "1", false).voted).toEqual([]);
+  });
+  it("survives corrupt storage", () => {
+    expect(parseLibrary("{not json")).toEqual({ saved: [], history: [], voted: [] });
+    expect(parseLibrary(JSON.stringify({ saved: [{ bad: 1 }], history: "x" }))).toEqual({
+      saved: [],
+      history: [],
+      voted: [],
+    });
+  });
+});
+
+describe("feed", () => {
+  it("merges new videos after the ones on screen", () => {
+    const { list, added } = mergeFeed([v("1"), v("2")], [v("3"), v("2", 99)]);
+    expect(list.map((x) => x.id)).toEqual(["1", "2", "3"]);
+    expect(list[1]!.stats.likes).toBe(99);
+    expect(added).toBe(1);
+  });
+  it("builds feed URLs", () => {
+    const u = new URL(feedURL({ range: "3d", sort: "views", offset: 30 }));
+    expect(u.searchParams.get("action")).toBe("feed");
+    expect(u.searchParams.get("range")).toBe("3d");
+    expect(u.searchParams.get("offset")).toBe("30");
+    expect(u.searchParams.has("safe")).toBe(false);
+  });
+});
+
+describe("playback settings", () => {
+  it("defaults to autoplay previews and sound off", () => {
+    expect(parseSettings(null)).toEqual({
+      autoplayPreviews: true,
+      soundOnOpen: false,
+      tallOnly: false,
+    });
+    expect(parseSettings("{oops")).toEqual(DEFAULT_SETTINGS);
+    expect(parseSettings(JSON.stringify({ autoplayPreviews: false, soundOnOpen: "x" }))).toEqual({
+      autoplayPreviews: false,
+      soundOnOpen: false,
+      tallOnly: false,
+    });
+  });
+});
+
+describe("grid preview picker", () => {
+  const vp = { width: 390, height: 844 };
+  const box = (left: number, top: number) => ({ left, top, right: left + 173, bottom: top + 307 });
+  it("plays the visible tile nearest the centre", () => {
+    const boxes = new Map([
+      ["a", box(16, 120)],
+      ["b", box(16, 300)],
+      ["c", box(190, 300)],
+    ]);
+    expect(pickActive(boxes, vp)).toBe("c");
+  });
+  it("skips tiles that are mostly off screen", () => {
+    expect(pickActive(new Map([["cut", box(100, 700)]]), vp)).toBeNull();
+    expect(pickActive(new Map(), vp)).toBeNull();
+  });
+});

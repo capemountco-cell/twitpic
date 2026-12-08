@@ -1,23 +1,166 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { useInfiniteQuery } from "@tanstack/react-query";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useMemo, useState } from "react";
+import { AppShell } from "@/components/twitpic/AppShell";
+import { Segmented } from "@/components/twitpic/Segmented";
+import { PaidRefresh } from "@/components/twitpic/Coins";
+import { PlayerDialog } from "@/components/twitpic/PlayerDialog";
+import { StatusMessage, pillButton } from "@/components/twitpic/StatusMessage";
+import { TileSkeleton, VideoTile } from "@/components/twitpic/VideoTile";
+import { fetchFeed } from "@/lib/twitpic/api";
+import { SortMenu } from "@/components/twitpic/SortMenu";
+import { updateSettings, useSettings } from "@/lib/twitpic/settings";
+import { RANGE_OPTIONS, isTall, type Range, type Sort } from "@/lib/twitpic/types";
+import { parseRange, parseSort } from "../../backend/twitpic-api/parse.ts";
 
-// The home route ships no og:image, so serve-time hosting can inject the
-// project's social preview (explicit og:image or latest screenshot).
 export const Route = createFileRoute("/")({
-  component: Index,
+  validateSearch: (s: Record<string, unknown>): { range?: Range; sort?: Sort } => ({
+    ...(s["range"] ? { range: parseRange(String(s["range"])) } : {}),
+    ...(s["sort"] ? { sort: parseSort(String(s["sort"])) } : {}),
+  }),
+  head: () => ({
+    meta: [
+      { title: "xvideo — trending videos on X, ranked live" },
+      {
+        name: "description",
+        content:
+          "The most-liked videos on X right now, ranked and refreshed live. Watch them in one feed.",
+      },
+      { property: "og:title", content: "xvideo — trending videos on X" },
+      {
+        property: "og:description",
+        content: "The most-liked videos on X right now, ranked and refreshed live.",
+      },
+    ],
+  }),
+  component: Ranking,
 });
 
-// IMPORTANT: Replace this placeholder. See ./README.md for routing conventions.
-function Index() {
+function Ranking() {
+  const search = Route.useSearch();
+  const range = search.range ?? "24h";
+  const sort = search.sort ?? "trending";
+  const navigate = useNavigate({ from: "/" });
+  const [open, setOpen] = useState<number | null>(null);
+
+  const q = useInfiniteQuery({
+    queryKey: ["feed", range, sort],
+    queryFn: ({ pageParam, signal }) =>
+      fetchFeed({ range, sort, offset: pageParam, limit: 30 }, signal),
+    initialPageParam: 0,
+    getNextPageParam: (last) => last.nextOffset ?? undefined,
+    // Rankings change daily or when someone pays to refresh; polling only reads the cache.
+    refetchInterval: 120_000,
+    staleTime: 30_000,
+  });
+
+  const { tallOnly } = useSettings();
+  const all = useMemo(() => q.data?.pages.flatMap((p) => p.videos) ?? [], [q.data]);
+  // "Tall videos only": just the vertical ones.
+  const videos = useMemo(() => (tallOnly ? all.filter((v) => isTall(v)) : all), [all, tallOnly]);
+  const first = q.data?.pages[0];
+
   return (
-    <div
-      className="flex min-h-screen items-center justify-center"
-      style={{ backgroundColor: "#fcfbf8" }}
-    >
-      <img
-        data-lovable-blank-page-placeholder="REMOVE_THIS"
-        src="https://cdn.gpteng.co/blank-app-v1.svg"
-        alt="Your app will live here!"
-      />
-    </div>
+    <AppShell>
+      <section className="mx-auto max-w-6xl px-4 pt-5">
+        <h1 className="sr-only">Top videos</h1>
+        <div className="space-y-2.5">
+          <Segmented
+            label="Time range"
+            options={RANGE_OPTIONS}
+            value={range}
+            onChange={(r) => navigate({ search: (s) => ({ ...s, range: r }) })}
+          />
+          <div className="flex items-center justify-between gap-3">
+            <PaidRefresh
+              range={range}
+              refreshedAt={first?.refreshedAt}
+              onDone={() => q.refetch()}
+            />
+            <SortMenu
+              sort={sort}
+              tallOnly={tallOnly}
+              onSort={(v) => navigate({ search: (s) => ({ ...s, sort: v }) })}
+              onTallOnly={(on) => updateSettings({ tallOnly: on })}
+            />
+          </div>
+        </div>
+
+        {q.isPending ? (
+          <div className="mt-4 grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4">
+            {Array.from({ length: 15 }, (_, i) => (
+              <TileSkeleton key={i} />
+            ))}
+          </div>
+        ) : q.isError ? (
+          <StatusMessage
+            title="Couldn't load the ranking"
+            action={
+              <button type="button" className={pillButton} onClick={() => q.refetch()}>
+                Try again
+              </button>
+            }
+          >
+            {q.error.message}
+          </StatusMessage>
+        ) : videos.length === 0 && all.length > 0 ? (
+          <StatusMessage
+            title="No tall videos here yet"
+            action={
+              <button
+                type="button"
+                className={pillButton}
+                onClick={() => updateSettings({ tallOnly: false })}
+              >
+                Show all videos
+              </button>
+            }
+          >
+            None of the videos loaded so far are vertical. Try another time range, or turn off Tall
+            videos only.
+          </StatusMessage>
+        ) : videos.length === 0 ? (
+          <StatusMessage
+            title={first?.error ? "The live source is offline" : "No videos yet"}
+            action={
+              <button type="button" className={pillButton} onClick={() => q.refetch()}>
+                Check again
+              </button>
+            }
+          >
+            {first?.error
+              ? "xvideo couldn't reach X just now. The ranking fills in automatically as soon as it's back."
+              : "Nothing has crossed the like threshold in this window yet. Try a longer range."}
+          </StatusMessage>
+        ) : (
+          <>
+            <ol className="mt-4 grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4">
+              {videos.map((v, i) => (
+                <li key={v.id}>
+                  <VideoTile
+                    video={v}
+                    rank={sort === "latest" ? undefined : i + 1}
+                    onOpen={() => setOpen(i)}
+                  />
+                </li>
+              ))}
+            </ol>
+            {q.hasNextPage && (
+              <div className="flex justify-center py-6">
+                <button
+                  type="button"
+                  className={pillButton}
+                  disabled={q.isFetchingNextPage}
+                  onClick={() => q.fetchNextPage()}
+                >
+                  {q.isFetchingNextPage ? "Loading…" : "Show more"}
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </section>
+      <PlayerDialog videos={videos} index={open} onIndex={setOpen} />
+    </AppShell>
   );
 }

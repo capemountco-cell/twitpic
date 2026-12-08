@@ -1,0 +1,1048 @@
+// twitpic: pure helpers for turning TwitterAPI.io search results into feed videos.
+// No I/O here so they can be unit-tested with Vitest (src/test/backend-parse.test.ts).
+
+export type Video = {
+  id: string;
+  url: string;
+  text: string;
+  author: { handle: string; name: string; avatar: string | null; verified: boolean };
+  video: {
+    url: string;
+    poster: string | null;
+    durationMs: number | null;
+    width: number | null;
+    height: number | null;
+  };
+  stats: {
+    likes: number;
+    retweets: number;
+    replies: number;
+    quotes: number;
+    views: number;
+    bookmarks: number;
+  };
+  lang: string | null;
+  sensitive: boolean;
+  createdAt: string; // ISO 8601
+  /** Thumbs-up votes from xvideo viewers. */
+  votes: number;
+};
+
+export type Range = "live" | "24h" | "3d" | "7d";
+export type Sort = "trending" | "likes" | "views" | "latest";
+/**
+ * Which videos a viewer wants: X's safe ones (the default), everything, or only the ones X marks as
+ * possibly sensitive. TwitterAPI.io doesn't return X's sensitive flag, so it comes from the search
+ * itself: "filter:safe" keeps only safe posts and "-filter:safe" only sensitive ones.
+ */
+export type Safety = "safe" | "all" | "only";
+
+export function parseSafety(v: unknown): Safety {
+  if (v === "only") return "only";
+  return v === "0" || v === false || v === "false" || v === "all" ? "all" : "safe";
+}
+
+/** The search operator for a safety mode ("" for everything). */
+export function safetyFilter(s: Safety): string {
+  return s === "safe" ? " filter:safe" : s === "only" ? " -filter:safe" : "";
+}
+
+/** The fixed shape of each window; its tunable limits (pages, likes, refresh) live in Limits.ranges. */
+export const RANGES: Record<Range, { hours: number; queryType: "Top" | "Latest" }> = {
+  live: { hours: 6, queryType: "Latest" },
+  "24h": { hours: 24, queryType: "Top" },
+  "3d": { hours: 72, queryType: "Top" },
+  "7d": { hours: 168, queryType: "Top" },
+};
+
+// ---- coins and the credit guard (defaults; the admin center can change them) ----
+
+export type Pack = { id: string; coins: number; cents: number };
+export type RangeLimits = { refreshMin: number; pages: number; minFaves: number };
+
+/** Every limit the admin center can change. Stored in public.twitpic_settings; missing fields use DEFAULT_LIMITS. */
+export type Limits = {
+  /** TwitterAPI.io credits the server may spend per UTC day ($1 = 100,000 credits). */
+  dailyCreditCap: number;
+  /** Searches anyone can run for free each UTC day, shared by the whole site. */
+  freeSearchesPerDay: number;
+  /** Coins per search once the free pool is used up (0 = searches stay free). */
+  searchCost: number;
+  /** Coins for a "refresh now" of a ranking (0 = free). */
+  refreshCost: number;
+  /** After any refresh, nobody can pay for another one of the same window for this long. */
+  refreshCooldownMin: number;
+  /** A repeated search within this many minutes reuses the stored results (no TwitterAPI.io call). */
+  searchCacheMin: number;
+  /** Stops every TwitterAPI.io call; the site keeps serving what it has. */
+  paused: boolean;
+  packs: Pack[];
+  ranges: Record<Range, RangeLimits>;
+  /** How rankings are curated: duplicates, diversity, scoring and blocked words. */
+  feed: FeedConfig;
+};
+
+export type Weights = {
+  likes: number;
+  retweets: number;
+  replies: number;
+  quotes: number;
+  bookmarks: number;
+  views: number;
+  votes: number;
+};
+
+export type FeedConfig = {
+  /** Show each video once: re-shares of the same media, and re-uploads of the same file. */
+  dedupe: boolean;
+  /** Points per like, retweet, … in the trending score. */
+  weights: Weights;
+  /** How fast the trending score falls with age: score / (hours + 2) ^ gravity. 0 = age doesn't matter. */
+  gravity: number;
+  /** An account's 2nd video keeps decay of its score, its 3rd decay², … never less than floor (X uses 0.5 / 0.25). */
+  authorDecay: number;
+  authorFloor: number;
+  /** The same for videos that share a hashtag, so one fandom or event can't fill the page. 1 = off. */
+  topicDecay: number;
+  topicFloor: number;
+  /** Most videos one account can have in a ranking (0 = no limit). */
+  maxPerAuthor: number;
+  /** Hide videos shorter / longer than this many seconds (0 = no limit). */
+  minDurationSec: number;
+  maxDurationSec: number;
+  /** Left out of every TwitterAPI.io search, so they cost no credits. */
+  blockedWords: string[];
+  blockedHandles: string[];
+};
+
+export const DEFAULT_FEED: FeedConfig = {
+  dedupe: true,
+  weights: {
+    likes: 1,
+    retweets: 2,
+    replies: 0.5,
+    quotes: 1.5,
+    bookmarks: 0.5,
+    views: 0.005,
+    votes: 50,
+  },
+  gravity: 1.3,
+  authorDecay: 0.5,
+  authorFloor: 0.25,
+  topicDecay: 0.7,
+  topicFloor: 0.2,
+  maxPerAuthor: 3,
+  minDurationSec: 0,
+  maxDurationSec: 0,
+  blockedWords: [],
+  blockedHandles: [],
+};
+
+export const DEFAULT_LIMITS: Limits = {
+  dailyCreditCap: 200_000,
+  freeSearchesPerDay: 100,
+  searchCost: 1,
+  refreshCost: 2,
+  refreshCooldownMin: 5,
+  searchCacheMin: 20,
+  paused: false,
+  packs: [
+    { id: "small", coins: 50, cents: 99 },
+    { id: "large", coins: 300, cents: 499 },
+  ],
+  ranges: {
+    live: { refreshMin: 1440, pages: 2, minFaves: 300 },
+    "24h": { refreshMin: 1440, pages: 3, minFaves: 1500 },
+    "3d": { refreshMin: 1440, pages: 3, minFaves: 5000 },
+    "7d": { refreshMin: 1440, pages: 3, minFaves: 10000 },
+  },
+  feed: DEFAULT_FEED,
+};
+
+function int(v: unknown, fallback: number, min: number, max: number): number {
+  const n = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN;
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+function dec(v: unknown, fallback: number, min: number, max: number): number {
+  const n = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN;
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n * 1000) / 1000));
+}
+
+function words(v: unknown, ok: (w: string) => boolean, max: number): string[] {
+  const list = Array.isArray(v) ? v : typeof v === "string" ? v.split(/[\n,]/) : [];
+  const out: string[] = [];
+  for (const x of list) {
+    if (typeof x !== "string") continue;
+    const w = x.replace(/\s+/g, " ").trim().toLowerCase();
+    if (w && ok(w) && !out.includes(w)) out.push(w);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+/** Words may hold letters, digits, spaces, # _ ' - ; nothing that changes the search's meaning. */
+const BLOCKED_WORD = /^[\p{L}\p{N}#_' -]{1,40}$/u;
+const HANDLE = /^[a-z0-9_]{1,15}$/;
+
+export function parseFeed(raw: unknown): FeedConfig {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const d = DEFAULT_FEED;
+  const w = (r["weights"] && typeof r["weights"] === "object" ? r["weights"] : {}) as Record<
+    string,
+    unknown
+  >;
+  const weights = {} as Weights;
+  for (const k of Object.keys(d.weights) as (keyof Weights)[]) {
+    weights[k] = dec(w[k], d.weights[k], 0, 10_000);
+  }
+  const floor = (k: "authorFloor" | "topicFloor") => dec(r[k], d[k], 0, 1);
+  return {
+    dedupe: typeof r["dedupe"] === "boolean" ? r["dedupe"] : d.dedupe,
+    weights,
+    gravity: dec(r["gravity"], d.gravity, 0, 3),
+    authorDecay: dec(r["authorDecay"], d.authorDecay, 0, 1),
+    authorFloor: floor("authorFloor"),
+    topicDecay: dec(r["topicDecay"], d.topicDecay, 0, 1),
+    topicFloor: floor("topicFloor"),
+    maxPerAuthor: int(r["maxPerAuthor"], d.maxPerAuthor, 0, 100),
+    minDurationSec: int(r["minDurationSec"], d.minDurationSec, 0, 36_000),
+    maxDurationSec: int(r["maxDurationSec"], d.maxDurationSec, 0, 36_000),
+    blockedWords: words(r["blockedWords"], (x) => BLOCKED_WORD.test(x), 30),
+    blockedHandles: words(
+      Array.isArray(r["blockedHandles"]) || typeof r["blockedHandles"] === "string"
+        ? (Array.isArray(r["blockedHandles"])
+            ? r["blockedHandles"]
+            : String(r["blockedHandles"]).split(/[\n,\s]/)
+          ).map((h) => (typeof h === "string" ? h.replace(/^@/, "") : h))
+        : [],
+      (x) => HANDLE.test(x),
+      30,
+    ),
+  };
+}
+
+/** Reads stored or submitted limits: unknown fields are dropped, numbers are clamped to safe ranges. */
+export function parseLimits(raw: unknown): Limits {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const d = DEFAULT_LIMITS;
+  const rangesIn = (r["ranges"] && typeof r["ranges"] === "object" ? r["ranges"] : {}) as Record<
+    string,
+    Record<string, unknown> | undefined
+  >;
+  const ranges = {} as Record<Range, RangeLimits>;
+  for (const key of Object.keys(d.ranges) as Range[]) {
+    const x = rangesIn[key] ?? {};
+    const def = d.ranges[key];
+    ranges[key] = {
+      refreshMin: int(x["refreshMin"], def.refreshMin, 5, 10_080),
+      pages: int(x["pages"], def.pages, 1, 10),
+      minFaves: int(x["minFaves"], def.minFaves, 0, 10_000_000),
+    };
+  }
+  let packs = d.packs;
+  if (Array.isArray(r["packs"])) {
+    const seen = new Set<string>();
+    const parsed: Pack[] = [];
+    for (const p of r["packs"] as Record<string, unknown>[]) {
+      const id = typeof p?.["id"] === "string" ? p["id"].trim().toLowerCase() : "";
+      if (!/^[a-z0-9_-]{1,20}$/.test(id) || seen.has(id)) continue;
+      seen.add(id);
+      // Stripe's smallest USD charge is $0.50.
+      parsed.push({
+        id,
+        coins: int(p["coins"], 1, 1, 100_000),
+        cents: int(p["cents"], 99, 50, 100_000),
+      });
+    }
+    if (parsed.length) packs = parsed.slice(0, 6);
+  }
+  return {
+    dailyCreditCap: int(r["dailyCreditCap"], d.dailyCreditCap, 0, 100_000_000),
+    freeSearchesPerDay: int(r["freeSearchesPerDay"], d.freeSearchesPerDay, 0, 1_000_000),
+    searchCost: int(r["searchCost"], d.searchCost, 0, 1000),
+    refreshCost: int(r["refreshCost"], d.refreshCost, 0, 1000),
+    refreshCooldownMin: int(r["refreshCooldownMin"], d.refreshCooldownMin, 0, 1440),
+    searchCacheMin: int(r["searchCacheMin"], d.searchCacheMin, 0, 1440),
+    paused: typeof r["paused"] === "boolean" ? r["paused"] : d.paused,
+    packs,
+    ranges,
+    feed: parseFeed(r["feed"]),
+  };
+}
+
+export function findPack(packs: Pack[], id: unknown): Pack | null {
+  return packs.find((p) => p.id === id) ?? null;
+}
+
+/** TwitterAPI.io bills 15 credits per tweet returned, with a 15-credit minimum per call. */
+export function creditsFor(tweets: number): number {
+  return Math.max(15, 15 * Math.max(0, Math.floor(tweets)));
+}
+
+/** Web origins Stripe may send buyers back to: Lovable hosting, local dev, or ones listed in `extra`. */
+export function isAllowedOrigin(origin: string | null | undefined, extra: string[] = []): boolean {
+  if (!origin) return false;
+  let u: URL;
+  try {
+    u = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (u.origin !== origin) return false;
+  if (extra.includes(origin)) return true;
+  if (u.protocol === "http:") return u.hostname === "localhost" || u.hostname === "127.0.0.1";
+  if (u.protocol !== "https:") return false;
+  return [".lovable.app", ".lovableproject.com", ".lovable.dev"].some((d) =>
+    u.hostname.endsWith(d),
+  );
+}
+
+export function isCheckoutSessionId(s: unknown): s is string {
+  return typeof s === "string" && /^cs_(test|live)_[A-Za-z0-9]{10,200}$/.test(s);
+}
+
+export function parseRange(s: string | null | undefined): Range {
+  return s === "live" || s === "3d" || s === "7d" ? s : "24h";
+}
+export function parseSort(s: string | null | undefined): Sort {
+  return s === "likes" || s === "views" || s === "latest" ? s : "trending";
+}
+
+/** Search query for a trending window. since_time is Unix seconds (TwitterAPI.io does not accept since:YYYY-MM-DD_…). */
+export function trendingQuery(
+  range: Range,
+  nowMs: number,
+  minFaves = DEFAULT_LIMITS.ranges[range].minFaves,
+  feed: FeedConfig = DEFAULT_FEED,
+  sensitive = false,
+): string {
+  const since = Math.floor(nowMs / 1000) - RANGES[range].hours * 3600;
+  return `filter:native_video min_faves:${minFaves} -filter:replies -filter:retweets since_time:${since}${safetyFilter(sensitive ? "only" : "safe")}${exclusions(feed)}`;
+}
+
+/** " -word -\"two words\" -from:handle": blocked terms are dropped by X, so they cost no credits. */
+export function exclusions(feed: FeedConfig): string {
+  const parts = [
+    ...feed.blockedWords.map((w) => (w.includes(" ") ? `-"${w.replace(/"/g, "")}"` : `-${w}`)),
+    ...feed.blockedHandles.map((h) => `-from:${h}`),
+  ];
+  // X rejects very long queries; keep the exclusions to a safe length.
+  let out = "";
+  for (const p of parts) {
+    if (out.length + p.length + 1 > 350) break;
+    out += ` ${p}`;
+  }
+  return out;
+}
+
+/** Cleans a user search into a safe query fragment (≤ 100 chars, no operators that widen the search). */
+export function searchQuery(
+  q: string,
+  feed: FeedConfig = DEFAULT_FEED,
+  safety: Safety = "safe",
+): string | null {
+  const cleaned = q
+    .replace(/\p{Cc}/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 100);
+  if (!cleaned) return null;
+  return `${cleaned} filter:native_video -filter:replies -filter:retweets${safetyFilter(safety)}${exclusions(feed)}`;
+}
+
+export function searchKey(q: string): string {
+  return "search:" + q.toLowerCase().replace(/\s+/g, " ").trim().slice(0, 100);
+}
+
+/** "Tue Dec 10 07:00:30 +0000 2024" (classic X) or ISO → ISO string, or null. */
+export function parseTwitterDate(s: unknown): string | null {
+  if (typeof s !== "string" || !s) return null;
+  const m = s.match(/^\w{3} (\w{3}) (\d{1,2}) (\d{2}):(\d{2}):(\d{2}) ([+-]\d{4}) (\d{4})$/);
+  if (m) {
+    const months = [
+      "Jan",
+      "Feb",
+      "Mar",
+      "Apr",
+      "May",
+      "Jun",
+      "Jul",
+      "Aug",
+      "Sep",
+      "Oct",
+      "Nov",
+      "Dec",
+    ];
+    const mon = months.indexOf(m[1]!);
+    if (mon < 0) return null;
+    const off = m[6]!;
+    const offMin =
+      (off[0] === "-" ? -1 : 1) * (Number(off.slice(1, 3)) * 60 + Number(off.slice(3, 5)));
+    const t =
+      Date.UTC(Number(m[7]), mon, Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5])) -
+      offMin * 60_000;
+    return new Date(t).toISOString();
+  }
+  const t = Date.parse(s);
+  return Number.isNaN(t) ? null : new Date(t).toISOString();
+}
+
+// deno-lint-ignore no-explicit-any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped third-party JSON, read defensively
+type J = any;
+
+const num = (v: unknown): number => {
+  const n = typeof v === "string" ? Number(v) : typeof v === "number" ? v : 0;
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+};
+const str = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
+const httpsURL = (v: unknown): string | null => {
+  const s = str(v);
+  if (!s) return null;
+  try {
+    const u = new URL(s);
+    return u.protocol === "https:" || u.protocol === "http:"
+      ? u.toString().replace(/^http:/, "https:")
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Picks the best MP4 (highest bitrate, capped so phones on cellular cope) from a video_info.variants list. */
+export function bestVariant(variants: J[]): string | null {
+  const mp4 = (Array.isArray(variants) ? variants : [])
+    .filter((v) => (v?.content_type ?? v?.contentType) === "video/mp4" && httpsURL(v?.url))
+    .map((v) => ({ url: httpsURL(v.url)!, bitrate: num(v.bitrate ?? v.bit_rate) }))
+    .sort((a, b) => b.bitrate - a.bitrate);
+  if (!mp4.length) return null;
+  const capped = mp4.find((v) => v.bitrate <= 2_500_000);
+  return (capped ?? mp4[mp4.length - 1]!).url;
+}
+
+function mediaList(t: J): J[] {
+  const lists = [
+    t?.extendedEntities?.media,
+    t?.extended_entities?.media,
+    t?.media,
+    t?.entities?.media,
+  ];
+  for (const l of lists) if (Array.isArray(l) && l.length) return l;
+  return [];
+}
+
+/** First video (not photo) in a tweet, from whichever media field the API filled. */
+export function extractVideo(t: J): Video["video"] | null {
+  for (const m of mediaList(t)) {
+    if (m?.type !== "video" && m?.type !== "animated_gif") continue;
+    const url = bestVariant(m?.video_info?.variants ?? m?.videoInfo?.variants ?? m?.variants ?? []);
+    if (!url) continue;
+    const ar = m?.video_info?.aspect_ratio;
+    const w =
+      num(m?.original_info?.width ?? m?.sizes?.large?.w ?? (Array.isArray(ar) ? ar[0] : 0)) || null;
+    const h =
+      num(m?.original_info?.height ?? m?.sizes?.large?.h ?? (Array.isArray(ar) ? ar[1] : 0)) ||
+      null;
+    return {
+      url,
+      poster: httpsURL(m?.media_url_https ?? m?.media_url ?? m?.thumbnail),
+      durationMs: num(m?.video_info?.duration_millis ?? m?.duration_millis) || null,
+      width: w,
+      height: h,
+    };
+  }
+  return null;
+}
+
+/** Strips the trailing t.co media link X appends to text. */
+export function cleanText(text: string): string {
+  return text.replace(/\s*https:\/\/t\.co\/\w+\s*$/g, "").trim();
+}
+
+/** A TwitterAPI.io tweet → Video, or null if it has no playable video. Retweets resolve to the original. */
+export function toVideo(raw: J, override?: Video["video"] | null): Video | null {
+  const t = raw?.retweeted_tweet ?? raw;
+  const id = str(t?.id);
+  if (!id || !/^\d+$/.test(id)) return null;
+  const video = extractVideo(t) ?? override ?? null;
+  if (!video) return null;
+  const createdAt = parseTwitterDate(t?.createdAt ?? t?.created_at);
+  if (!createdAt) return null;
+  const a = t?.author ?? {};
+  const handle = str(a.userName) ?? str(a.screen_name) ?? "";
+  return {
+    id,
+    url: httpsURL(t?.url) ?? `https://x.com/${handle || "i"}/status/${id}`,
+    text: cleanText(str(t?.text) ?? ""),
+    author: {
+      handle,
+      name: str(a.name) ?? handle,
+      avatar: httpsURL(a.profilePicture)?.replace("_normal.", "_bigger.") ?? null,
+      verified: a.isBlueVerified === true || !!str(a.verifiedType),
+    },
+    video,
+    stats: {
+      likes: num(t?.likeCount),
+      retweets: num(t?.retweetCount),
+      replies: num(t?.replyCount),
+      quotes: num(t?.quoteCount),
+      views: num(t?.viewCount),
+      bookmarks: num(t?.bookmarkCount),
+    },
+    lang: str(t?.lang),
+    sensitive: t?.possiblySensitive === true,
+    createdAt,
+    votes: 0,
+  };
+}
+
+/** Tweet id whose video must be looked up elsewhere (the search result carried no media fields). */
+export function tweetId(raw: J): string | null {
+  const id = str((raw?.retweeted_tweet ?? raw)?.id);
+  return id && /^\d+$/.test(id) ? id : null;
+}
+
+export function parseSearchPage(body: J): {
+  videos: Video[];
+  missing: J[];
+  nextCursor: string | null;
+} {
+  const tweets: J[] = Array.isArray(body?.tweets) ? body.tweets : [];
+  const seen = new Set<string>();
+  const videos: Video[] = [];
+  const missing: J[] = [];
+  for (const t of tweets) {
+    const id = tweetId(t);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const v = toVideo(t);
+    if (v) videos.push(v);
+    else missing.push(t);
+  }
+  const nextCursor = body?.has_next_page && str(body?.next_cursor) ? body.next_cursor : null;
+  return { videos, missing, nextCursor };
+}
+
+/** api.fxtwitter.com/status/<id> → video, used when TwitterAPI.io omits media. */
+export function fxVideo(body: J): Video["video"] | null {
+  const vids: J[] = body?.tweet?.media?.videos ?? [];
+  const v = vids.find((m) => m?.type === "video" || m?.type === "gif") ?? vids[0];
+  const url = httpsURL(v?.url);
+  if (!url) return null;
+  const dur = typeof v?.duration === "number" ? Math.round(v.duration * 1000) : 0;
+  return {
+    url,
+    poster: httpsURL(v?.thumbnail_url),
+    durationMs: dur || null,
+    width: num(v?.width) || null,
+    height: num(v?.height) || null,
+  };
+}
+
+/** Engagement score with time decay, so a fresh post with fast likes beats an old post with more. */
+export function trendScore(
+  v: Video,
+  nowMs: number,
+  w: Weights = DEFAULT_FEED.weights,
+  gravity = DEFAULT_FEED.gravity,
+): number {
+  const s = v.stats;
+  // By default an xvideo vote counts like 50 likes on X, so viewers can lift a video.
+  const engagement =
+    w.votes * (v.votes ?? 0) +
+    w.likes * s.likes +
+    w.retweets * s.retweets +
+    w.replies * s.replies +
+    w.quotes * s.quotes +
+    w.bookmarks * s.bookmarks +
+    w.views * s.views;
+  const hours = Math.max(0, (nowMs - Date.parse(v.createdAt)) / 3_600_000);
+  return engagement / Math.pow(hours + 2, gravity);
+}
+
+/** The video's media id from its MP4 URL: shared across every tweet that re-posts the same upload. */
+export function mediaId(url: string): string | null {
+  return /\/(?:amplify_video|ext_tw_video)\/(\d+)\//.exec(url)?.[1] ?? null;
+}
+
+/**
+ * Keeps the first of each video, in the order given. Two tweets are the same video when they carry the
+ * same media (X's MediaIdDeduplicationFilter), or when the file has the same length to the millisecond
+ * and the same shape (a re-upload of the same file; X uses visual clusters we don't have).
+ */
+export function dedupeVideos(videos: Video[]): Video[] {
+  const media = new Set<string>();
+  const files = new Map<number, number[]>();
+  const out: Video[] = [];
+  for (const v of videos) {
+    const m = mediaId(v.video.url);
+    if (m && media.has(m)) continue;
+    const d = v.video.durationMs;
+    const ar = v.video.width && v.video.height ? v.video.width / v.video.height : null;
+    // Very short clips collide by chance, so length only counts from 4 seconds.
+    if (d && d >= 4000 && ar) {
+      const seen = files.get(d) ?? [];
+      if (seen.some((x) => Math.abs(x - ar) / x < 0.02)) continue;
+      seen.push(ar);
+      files.set(d, seen);
+    }
+    if (m) media.add(m);
+    out.push(v);
+  }
+  return out;
+}
+
+export function hashtags(text: string): string[] {
+  return [
+    ...new Set(
+      [...text.matchAll(/#([\p{L}\p{N}_]{2,60})/gu)].map((m) => (m[1] ?? "").toLowerCase()),
+    ),
+  ];
+}
+
+/** X's listwise diversity discount: (1 - floor) · decay^n + floor for the nth earlier video of the same group. */
+export function discount(n: number, decay: number, floor: number): number {
+  return (1 - floor) * Math.pow(decay, n) + floor;
+}
+
+/** Most engaging first: picks which copy of a duplicate survives. */
+const engagement = (v: Video) =>
+  v.stats.likes + 2 * v.stats.retweets + v.stats.views / 200 + 50 * (v.votes ?? 0);
+
+export function sortVideos(
+  videos: Video[],
+  sort: Sort,
+  nowMs: number,
+  feed: FeedConfig = DEFAULT_FEED,
+): Video[] {
+  let out = videos.filter((v) => {
+    const sec = (v.video.durationMs ?? 0) / 1000;
+    if (feed.minDurationSec && v.video.durationMs && sec < feed.minDurationSec) return false;
+    if (feed.maxDurationSec && sec > feed.maxDurationSec) return false;
+    if (feed.blockedHandles.includes(v.author.handle.toLowerCase())) return false;
+    const text = v.text.toLowerCase();
+    return !feed.blockedWords.some((w) => text.includes(w));
+  });
+  if (feed.dedupe) out = dedupeVideos([...out].sort((a, b) => engagement(b) - engagement(a)));
+
+  switch (sort) {
+    case "likes":
+      out.sort((a, b) => b.stats.likes - a.stats.likes);
+      break;
+    case "views":
+      out.sort((a, b) => b.stats.views - a.stats.views);
+      break;
+    case "latest":
+      out.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+      break;
+    default: {
+      const base = new Map(
+        out.map((v) => [v.id, trendScore(v, nowMs, feed.weights, feed.gravity)]),
+      );
+      out.sort((a, b) => base.get(b.id)! - base.get(a.id)!);
+      // Walk the list best-first and discount repeats of an account or a hashtag, then re-rank.
+      const byAuthor = new Map<string, number>();
+      const byTag = new Map<string, number>();
+      const final = new Map<string, number>();
+      for (const v of out) {
+        const a = v.author.handle.toLowerCase();
+        const tags = hashtags(v.text);
+        const na = byAuthor.get(a) ?? 0;
+        const nt = Math.max(0, ...tags.map((t) => byTag.get(t) ?? 0));
+        final.set(
+          v.id,
+          base.get(v.id)! *
+            discount(na, feed.authorDecay, feed.authorFloor) *
+            discount(nt, feed.topicDecay, feed.topicFloor),
+        );
+        byAuthor.set(a, na + 1);
+        for (const t of tags) byTag.set(t, (byTag.get(t) ?? 0) + 1);
+      }
+      out.sort((a, b) => final.get(b.id)! - final.get(a.id)!);
+    }
+  }
+
+  if (feed.maxPerAuthor > 0) {
+    const count = new Map<string, number>();
+    out = out.filter((v) => {
+      const a = v.author.handle.toLowerCase();
+      const n = (count.get(a) ?? 0) + 1;
+      count.set(a, n);
+      return n <= feed.maxPerAuthor;
+    });
+  }
+  return out;
+}
+
+// ---- database row mapping (public.twitpic_videos) ----
+
+export type Row = {
+  tweet_id: string;
+  tweet_url: string;
+  text: string;
+  author_handle: string;
+  author_name: string;
+  author_avatar: string | null;
+  author_verified: boolean;
+  video_url: string;
+  poster_url: string | null;
+  duration_ms: number | null;
+  width: number | null;
+  height: number | null;
+  like_count: number;
+  retweet_count: number;
+  reply_count: number;
+  quote_count: number;
+  view_count: number;
+  bookmark_count: number;
+  lang: string | null;
+  /** Set to true by sensitive-only pulls; toRow leaves it out so other pulls never clear it. */
+  sensitive?: boolean;
+  tweeted_at: string;
+  updated_at?: string;
+  /** Maintained by twitpic_vote(); toRow never writes it, so refreshes don't reset votes. */
+  vote_count?: number;
+};
+
+export function toRow(v: Video): Row {
+  return {
+    tweet_id: v.id,
+    tweet_url: v.url,
+    text: v.text,
+    author_handle: v.author.handle,
+    author_name: v.author.name,
+    author_avatar: v.author.avatar,
+    author_verified: v.author.verified,
+    video_url: v.video.url,
+    poster_url: v.video.poster,
+    duration_ms: v.video.durationMs,
+    width: v.video.width,
+    height: v.video.height,
+    like_count: v.stats.likes,
+    retweet_count: v.stats.retweets,
+    reply_count: v.stats.replies,
+    quote_count: v.stats.quotes,
+    view_count: v.stats.views,
+    bookmark_count: v.stats.bookmarks,
+    lang: v.lang,
+    tweeted_at: v.createdAt,
+  };
+}
+
+export function fromRow(r: Row): Video {
+  return {
+    id: r.tweet_id,
+    url: r.tweet_url,
+    text: r.text,
+    author: {
+      handle: r.author_handle,
+      name: r.author_name,
+      avatar: r.author_avatar,
+      verified: r.author_verified,
+    },
+    video: {
+      url: r.video_url,
+      poster: r.poster_url,
+      durationMs: r.duration_ms,
+      width: r.width,
+      height: r.height,
+    },
+    stats: {
+      likes: Number(r.like_count),
+      retweets: Number(r.retweet_count),
+      replies: Number(r.reply_count),
+      quotes: Number(r.quote_count),
+      views: Number(r.view_count),
+      bookmarks: Number(r.bookmark_count),
+    },
+    lang: r.lang,
+    sensitive: r.sensitive === true,
+    createdAt: new Date(r.tweeted_at).toISOString(),
+    votes: Number(r.vote_count ?? 0),
+  };
+}
+
+/** Per-install voter id sent by the apps: a random UUID. */
+export function isVoterId(s: unknown): s is string {
+  return (
+    typeof s === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)
+  );
+}
+
+// ---- admin account (one account, password + PIN) ----
+
+/** Why a new password can't be used, or null if it's fine. */
+export function passwordProblem(p: unknown): string | null {
+  if (typeof p !== "string" || p.length < 10) return "Use a password of at least 10 characters.";
+  if (p.length > 200) return "That password is too long.";
+  return null;
+}
+
+/** Why a new PIN can't be used, or null if it's fine. */
+export function pinProblem(p: unknown): string | null {
+  if (typeof p !== "string" || !/^\d{4,8}$/.test(p)) return "The PIN must be 4 to 8 digits.";
+  return null;
+}
+
+const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+const unb64 = (s: string): Uint8Array<ArrayBuffer> =>
+  Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+async function pbkdf2(
+  secret: string,
+  salt: Uint8Array<ArrayBuffer>,
+  iterations: number,
+): Promise<Uint8Array> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations },
+    key,
+    256,
+  );
+  return new Uint8Array(bits);
+}
+
+/** Salted PBKDF2-SHA256 hash, stored as "pbkdf2$<iterations>$<salt>$<hash>". */
+export async function hashSecret(secret: string, iterations = 210_000): Promise<string> {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  return `pbkdf2$${iterations}$${b64(salt)}$${b64(await pbkdf2(secret, salt, iterations))}`;
+}
+
+export async function verifySecret(secret: string, stored: string): Promise<boolean> {
+  const [kind, iter, salt, hash] = stored.split("$");
+  if (kind !== "pbkdf2" || !iter || !salt || !hash) return false;
+  const got = await pbkdf2(secret, unb64(salt), Number(iter));
+  const want = unb64(hash);
+  if (got.length !== want.length) return false;
+  let diff = 0;
+  for (let i = 0; i < got.length; i++) diff |= got[i]! ^ want[i]!;
+  return diff === 0;
+}
+
+/** A random session token (sent to the browser) and the hash stored in the database. */
+export async function newSessionToken(): Promise<{ token: string; hash: string }> {
+  const token = b64(crypto.getRandomValues(new Uint8Array(32)))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+  return { token, hash: await tokenHash(token) };
+}
+
+export async function tokenHash(token: string): Promise<string> {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  return b64(new Uint8Array(d));
+}
+
+// ---------- personalization ("For you") ----------
+
+export const EVENT_KINDS = [
+  "view",
+  "watch",
+  "skip",
+  "like",
+  "unlike",
+  "share",
+  "open_x",
+  "search",
+] as const;
+export type EventKind = (typeof EVENT_KINDS)[number];
+export type TasteEvent = {
+  kind: EventKind;
+  id: string | null;
+  value: number | null;
+  q: string | null;
+};
+
+/** Validates up to 50 events from a client body; drops the malformed ones. */
+export function parseEvents(raw: unknown): TasteEvent[] {
+  if (!Array.isArray(raw)) return [];
+  const out: TasteEvent[] = [];
+  for (const e of raw.slice(0, 50)) {
+    if (!e || typeof e !== "object") continue;
+    const o = e as Record<string, unknown>;
+    const kind = o["kind"];
+    if (typeof kind !== "string" || !(EVENT_KINDS as readonly string[]).includes(kind)) continue;
+    const id = typeof o["id"] === "string" && /^\d{1,25}$/.test(o["id"]) ? o["id"] : null;
+    const q = typeof o["q"] === "string" ? o["q"].trim().slice(0, 100) : null;
+    const n = Number(o["value"]);
+    const value = Number.isFinite(n) ? Math.max(0, Math.min(n, 20)) : null;
+    if (kind === "search" ? !q : !id) continue;
+    out.push({ kind: kind as EventKind, id, value, q });
+  }
+  return out;
+}
+
+/**
+ * How much one event moves the taste weights of its video's features. A watch's value is the share
+ * of the video played (1 = once through, 2 = watched twice); a skip is leaving within 2 seconds.
+ */
+export function eventDelta(e: TasteEvent): number {
+  switch (e.kind) {
+    case "watch": {
+      const f = e.value ?? 0;
+      if (f >= 1.8) return 2; // rewatched
+      if (f >= 0.9) return 1; // completed
+      if (f >= 0.5) return 0.4;
+      return 0;
+    }
+    case "skip":
+      return -0.6;
+    case "like":
+      return 3;
+    case "unlike":
+      return -3;
+    case "share":
+      return 4;
+    case "open_x":
+      return 2;
+    case "search":
+      return 1.5;
+    default:
+      return 0;
+  }
+}
+
+const STOPWORDS = new Set(
+  (
+    "the and for that this with from have just what when your they them their there then than " +
+    "were will would about into over after before been being very more most some such only also " +
+    "here like what's it's i'm you're don't can't dont cant this that's these those which while " +
+    "where who whom whose why how all any each every both few other again once does doing did " +
+    "has had having our ours out off down because until against between through during above below " +
+    "same so too can could should might must shall get got make made know look see watch video " +
+    "videos https http amp via new one two now day today time year people thing things really"
+  ).split(" "),
+);
+
+/** Lower-case words of 4+ letters that aren't stopwords, links, mentions or hashtags. */
+export function keywords(text: string, max = 6): string[] {
+  const words = text
+    .toLowerCase()
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(/[@#][\p{L}\p{N}_]+/gu, " ")
+    .match(/[\p{L}][\p{L}\p{N}']{3,30}/gu);
+  const out: string[] = [];
+  for (const w of words ?? []) {
+    if (STOPWORDS.has(w) || out.includes(w)) continue;
+    out.push(w);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+/** A video's taste features: its author, hashtags and main keywords. */
+export function videoFeatures(v: Pick<Video, "text"> & { author: { handle: string } }): string[] {
+  const f = [`a:${v.author.handle.toLowerCase()}`];
+  for (const h of hashtags(v.text).slice(0, 6)) f.push(`h:${h}`);
+  for (const k of keywords(v.text)) f.push(`k:${k}`);
+  return f;
+}
+
+/** A search's features: its hashtags and keywords (a search for "@name" counts toward that author). */
+export function queryFeatures(q: string): string[] {
+  const f: string[] = [];
+  for (const m of q.matchAll(/@([A-Za-z0-9_]{1,15})/g)) f.push(`a:${(m[1] ?? "").toLowerCase()}`);
+  for (const h of hashtags(q)) f.push(`h:${h}`);
+  for (const k of keywords(q, 4)) f.push(`k:${k}`);
+  return f;
+}
+
+/** Sums event deltas per feature. */
+export function tasteDeltas(
+  events: TasteEvent[],
+  featuresOf: (id: string) => string[] | undefined,
+): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const e of events) {
+    const d = eventDelta(e);
+    if (!d) continue;
+    const fs = e.kind === "search" ? queryFeatures(e.q ?? "") : featuresOf(e.id ?? "");
+    for (const f of fs ?? []) {
+      // The author is the strongest signal; each hashtag or keyword counts for less.
+      const w = f.startsWith("a:") ? d : f.startsWith("h:") ? d * 0.6 : d * 0.35;
+      out.set(f, (out.get(f) ?? 0) + w);
+    }
+  }
+  return out;
+}
+
+export type ForYouOptions = {
+  nowMs: number;
+  limit: number;
+  /** Share of slots given to popular videos outside the viewer's taste. */
+  explore?: number;
+  /** At most this many videos by one author in a row. */
+  maxRun?: number;
+  random?: () => number;
+  weights?: Weights;
+  gravity?: number;
+};
+
+/** How well a video matches a taste: 1 is neutral, up to 3 for a strong match, down to 0.25. */
+export function matchScore(features: string[], taste: Map<string, number>): number {
+  let s = 0;
+  for (const f of features) s += taste.get(f) ?? 0;
+  return Math.max(0.25, 1 + 2 * Math.tanh(s / 6));
+}
+
+/**
+ * Ranks unseen videos by popularity × taste match × novelty, gives about one slot in five to popular
+ * videos the taste doesn't favour yet (so new interests can surface), and keeps any one author to
+ * `maxRun` videos in a row.
+ */
+export function rankForYou(
+  candidates: Video[],
+  taste: Map<string, number>,
+  o: ForYouOptions,
+): Video[] {
+  const random = o.random ?? Math.random;
+  const explore = o.explore ?? 0.2;
+  const maxRun = o.maxRun ?? 2;
+  const pops = candidates.map((v) => Math.log10(1 + trendScore(v, o.nowMs, o.weights, o.gravity)));
+  const top = Math.max(1e-9, ...pops);
+  const scored = candidates.map((v, i) => {
+    const pop = 0.15 + 0.85 * ((pops[i] ?? 0) / top);
+    const hours = Math.max(0, (o.nowMs - Date.parse(v.createdAt)) / 3_600_000);
+    const novelty = 0.5 + 0.5 * Math.exp(-hours / 72);
+    const match = matchScore(videoFeatures(v), taste);
+    return { v, pop, match, score: pop * match * novelty };
+  });
+  const main = [...scored].sort((a, b) => b.score - a.score);
+  // Exploration: popular videos with no positive taste match, in popularity order.
+  const discover = scored.filter((s) => s.match <= 1.05).sort((a, b) => b.pop - a.pop);
+  const used = new Set<string>();
+  const out: Video[] = [];
+  const runOk = (handle: string) => {
+    if (out.length < maxRun) return true;
+    return out.slice(-maxRun).some((v) => v.author.handle.toLowerCase() !== handle);
+  };
+  const take = (pool: typeof scored) => {
+    for (const s of pool) {
+      if (used.has(s.v.id) || !runOk(s.v.author.handle.toLowerCase())) continue;
+      used.add(s.v.id);
+      out.push(s.v);
+      return true;
+    }
+    return false;
+  };
+  while (out.length < Math.min(o.limit, candidates.length)) {
+    const exploring = taste.size > 0 && random() < explore;
+    if (take(exploring ? discover : main) || take(exploring ? main : discover)) continue;
+    // Only one author left: relax the run limit rather than stop short.
+    const rest = main.find((s) => !used.has(s.v.id));
+    if (!rest) break;
+    used.add(rest.v.id);
+    out.push(rest.v);
+  }
+  return out;
+}

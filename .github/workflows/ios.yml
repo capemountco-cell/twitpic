@@ -1,0 +1,79 @@
+name: iOS
+
+on:
+  push:
+    branches: ["**"]
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  pull_request:
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build, test and package (unsigned .ipa)
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.4.app || sudo xcode-select -s "$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1)"
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Unit tests (iOS Simulator)
+        run: |
+          DEVICE_ID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)["devices"]
+          runtimes = sorted([k for k in d if "iOS" in k], key=lambda k: [int(x) for x in k.split("iOS-")[1].split("-")])
+          for rt in reversed(runtimes):
+              phones = [x for x in d[rt] if x["name"].startswith("iPhone")]
+              if phones:
+                  print(phones[0]["udid"]); break
+          ')
+          echo "Simulator: $DEVICE_ID"
+          xcodebuild test \
+            -project twitpic.xcodeproj -scheme twitpic \
+            -destination "id=$DEVICE_ID" \
+            -derivedDataPath build/test \
+            CODE_SIGNING_ALLOWED=NO > build-test.log 2>&1 || { grep -E "error:|failed|XCTAssert" build-test.log | head -80; tail -150 build-test.log; exit 1; }
+          grep -E "Executed|TEST SUCCEEDED" build-test.log | tail -5
+
+      - name: Build Release for device (unsigned)
+        run: |
+          xcodebuild build \
+            -project twitpic.xcodeproj -scheme twitpic \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build/release \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" > build-release.log 2>&1 || { grep -E "error:" build-release.log | head -80; tail -150 build-release.log; exit 1; }
+          tail -3 build-release.log
+
+      - name: Package .ipa
+        run: |
+          APP=build/release/Build/Products/Release-iphoneos/twitpic.app
+          test -d "$APP"
+          rm -rf Payload && mkdir Payload && cp -R "$APP" Payload/
+          mkdir -p dist && zip -qry dist/twitpic.ipa Payload
+          ls -lh dist/twitpic.ipa
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: twitpic-ipa
+          path: ios/dist/twitpic.ipa
+          if-no-files-found: error
+          retention-days: 30

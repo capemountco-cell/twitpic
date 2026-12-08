@@ -1,0 +1,288 @@
+import AVFoundation
+import SwiftData
+import SwiftUI
+
+/// "For you": stored videos ranked for this install's taste, loaded in pages as the viewer swipes.
+@MainActor
+@Observable
+final class LiveFeedModel {
+    private(set) var videos: [Video] = []
+    private(set) var isLoading = false
+    private(set) var sourceOffline = false
+    private(set) var refreshedAt: Date?
+    private(set) var error: String?
+    /// Bumped when the list starts over, so the view scrolls back to the top.
+    private(set) var generation = 0
+    private var busy = false
+    private var exhausted = false
+    let api: APIClient
+
+    init(api: APIClient = .shared) { self.api = api }
+
+    /// Starts over with a fresh page (first load, pull to refresh, a paid refresh, a filter change).
+    func reload(filter: ContentFilter) async {
+        await load(filter: filter, reset: true)
+    }
+
+    /// Loads the next page once the viewer is five videos from the end.
+    func loadMoreIfNeeded(current id: String?, filter: ContentFilter) async {
+        guard !exhausted, let id, let i = videos.firstIndex(where: { $0.id == id }), i >= videos.count - 5 else { return }
+        await load(filter: filter, reset: false)
+    }
+
+    private func load(filter: ContentFilter, reset: Bool) async {
+        guard !busy else { return }
+        busy = true
+        isLoading = videos.isEmpty
+        defer { busy = false; isLoading = false }
+        do {
+            let page = try await api.forYou(limit: 20, exclude: reset ? [] : videos.map(\.id), filter: filter)
+            sourceOffline = page.error != nil
+            refreshedAt = page.refreshedAt
+            exhausted = page.videos.isEmpty
+            if reset {
+                videos = page.videos
+                generation += 1
+            } else {
+                videos = FeedMerge.merge(videos, page.videos).list
+            }
+            error = nil
+        } catch is CancellationError {
+        } catch {
+            if videos.isEmpty { self.error = error.localizedDescription }
+        }
+    }
+}
+
+struct LiveFeedView: View {
+    let isActive: Bool
+    @State private var model = LiveFeedModel()
+    @State private var current: String?
+    /// The "Sound on when opening a video" setting: off until the viewer taps for sound, which is remembered.
+    @AppStorage(Settings.soundOnOpenKey) private var soundOn = false
+    private var muted: Binding<Bool> { Binding(get: { !soundOn }, set: { soundOn = !$0 }) }
+    @AppStorage(Settings.showSensitiveKey) private var showSensitive = false
+    @AppStorage(Settings.sensitiveOnlyKey) private var sensitiveOnly = false
+    private var filter: ContentFilter { Settings.contentFilter(showSensitive: showSensitive, sensitiveOnly: sensitiveOnly) }
+    @Environment(\.modelContext) private var context
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Color.black.ignoresSafeArea()
+            if model.isLoading {
+                ProgressView().tint(.white).controlSize(.large).frame(maxHeight: .infinity)
+            } else if let error = model.error {
+                StatusView(title: "Couldn't load your feed", message: error, actionTitle: "Try again") {
+                    Task { await model.reload(filter: filter) }
+                }
+                .foregroundStyle(.white)
+            } else if model.videos.isEmpty {
+                StatusView(
+                    title: model.sourceOffline ? "The video source is offline" : "Nothing here yet",
+                    message: model.sourceOffline
+                        ? "Your feed fills in as soon as X is reachable again."
+                        : "New videos appear here as they take off.",
+                    systemImage: "sparkles",
+                    actionTitle: "Try again"
+                ) { Task { await model.reload(filter: filter) } }
+            } else {
+                feed
+            }
+            topBar
+        }
+        .preferredColorScheme(.dark)
+        .toolbarBackground(.black, for: .tabBar)
+        .toolbarBackground(.visible, for: .tabBar)
+        .task(id: filter.rawValue) {
+            await model.reload(filter: filter)
+        }
+        .onChange(of: current) { _, id in
+            if let v = model.videos.first(where: { $0.id == id }) {
+                Library.recordWatch(v, in: context)
+                APIClient.shared.recordView(v.id)
+            }
+            Task { await model.loadMoreIfNeeded(current: id, filter: filter) }
+        }
+        .onChange(of: model.generation) { _, _ in current = model.videos.first?.id }
+    }
+
+    private var feed: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.vertical) {
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(model.videos.enumerated()), id: \.element.id) { i, video in
+                        let active = isActive && video.id == (current ?? model.videos.first?.id)
+                        let currentIndex = model.videos.firstIndex { $0.id == (current ?? model.videos.first?.id) } ?? 0
+                        FeedCell(video: video, isActive: active, isNear: abs(i - currentIndex) <= 1, muted: muted)
+                            .containerRelativeFrame([.horizontal, .vertical])
+                            .id(video.id)
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: $current)
+            .scrollIndicators(.hidden)
+            .ignoresSafeArea(edges: .top)
+            .onChange(of: model.generation) { _, _ in
+                if let first = model.videos.first?.id { proxy.scrollTo(first, anchor: .top) }
+            }
+        }
+    }
+
+    private var topBar: some View {
+        ZStack {
+            BrandMark(dark: true)
+                .shadow(radius: 4)
+            HStack {
+                Button { soundOn.toggle() } label: {
+                    Image(systemName: soundOn ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                        .font(.system(size: 17))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(.black.opacity(0.35), in: Circle())
+                }
+                .accessibilityLabel(soundOn ? "Mute" : "Unmute")
+                Spacer()
+                PaidRefreshButton(range: .live, refreshedAt: model.refreshedAt, dark: true) {
+                    await model.reload(filter: filter)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+    }
+}
+
+private struct FeedCell: View {
+    let video: Video
+    let isActive: Bool
+    let isNear: Bool
+    @Binding var muted: Bool
+    @State private var looper: LoopingPlayer?
+    @State private var tracker: WatchTracker?
+    @State private var paused = false
+
+    var body: some View {
+        ZStack {
+            Color.black
+            if let looper {
+                PlayerLayerView(player: looper.player)
+                    .onTapGesture { togglePause() }
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityLabel(paused ? "Play" : "Pause")
+            } else {
+                AsyncImage(url: video.video.poster) { $0.resizable().scaledToFit() } placeholder: { Color.black }
+            }
+            if muted && isActive && looper != nil {
+                VStack {
+                    TapForSoundButton { muted = false }
+                        .padding(.top, 72)
+                    Spacer()
+                }
+            }
+            if paused && isActive {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 56))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .allowsHitTesting(false)
+            }
+            LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
+                .allowsHitTesting(false)
+            overlay
+        }
+        .onChange(of: isNear, initial: true) { _, near in
+            if near, looper == nil { looper = LoopingPlayer(url: video.video.url) }
+            if !near { looper?.pause(); looper = nil }
+        }
+        .onDisappear { tracker?.finish(); tracker = nil }
+        .onChange(of: isActive, initial: true) { _, active in syncPlayback(active) }
+        .onChange(of: looper == nil) { _, _ in syncPlayback(isActive) }
+        .onChange(of: muted, initial: true) { _, m in
+            if !m, isActive { AudioSession.useSound() }
+            looper?.player.isMuted = m
+        }
+    }
+
+    private func syncPlayback(_ active: Bool) {
+        guard let looper else { return }
+        looper.player.isMuted = muted
+        if active {
+            if !muted { AudioSession.useSound() }
+            paused = false
+            looper.play()
+            if tracker == nil { tracker = WatchTracker(video: video, player: looper.player) }
+        } else {
+            tracker?.finish()
+            tracker = nil
+            looper.pause()
+            looper.restart()
+        }
+    }
+
+    private func togglePause() {
+        guard let looper else { return }
+        if paused { looper.play() } else { looper.pause() }
+        paused.toggle()
+    }
+
+    private var overlay: some View {
+        HStack(alignment: .bottom, spacing: 12) {
+            VStack(alignment: .leading, spacing: 8) {
+                AuthorRow(video: video, dark: true)
+                if !video.text.isEmpty {
+                    Text(video.text).font(.system(size: 15)).lineLimit(3)
+                }
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            SideActions(video: video)
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 24)
+        .frame(maxHeight: .infinity, alignment: .bottom)
+    }
+}
+
+private struct SideActions: View {
+    let video: Video
+    @Environment(\.modelContext) private var context
+    @Environment(\.openURL) private var openURL
+    @Query private var liked: [SavedVideo]
+
+    init(video: Video) {
+        self.video = video
+        let id = video.id
+        _liked = Query(filter: #Predicate<SavedVideo> { $0.videoID == id })
+    }
+
+    var body: some View {
+        let isLiked = !liked.isEmpty
+        VStack(spacing: 16) {
+            Button {
+                Library.toggleLike(video, in: context)
+            } label: {
+                item(isLiked ? "heart.fill" : "heart", Format.compact(video.stats.likes), tint: isLiked ? Theme.like : .white)
+            }
+            .accessibilityLabel(isLiked ? "Unlike" : "Like")
+            ShareLink(item: Shortlink.url(for: video)) { item("square.and.arrow.up", "Share") }
+                .simultaneousGesture(TapGesture().onEnded { Taste.track(.share, video.id) })
+            Button {
+                Taste.track(.openX, video.id)
+                openURL(video.url)
+            } label: { item("arrow.up.right.square", "X") }
+                .accessibilityLabel("Open on X")
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func item(_ icon: String, _ text: String, tint: Color = .white) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.system(size: 22))
+                .foregroundStyle(tint)
+                .frame(width: 48, height: 48)
+                .background(.white.opacity(0.12), in: Circle())
+            Text(text).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+        }
+    }
+}
