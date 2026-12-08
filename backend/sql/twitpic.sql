@@ -288,3 +288,50 @@ create table if not exists public.twitpic_admin_sessions (
 );
 alter table public.twitpic_admin enable row level security;
 alter table public.twitpic_admin_sessions enable row level security;
+
+-- ---------- personalization ("For you"), migration twitpic_foryou ----------
+-- Engagement events per anonymous device id, and a taste profile of feature weights
+-- (a:<author handle>, h:<hashtag>, k:<keyword>) that halves every 7 days.
+create table if not exists public.twitpic_events (
+  id bigserial primary key,
+  device_id text not null,
+  tweet_id text,
+  kind text not null check (kind in ('view', 'watch', 'skip', 'like', 'unlike', 'share', 'open_x', 'search')),
+  value real,
+  created_at timestamptz not null default now()
+);
+create index if not exists twitpic_events_device on public.twitpic_events (device_id, created_at desc);
+alter table public.twitpic_events enable row level security;
+
+create table if not exists public.twitpic_taste (
+  device_id text not null,
+  feature text not null,
+  weight real not null,
+  updated_at timestamptz not null default now(),
+  primary key (device_id, feature)
+);
+alter table public.twitpic_taste enable row level security;
+
+-- Adds deltas to a device's features, decaying the stored weight first (7-day half-life).
+create or replace function public.twitpic_taste_add(p_device text, p_features text[], p_deltas real[])
+returns void language sql security definer set search_path = public as $$
+  insert into twitpic_taste (device_id, feature, weight, updated_at)
+  select p_device, f, greatest(-50, least(50, d)), now()
+  from unnest(p_features, p_deltas) as t(f, d)
+  on conflict (device_id, feature) do update set
+    weight = greatest(-50, least(50,
+      twitpic_taste.weight * power(0.5, extract(epoch from now() - twitpic_taste.updated_at) / 604800.0)
+      + excluded.weight)),
+    updated_at = now();
+$$;
+revoke all on function public.twitpic_taste_add(text, text[], real[]) from public, anon, authenticated;
+
+-- A device's strongest features, decayed to now.
+create or replace function public.twitpic_taste_of(p_device text)
+returns table (feature text, weight real) language sql stable security definer set search_path = public as $$
+  select feature, (weight * power(0.5, extract(epoch from now() - updated_at) / 604800.0))::real as w
+  from twitpic_taste where device_id = p_device
+  order by abs(weight * power(0.5, extract(epoch from now() - updated_at) / 604800.0)) desc
+  limit 300;
+$$;
+revoke all on function public.twitpic_taste_of(text) from public, anon, authenticated;

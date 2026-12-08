@@ -145,7 +145,7 @@ struct PlayerScreen: View {
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Color.black
-                .opacity(1 - progress * 0.85)
+                .opacity(1 - Double(progress) * 0.85)
                 .ignoresSafeArea()
 
             GeometryReader { geo in
@@ -177,7 +177,7 @@ struct PlayerScreen: View {
                 .padding(.trailing, 12)
                 .padding(.top, 4)
                 .accessibilityLabel("Close")
-                .opacity(1 - min(progress * 4, 1))
+                .opacity(1 - min(Double(progress) * 4, 1))
                 .transition(.opacity)
             }
         }

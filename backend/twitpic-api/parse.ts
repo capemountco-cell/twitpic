@@ -842,3 +842,207 @@ export async function tokenHash(token: string): Promise<string> {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
   return b64(new Uint8Array(d));
 }
+
+// ---------- personalization ("For you") ----------
+
+export const EVENT_KINDS = [
+  "view",
+  "watch",
+  "skip",
+  "like",
+  "unlike",
+  "share",
+  "open_x",
+  "search",
+] as const;
+export type EventKind = (typeof EVENT_KINDS)[number];
+export type TasteEvent = {
+  kind: EventKind;
+  id: string | null;
+  value: number | null;
+  q: string | null;
+};
+
+/** Validates up to 50 events from a client body; drops the malformed ones. */
+export function parseEvents(raw: unknown): TasteEvent[] {
+  if (!Array.isArray(raw)) return [];
+  const out: TasteEvent[] = [];
+  for (const e of raw.slice(0, 50)) {
+    if (!e || typeof e !== "object") continue;
+    const o = e as Record<string, unknown>;
+    const kind = o["kind"];
+    if (typeof kind !== "string" || !(EVENT_KINDS as readonly string[]).includes(kind)) continue;
+    const id = typeof o["id"] === "string" && /^\d{1,25}$/.test(o["id"]) ? o["id"] : null;
+    const q = typeof o["q"] === "string" ? o["q"].trim().slice(0, 100) : null;
+    const n = Number(o["value"]);
+    const value = Number.isFinite(n) ? Math.max(0, Math.min(n, 20)) : null;
+    if (kind === "search" ? !q : !id) continue;
+    out.push({ kind: kind as EventKind, id, value, q });
+  }
+  return out;
+}
+
+/**
+ * How much one event moves the taste weights of its video's features. A watch's value is the share
+ * of the video played (1 = once through, 2 = watched twice); a skip is leaving within 2 seconds.
+ */
+export function eventDelta(e: TasteEvent): number {
+  switch (e.kind) {
+    case "watch": {
+      const f = e.value ?? 0;
+      if (f >= 1.8) return 2; // rewatched
+      if (f >= 0.9) return 1; // completed
+      if (f >= 0.5) return 0.4;
+      return 0;
+    }
+    case "skip":
+      return -0.6;
+    case "like":
+      return 3;
+    case "unlike":
+      return -3;
+    case "share":
+      return 4;
+    case "open_x":
+      return 2;
+    case "search":
+      return 1.5;
+    default:
+      return 0;
+  }
+}
+
+const STOPWORDS = new Set(
+  (
+    "the and for that this with from have just what when your they them their there then than " +
+    "were will would about into over after before been being very more most some such only also " +
+    "here like what's it's i'm you're don't can't dont cant this that's these those which while " +
+    "where who whom whose why how all any each every both few other again once does doing did " +
+    "has had having our ours out off down because until against between through during above below " +
+    "same so too can could should might must shall get got make made know look see watch video " +
+    "videos https http amp via new one two now day today time year people thing things really"
+  ).split(" "),
+);
+
+/** Lower-case words of 4+ letters that aren't stopwords, links, mentions or hashtags. */
+export function keywords(text: string, max = 6): string[] {
+  const words = text
+    .toLowerCase()
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(/[@#][\p{L}\p{N}_]+/gu, " ")
+    .match(/[\p{L}][\p{L}\p{N}']{3,30}/gu);
+  const out: string[] = [];
+  for (const w of words ?? []) {
+    if (STOPWORDS.has(w) || out.includes(w)) continue;
+    out.push(w);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+/** A video's taste features: its author, hashtags and main keywords. */
+export function videoFeatures(v: Pick<Video, "text"> & { author: { handle: string } }): string[] {
+  const f = [`a:${v.author.handle.toLowerCase()}`];
+  for (const h of hashtags(v.text).slice(0, 6)) f.push(`h:${h}`);
+  for (const k of keywords(v.text)) f.push(`k:${k}`);
+  return f;
+}
+
+/** A search's features: its hashtags and keywords (a search for "@name" counts toward that author). */
+export function queryFeatures(q: string): string[] {
+  const f: string[] = [];
+  for (const m of q.matchAll(/@([A-Za-z0-9_]{1,15})/g)) f.push(`a:${(m[1] ?? "").toLowerCase()}`);
+  for (const h of hashtags(q)) f.push(`h:${h}`);
+  for (const k of keywords(q, 4)) f.push(`k:${k}`);
+  return f;
+}
+
+/** Sums event deltas per feature. */
+export function tasteDeltas(
+  events: TasteEvent[],
+  featuresOf: (id: string) => string[] | undefined,
+): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const e of events) {
+    const d = eventDelta(e);
+    if (!d) continue;
+    const fs = e.kind === "search" ? queryFeatures(e.q ?? "") : featuresOf(e.id ?? "");
+    for (const f of fs ?? []) {
+      // The author is the strongest signal; each hashtag or keyword counts for less.
+      const w = f.startsWith("a:") ? d : f.startsWith("h:") ? d * 0.6 : d * 0.35;
+      out.set(f, (out.get(f) ?? 0) + w);
+    }
+  }
+  return out;
+}
+
+export type ForYouOptions = {
+  nowMs: number;
+  limit: number;
+  /** Share of slots given to popular videos outside the viewer's taste. */
+  explore?: number;
+  /** At most this many videos by one author in a row. */
+  maxRun?: number;
+  random?: () => number;
+  weights?: Weights;
+  gravity?: number;
+};
+
+/** How well a video matches a taste: 1 is neutral, up to 3 for a strong match, down to 0.25. */
+export function matchScore(features: string[], taste: Map<string, number>): number {
+  let s = 0;
+  for (const f of features) s += taste.get(f) ?? 0;
+  return Math.max(0.25, 1 + 2 * Math.tanh(s / 6));
+}
+
+/**
+ * Ranks unseen videos by popularity × taste match × novelty, gives about one slot in five to popular
+ * videos the taste doesn't favour yet (so new interests can surface), and keeps any one author to
+ * `maxRun` videos in a row.
+ */
+export function rankForYou(
+  candidates: Video[],
+  taste: Map<string, number>,
+  o: ForYouOptions,
+): Video[] {
+  const random = o.random ?? Math.random;
+  const explore = o.explore ?? 0.2;
+  const maxRun = o.maxRun ?? 2;
+  const pops = candidates.map((v) => Math.log10(1 + trendScore(v, o.nowMs, o.weights, o.gravity)));
+  const top = Math.max(1e-9, ...pops);
+  const scored = candidates.map((v, i) => {
+    const pop = 0.15 + 0.85 * ((pops[i] ?? 0) / top);
+    const hours = Math.max(0, (o.nowMs - Date.parse(v.createdAt)) / 3_600_000);
+    const novelty = 0.5 + 0.5 * Math.exp(-hours / 72);
+    const match = matchScore(videoFeatures(v), taste);
+    return { v, pop, match, score: pop * match * novelty };
+  });
+  const main = [...scored].sort((a, b) => b.score - a.score);
+  // Exploration: popular videos with no positive taste match, in popularity order.
+  const discover = scored.filter((s) => s.match <= 1.05).sort((a, b) => b.pop - a.pop);
+  const used = new Set<string>();
+  const out: Video[] = [];
+  const runOk = (handle: string) => {
+    if (out.length < maxRun) return true;
+    return out.slice(-maxRun).some((v) => v.author.handle.toLowerCase() !== handle);
+  };
+  const take = (pool: typeof scored) => {
+    for (const s of pool) {
+      if (used.has(s.v.id) || !runOk(s.v.author.handle.toLowerCase())) continue;
+      used.add(s.v.id);
+      out.push(s.v);
+      return true;
+    }
+    return false;
+  };
+  while (out.length < Math.min(o.limit, candidates.length)) {
+    const exploring = taste.size > 0 && random() < explore;
+    if (take(exploring ? discover : main) || take(exploring ? main : discover)) continue;
+    // Only one author left: relax the run limit rather than stop short.
+    const rest = main.find((s) => !used.has(s.v.id));
+    if (!rest) break;
+    used.add(rest.v.id);
+    out.push(rest.v);
+  }
+  return out;
+}

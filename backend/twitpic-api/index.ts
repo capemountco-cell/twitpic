@@ -14,6 +14,9 @@
 //   POST ?action=claim     {"sessionId"}                        → {"balance", "added"}
 //   GET  ?action=checkout_done&session_id=…  (iOS return page: redirects to twitpic://coins?…)
 //   POST ?action=view      {"id"}   (counts one site view per device per video per day)
+//   POST ?action=events    {"events": [{"kind", "id"?, "value"?, "q"?}]}  (engagement → taste profile)
+//   GET  ?action=foryou&limit=30&safe=…&exclude=<ids>  (personalized ranking of stored videos)
+//   POST ?action=taste_reset                             (forgets this device's events and taste)
 //   Admin center: one account, password + PIN; the first visitor creates it.
 //   POST ?action=admin_status → {"exists"} · admin_setup / admin_login {"password","pin"} → {"token"}
 //   With header X-Admin-Token: admin_stats {"days"} · admin_limits {"limits"} · admin_refresh {"range"}
@@ -52,6 +55,10 @@ import {
   tokenHash,
   passwordProblem,
   pinProblem,
+  parseEvents,
+  tasteDeltas,
+  videoFeatures,
+  rankForYou,
   type Limits,
   type Range,
   type Safety,
@@ -761,6 +768,158 @@ async function view(req: Request): Promise<Response> {
   return json({ ok: true });
 }
 
+// ---------- personalization ("For you") ----------
+// Only stored videos are ranked: personalization never triggers extra TwitterAPI.io pulls.
+
+/** Records engagement events and moves the device's taste weights. */
+async function events(req: Request): Promise<Response> {
+  const device = deviceOf(req);
+  if (!device) return noDevice();
+  const list = parseEvents((await readBody(req))["events"]);
+  if (!list.length) return json({ ok: true, recorded: 0 });
+  await db("twitpic_events", {
+    method: "POST",
+    headers: { Prefer: "return=minimal" },
+    body: JSON.stringify(
+      list.map((e) => ({
+        device_id: device,
+        tweet_id: e.id,
+        kind: e.kind,
+        value: e.kind === "search" ? null : e.value,
+      })),
+    ),
+  });
+  const ids = [...new Set(list.filter((e) => e.id && e.kind !== "view").map((e) => e.id!))];
+  const feats = new Map<string, string[]>();
+  if (ids.length) {
+    const r = await db(
+      `twitpic_videos?select=tweet_id,text,author_handle&tweet_id=in.(${ids.map((i) => `"${i}"`).join(",")})`,
+    );
+    if (r.ok) {
+      for (const row of (await r.json()) as {
+        tweet_id: string;
+        text: string;
+        author_handle: string;
+      }[]) {
+        feats.set(
+          row.tweet_id,
+          videoFeatures({ text: row.text, author: { handle: row.author_handle } }),
+        );
+      }
+    }
+  }
+  const deltas = tasteDeltas(list, (id) => feats.get(id));
+  if (deltas.size) {
+    const r = await db("rpc/twitpic_taste_add", {
+      method: "POST",
+      body: JSON.stringify({
+        p_device: device,
+        p_features: [...deltas.keys()],
+        p_deltas: [...deltas.values()],
+      }),
+    });
+    if (!r.ok) console.error("taste_add", r.status, await r.text());
+  }
+  await markActive(device);
+  return json({ ok: true, recorded: list.length });
+}
+
+async function tasteOf(device: string): Promise<Map<string, number>> {
+  const r = await db("rpc/twitpic_taste_of", {
+    method: "POST",
+    body: JSON.stringify({ p_device: device }),
+  });
+  if (!r.ok) return new Map();
+  const rows = (await r.json()) as { feature: string; weight: number }[];
+  return new Map(rows.filter((x) => Math.abs(x.weight) > 0.05).map((x) => [x.feature, x.weight]));
+}
+
+async function seenBy(device: string): Promise<Set<string>> {
+  const since = new Date(Date.now() - 30 * 86400_000).toISOString();
+  const r = await db(
+    `twitpic_events?select=tweet_id&device_id=eq.${device}&kind=in.(view,watch,skip)` +
+      `&created_at=gte.${encodeURIComponent(since)}&order=created_at.desc&limit=3000`,
+  );
+  if (!r.ok) return new Set();
+  return new Set(
+    ((await r.json()) as { tweet_id: string | null }[]).flatMap((x) => x.tweet_id ?? []),
+  );
+}
+
+const FORYOU_DAYS = 14;
+
+/** The device's "For you" page: stored videos it hasn't watched, ranked by its taste. */
+async function forYou(req: Request, p: URLSearchParams): Promise<Response> {
+  const device = deviceOf(req);
+  if (!device) return noDevice();
+  const limit = Math.min(Math.max(Number(p.get("limit")) || 30, 1), 60);
+  const safety = parseSafety(p.get("safe"));
+  const exclude = new Set(
+    (p.get("exclude") ?? "")
+      .split(",")
+      .filter((i) => /^\d{1,25}$/.test(i))
+      .slice(0, 300),
+  );
+  const lim = await getLimits();
+  // Keep the live window pulling as the Live tab did (same schedule, same credit cap).
+  const cfg = { ...RANGES.live, ...lim.ranges.live };
+  const pulls = safety === "safe" ? [false] : safety === "only" ? [true] : [false, true];
+  const states = await Promise.all(pulls.map((s) => ensureFresh("live", s, cfg.refreshMin)));
+  const since = new Date(Date.now() - FORYOU_DAYS * 86400_000).toISOString();
+  const filter = [
+    `tweeted_at=gte.${encodeURIComponent(since)}`,
+    safety === "safe" ? "sensitive=eq.false" : safety === "only" ? "sensitive=eq.true" : "",
+  ]
+    .filter(Boolean)
+    .join("&");
+  const [rows, taste, seen] = await Promise.all([
+    loadRows(`select=*&${filter}&order=like_count.desc&limit=800`),
+    tasteOf(device),
+    seenBy(device),
+  ]);
+  // The admin's blocked words/handles, duration limits and de-duplication apply here too.
+  const pool = sortVideos(rows, "likes", Date.now(), { ...lim.feed, maxPerAuthor: 0 }).filter(
+    (v) => !exclude.has(v.id),
+  );
+  const opts = {
+    nowMs: Date.now(),
+    limit,
+    weights: lim.feed.weights,
+    gravity: lim.feed.gravity,
+  };
+  let videos = rankForYou(
+    pool.filter((v) => !seen.has(v.id)),
+    taste,
+    opts,
+  );
+  if (videos.length < limit) {
+    // Watched everything new: top up with already-seen videos, best matches first.
+    const again = rankForYou(
+      pool.filter((v) => seen.has(v.id)),
+      taste,
+      { ...opts, limit: limit - videos.length, explore: 0 },
+    );
+    videos = [...videos, ...again];
+  }
+  return json({
+    videos,
+    personalized: taste.size > 0,
+    refreshedAt: lastRefresh(states[0] ?? null),
+    error:
+      !videos.length && states[0]?.error ? "The live video source is unavailable right now." : null,
+  });
+}
+
+async function tasteReset(req: Request): Promise<Response> {
+  const device = deviceOf(req);
+  if (!device) return noDevice();
+  await Promise.all([
+    db(`twitpic_taste?device_id=eq.${device}`, { method: "DELETE" }),
+    db(`twitpic_events?device_id=eq.${device}`, { method: "DELETE" }),
+  ]);
+  return json({ ok: true });
+}
+
 // ---------- admin center ----------
 
 type AdminRow = {
@@ -1036,6 +1195,10 @@ Deno.serve(async (req) => {
           return await claimCoins(req);
         case "view":
           return await view(req);
+        case "events":
+          return await events(req);
+        case "taste_reset":
+          return await tasteReset(req);
         case "admin_status":
         case "admin_setup":
         case "admin_login":
@@ -1062,6 +1225,8 @@ Deno.serve(async (req) => {
         return await feed(p);
       case "wallet":
         return await wallet(req);
+      case "foryou":
+        return await forYou(req, p);
       case "checkout_done":
         return checkoutDone(p);
       case "search":
