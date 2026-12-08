@@ -65,10 +65,9 @@ struct VideoTile: View {
                     Library.toggleLike(video, in: context)
                 } label: {
                     Image(systemName: isLiked ? "heart.fill" : "heart")
-                        .font(.system(size: 18, weight: .semibold))
+                        .font(.system(size: 21, weight: .semibold))
                         .foregroundStyle(isLiked ? Theme.like : .white)
-                        .frame(width: 36, height: 36)
-                        .background(Self.glass, in: Circle())
+                        .shadow(color: .black.opacity(0.55), radius: 2, y: 1)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                         .padding(2)

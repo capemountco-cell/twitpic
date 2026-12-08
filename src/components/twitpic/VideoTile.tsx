@@ -73,12 +73,10 @@ export function VideoTile({
         onClick={toggle}
         className="absolute bottom-0.5 right-0.5 grid size-11 place-items-center"
       >
-        <span className={`grid size-9 place-items-center rounded-full ${glass}`}>
-          <Heart
-            className={`size-[18px] ${liked ? "fill-like text-like" : "text-white"}`}
-            strokeWidth={2.25}
-          />
-        </span>
+        <Heart
+          className={`size-[22px] drop-shadow-[0_1px_2px_rgba(0,0,0,0.55)] ${liked ? "fill-like text-like" : "text-white"}`}
+          strokeWidth={2.25}
+        />
       </button>
     </div>
   );
