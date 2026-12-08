@@ -181,7 +181,17 @@ private struct PreviewsPausedKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct BottomBarHeightKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
 extension EnvironmentValues {
+    /// Height of the root's bottom bar (search field and tabs), drawn over every tab.
+    var bottomBarHeight: CGFloat {
+        get { self[BottomBarHeightKey.self] }
+        set { self[BottomBarHeightKey.self] = newValue }
+    }
+
     /// Set while something covers a grid (a player), so its preview stops.
     var previewsPaused: Bool {
         get { self[PreviewsPausedKey.self] }

@@ -63,6 +63,7 @@ struct RankingView: View {
     @State private var player: PlayerTarget?
     /// True while this tab is hidden behind another one.
     @Environment(\.previewsPaused) private var tabHidden
+    @Environment(\.bottomBarHeight) private var barHeight
     @State private var showSettings = false
     @AppStorage(Settings.showSensitiveKey) private var showSensitive = false
     @AppStorage(Settings.sensitiveOnlyKey) private var sensitiveOnly = false
@@ -77,6 +78,7 @@ struct RankingView: View {
                     content.padding(16)
                 }
             }
+            .contentMargins(.bottom, barHeight)
             .refreshable { await model.load(filter: filter, force: true) }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

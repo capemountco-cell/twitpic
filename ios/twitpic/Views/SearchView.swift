@@ -17,6 +17,7 @@ struct SearchView: View {
     @State private var player: PlayerTarget?
     /// True while this tab is hidden behind another one.
     @Environment(\.previewsPaused) private var tabHidden
+    @Environment(\.bottomBarHeight) private var barHeight
     /// Results already paid for this session, so going back to a search doesn't cost again.
     @State private var cache: [String: [Video]] = [:]
     private let coins = CoinStore.shared
@@ -50,6 +51,7 @@ struct SearchView: View {
                 }
                 .padding(16)
             }
+            .contentMargins(.bottom, barHeight)
             .toolbar {
                 ToolbarItem(placement: .principal) { BrandMark() }
                 ToolbarItem(placement: .topBarTrailing) { CoinBadge() }
