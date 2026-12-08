@@ -10,7 +10,7 @@ export function shareURL(v: Video): string {
   return tinyURL(v);
 }
 
-/** Every Share button opens the share sheet with the video's tiny link. */
+/** Every Share button opens the system share sheet with the video's tiny link. */
 export function shareVideo(v: Video) {
   openShare(v);
 }
