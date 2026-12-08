@@ -1,8 +1,8 @@
-import { Play, Star, ThumbsUp, VolumeX } from "lucide-react";
+import { Heart, Play } from "lucide-react";
 import { useRef } from "react";
 import { toast } from "sonner";
 import { vote } from "@/lib/twitpic/api";
-import { setVoted, toggleSaved, updateLibrary, useLibrary, voterId } from "@/lib/twitpic/library";
+import { setVoted, updateLibrary, useLibrary, voterId } from "@/lib/twitpic/library";
 import { usePreviewActive } from "@/lib/twitpic/preview";
 import { useSettings } from "@/lib/twitpic/settings";
 import type { Video } from "@/lib/twitpic/types";
@@ -32,7 +32,7 @@ export function useVote(video: Video) {
 
 const glass = "bg-[rgba(70,70,70,0.55)] text-white backdrop-blur-[2px]";
 
-/** Ranking card: tall 9:16 thumbnail, "No.N" pill, X badge, Save pill and thumbs-up. */
+/** Ranking card: tall 9:16 thumbnail, a small "No.N" pill and a heart to like it. */
 export function VideoTile({
   video,
   rank,
@@ -42,7 +42,6 @@ export function VideoTile({
   rank?: number | undefined;
   onOpen: () => void;
 }) {
-  const saved = useLibrary().saved.some((e) => e.video.id === video.id);
   const { voted, toggle } = useVote(video);
   const box = useRef<HTMLDivElement>(null);
   const { autoplayPreviews } = useSettings();
@@ -78,56 +77,25 @@ export function VideoTile({
 
       {rank !== undefined && (
         <span
-          className={`pointer-events-none absolute left-1 top-1 flex h-8 items-center rounded-full px-3 text-[15px] tabular-nums sm:left-1.5 sm:top-1.5 ${glass}`}
+          className={`pointer-events-none absolute left-1 top-1 flex h-[18px] items-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums sm:left-1.5 sm:top-1.5 ${glass}`}
         >
           No.{rank}
         </span>
       )}
 
-      {previewing && (
-        <span
-          className={`pointer-events-none absolute left-1 flex h-6 items-center gap-1 rounded-full bg-black/60 px-2 text-[12px] font-semibold text-white sm:left-1.5 ${
-            rank !== undefined ? "top-11 sm:top-11.5" : "top-1 sm:top-1.5"
-          }`}
-        >
-          <VolumeX className="size-3.5" aria-hidden />
-          Muted
-        </span>
-      )}
-
-      <a
-        href={video.url}
-        target="_blank"
-        rel="noreferrer"
-        aria-label="Open on X"
-        className="absolute right-1 top-1 grid size-9 place-items-center rounded-md bg-black text-white sm:right-1.5 sm:top-1.5"
-      >
-        <XLogo className="size-[22px]" />
-      </a>
-
-      <button
-        type="button"
-        aria-pressed={saved}
-        onClick={() => {
-          updateLibrary((l) => toggleSaved(l, video));
-          toast(saved ? "Removed from Saved" : "Saved");
-        }}
-        className={`absolute bottom-1 left-1 flex h-11 items-center gap-1.5 rounded-full pl-4 pr-3.5 text-[16px] sm:bottom-1.5 sm:left-1.5 ${glass}`}
-      >
-        Save
-        <Star className={`size-5 ${saved ? "fill-gold text-gold" : "fill-white text-white"}`} />
-      </button>
-
       <button
         type="button"
         aria-pressed={voted}
-        aria-label={voted ? "Remove thumbs up" : "Thumbs up"}
+        aria-label={voted ? "Unlike" : "Like"}
         onClick={toggle}
-        className={`absolute bottom-1 right-1 grid size-11 place-items-center rounded-[3px] transition-colors sm:bottom-1.5 sm:right-1.5 ${
-          voted ? "bg-[#3e7c80] text-white" : "bg-[#d6dee1] text-[#3e7c80]"
-        }`}
+        className="absolute bottom-0.5 right-0.5 grid size-11 place-items-center"
       >
-        <ThumbsUp className="size-6 fill-current" strokeWidth={1.5} />
+        <span className={`grid size-9 place-items-center rounded-full ${glass}`}>
+          <Heart
+            className={`size-[18px] ${voted ? "fill-like text-like" : "text-white"}`}
+            strokeWidth={2.25}
+          />
+        </span>
       </button>
     </div>
   );

@@ -2,7 +2,7 @@ import Combine
 import SwiftData
 import SwiftUI
 
-/// Ranking card, as on the reference site: tall 9:16 thumbnail, "No.N" pill, X badge, Save pill and thumbs-up.
+/// Ranking card: tall 9:16 thumbnail, a small "No.N" pill and a heart to like it.
 struct VideoTile: View {
     let video: Video
     var rank: Int?
@@ -11,8 +11,6 @@ struct VideoTile: View {
     var onOpen: () -> Void = {}
 
     @Environment(\.modelContext) private var context
-    @Environment(\.openURL) private var openURL
-    @Query private var saved: [SavedVideo]
     @Query private var voted: [VotedVideo]
 
     init(video: Video, rank: Int? = nil, previewing: Bool = false, onOpen: @escaping () -> Void = {}) {
@@ -21,16 +19,12 @@ struct VideoTile: View {
         self.previewing = previewing
         self.onOpen = onOpen
         let id = video.id
-        _saved = Query(filter: #Predicate<SavedVideo> { $0.videoID == id })
         _voted = Query(filter: #Predicate<VotedVideo> { $0.videoID == id })
     }
 
     static let glass = Color(white: 0.27).opacity(0.6)
-    static let voteTeal = Color(red: 62 / 255, green: 124 / 255, blue: 128 / 255)
-    static let voteBackground = Color(red: 214 / 255, green: 222 / 255, blue: 225 / 255)
 
     var body: some View {
-        let isSaved = !saved.isEmpty
         let isVoted = !voted.isEmpty
         Color(.secondarySystemBackground)
             .aspectRatio(9.0 / 16.0, contentMode: .fit)
@@ -54,73 +48,33 @@ struct VideoTile: View {
             .accessibilityAddTraits(.isButton)
             .accessibilityAction(.default, onOpen)
             .overlay(alignment: .topLeading) {
-                VStack(alignment: .leading, spacing: 6) {
-                    if let rank {
-                        Text("No.\(rank)")
-                            .font(.system(size: 15).monospacedDigit())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .frame(height: 32)
-                            .background(Self.glass, in: Capsule())
-                    }
-                    if previewing {
-                        Label("Muted", systemImage: "speaker.slash.fill")
-                            .labelStyle(TightLabel())
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 8)
-                            .frame(height: 24)
-                            .background(.black.opacity(0.6), in: Capsule())
-                            .transition(.opacity)
-                    }
-                }
-                .padding(5)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            }
-            .overlay(alignment: .topTrailing) {
-                Button { openURL(video.url) } label: {
-                    XLogo()
-                        .frame(width: 20, height: 20)
+                if let rank {
+                    Text("No.\(rank)")
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
                         .foregroundStyle(.white)
-                        .frame(width: 34, height: 34)
-                        .background(.black, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .padding(.horizontal, 6)
+                        .frame(height: 18)
+                        .background(Self.glass, in: Capsule())
                         .padding(5)
-                        .contentShape(Rectangle())
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
-                .accessibilityLabel("Open on X")
-            }
-            .overlay(alignment: .bottomLeading) {
-                Button {
-                    Library.toggleSave(video, in: context)
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                } label: {
-                    HStack(spacing: 6) {
-                        Text("Save")
-                        Image(systemName: "star.fill").foregroundStyle(isSaved ? Theme.gold : .white)
-                    }
-                    .font(.system(size: 16))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
-                    .frame(height: 44)
-                    .background(Self.glass, in: Capsule())
-                    .padding(5)
-                }
-                .accessibilityLabel(isSaved ? "Saved" : "Save")
-                .accessibilityAddTraits(isSaved ? .isSelected : [])
             }
             .overlay(alignment: .bottomTrailing) {
                 Button {
                     Library.toggleVote(video.id, currentlyVoted: isVoted, in: context)
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 } label: {
-                    Image(systemName: "hand.thumbsup.fill")
-                        .font(.system(size: 22))
-                        .foregroundStyle(isVoted ? .white : Self.voteTeal)
+                    Image(systemName: isVoted ? "heart.fill" : "heart")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(isVoted ? Theme.like : .white)
+                        .frame(width: 36, height: 36)
+                        .background(Self.glass, in: Circle())
                         .frame(width: 44, height: 44)
-                        .background(isVoted ? Self.voteTeal : Self.voteBackground, in: RoundedRectangle(cornerRadius: 3))
-                        .padding(5)
+                        .contentShape(Rectangle())
+                        .padding(2)
                 }
-                .accessibilityLabel(isVoted ? "Remove thumbs up" : "Thumbs up")
+                .accessibilityLabel(isVoted ? "Unlike" : "Like")
                 .accessibilityAddTraits(isVoted ? .isSelected : [])
             }
             .buttonStyle(.plain)

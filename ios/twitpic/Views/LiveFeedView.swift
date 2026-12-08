@@ -270,9 +270,9 @@ private struct SideActions: View {
             Button {
                 Library.toggleVote(video.id, currentlyVoted: isVoted, in: context)
             } label: {
-                item("hand.thumbsup.fill", isVoted ? "Voted" : Format.compact(video.stats.likes), tint: isVoted ? VideoTile.voteTeal : .white)
+                item(isVoted ? "heart.fill" : "heart", isVoted ? "Liked" : Format.compact(video.stats.likes), tint: isVoted ? Theme.like : .white)
             }
-            .accessibilityLabel(isVoted ? "Remove thumbs up" : "Thumbs up")
+            .accessibilityLabel(isVoted ? "Unlike" : "Like")
             Button {
                 Library.toggleSave(video, in: context)
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
