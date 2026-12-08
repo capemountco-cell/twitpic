@@ -13,7 +13,6 @@ import { useEffect, type ReactNode } from "react";
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { Toaster } from "@/components/ui/sonner";
-import { ShareSheet } from "@/components/twitpic/ShareSheet";
 
 function NotFoundComponent() {
   return (
@@ -126,7 +125,6 @@ function RootComponent() {
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <Outlet />
-      <ShareSheet />
       <Toaster position="bottom-center" theme="dark" />
     </QueryClientProvider>
   );
