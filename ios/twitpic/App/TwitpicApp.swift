@@ -60,9 +60,9 @@ struct RootView: View {
 
     /// The search field sits on top; the three tabs, icons only, sit under it.
     private var bottomBar: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 14) {
             HStack(spacing: 10) {
-                HStack(spacing: 8) {
+                HStack(spacing: 12) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.primary)
@@ -82,9 +82,9 @@ struct RootView: View {
                         .accessibilityLabel("Clear search")
                     }
                 }
-                .padding(.horizontal, 16)
-                .frame(height: 48)
-                .background(Color(.systemBackground), in: Capsule())
+                .padding(.horizontal, 18)
+                .frame(height: 50)
+                .background(Color(.secondarySystemBackground), in: Capsule())
                 .overlay(Capsule().strokeBorder(fieldFocused ? Theme.accent : Color(.separator)))
                 .contentShape(Capsule())
                 .onTapGesture { fieldFocused = true }
@@ -94,8 +94,8 @@ struct RootView: View {
                         Image(systemName: "xmark")
                             .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(.primary)
-                            .frame(width: 48, height: 48)
-                            .background(Color(.systemBackground), in: Circle())
+                            .frame(width: 50, height: 50)
+                            .background(Color(.secondarySystemBackground), in: Circle())
                             .overlay(Circle().strokeBorder(Color(.separator)))
                     }
                     .accessibilityLabel("Close search")
@@ -103,7 +103,7 @@ struct RootView: View {
                 }
             }
             if !searching {
-                HStack(spacing: 0) {
+                HStack(spacing: 8) {
                     tabButton(.ranking, icon: "flame", label: "Top")
                     tabButton(.live, icon: "sparkles", label: "For you")
                     tabButton(.like, icon: "heart", label: "Like")
@@ -111,9 +111,9 @@ struct RootView: View {
                 .transition(.opacity)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 10)
-        .padding(.bottom, 4)
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 8)
         .background(.bar)
         .overlay(alignment: .top) { Divider() }
         .environment(\.colorScheme, tab == .live && !searching ? .dark : colorScheme)
@@ -124,13 +124,17 @@ struct RootView: View {
         return Button {
             tab = t
         } label: {
-            Image(systemName: on ? icon + ".fill" : icon)
-                .font(.system(size: 22, weight: .medium))
-                .foregroundStyle(on ? Theme.accent : Color.secondary)
-                .frame(width: 64, height: 44)
-                .background(on ? Theme.accent.opacity(0.14) : .clear, in: Capsule())
-                .frame(maxWidth: .infinity)
-                .contentShape(Rectangle())
+            VStack(spacing: 5) {
+                Image(systemName: on ? icon + ".fill" : icon)
+                    .font(.system(size: 22, weight: .medium))
+                    .frame(width: 60, height: 32)
+                    .background(on ? Theme.accent.opacity(0.2) : .clear, in: Capsule())
+                Text(label)
+                    .font(.system(size: 12, weight: on ? .bold : .semibold))
+            }
+            .foregroundStyle(on ? Theme.accent : Color.secondary)
+            .frame(maxWidth: .infinity, minHeight: 60)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)

@@ -274,7 +274,7 @@ function FeedItem({
       )}
       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/80 to-transparent" />
 
-      <div className="absolute bottom-[calc(8.5rem+env(safe-area-inset-bottom))] right-3 flex flex-col gap-4 md:bottom-8">
+      <div className="absolute bottom-[calc(10rem+env(safe-area-inset-bottom))] right-3 flex flex-col gap-4 md:bottom-8">
         <button
           type="button"
           className={side}
@@ -307,7 +307,7 @@ function FeedItem({
         </a>
       </div>
 
-      <div className="absolute bottom-[calc(8.5rem+env(safe-area-inset-bottom))] left-4 right-20 space-y-2 md:bottom-8">
+      <div className="absolute bottom-[calc(10rem+env(safe-area-inset-bottom))] left-4 right-20 space-y-2 md:bottom-8">
         <AuthorRow video={video} dark />
         {video.text && (
           <p className="line-clamp-3 text-[15px] leading-snug drop-shadow">{video.text}</p>

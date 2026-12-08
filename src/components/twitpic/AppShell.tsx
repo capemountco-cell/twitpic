@@ -45,7 +45,7 @@ export function AppShell({ children, bare = false }: { children: ReactNode; bare
           </div>
         </header>
       )}
-      <main className={bare ? "" : "pb-40 md:pb-10"}>{children}</main>
+      <main className={bare ? "" : "pb-48 md:pb-10"}>{children}</main>
       <CoinsDialog />
       <MobileBar dark={bare} />
     </div>
@@ -58,7 +58,7 @@ function MobileBar({ dark }: { dark: boolean }) {
   const [text, setText] = useState("");
   return (
     <div
-      className={`fixed inset-x-0 bottom-0 z-40 space-y-2 border-t px-3.5 pt-2.5 pb-[max(0.25rem,env(safe-area-inset-bottom))] md:hidden ${
+      className={`fixed inset-x-0 bottom-0 z-40 space-y-3.5 border-t px-4 pt-3.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:hidden ${
         dark ? "border-white/10 bg-black/90 text-white" : "bg-background/95 backdrop-blur"
       }`}
     >
@@ -71,7 +71,7 @@ function MobileBar({ dark }: { dark: boolean }) {
           (document.activeElement as HTMLElement | null)?.blur();
           void navigate({ to: "/search", search: { q, go: 1 } });
         }}
-        className={`flex h-12 items-center gap-2 rounded-full border px-4 focus-within:ring-2 focus-within:ring-primary ${
+        className={`flex h-[50px] items-center gap-3 rounded-full border px-[18px] focus-within:ring-2 focus-within:ring-primary ${
           dark ? "border-white/15 bg-white/10" : "bg-secondary"
         }`}
       >
@@ -88,21 +88,23 @@ function MobileBar({ dark }: { dark: boolean }) {
           }`}
         />
       </form>
-      <nav aria-label="Tabs" className="grid grid-cols-3">
+      <nav aria-label="Tabs" className="grid grid-cols-3 gap-2">
         {TABS.map(({ to, label, icon: Icon }) => (
           <Link
             key={to}
             to={to}
-            aria-label={label}
             activeOptions={{ exact: to === "/" }}
-            className={`group flex min-h-11 items-center justify-center ${
+            className={`group flex min-h-[60px] flex-col items-center justify-center gap-[5px] rounded-2xl ${
               dark
                 ? "text-white/60 data-[status=active]:text-white"
                 : "text-muted-foreground data-[status=active]:text-primary"
             }`}
           >
-            <span className="grid h-11 w-16 place-items-center rounded-full group-data-[status=active]:bg-primary/15">
+            <span className="grid h-8 w-[60px] place-items-center rounded-full group-data-[status=active]:bg-primary/20">
               <Icon className="size-6 group-data-[status=active]:fill-current" />
+            </span>
+            <span className="text-[12px] font-semibold group-data-[status=active]:font-bold">
+              {label}
             </span>
           </Link>
         ))}
