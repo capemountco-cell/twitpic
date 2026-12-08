@@ -1,20 +1,18 @@
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
   Eye,
   Heart,
   MessageCircle,
-  Pause,
   Play,
   Repeat2,
-  RotateCcw,
-  RotateCw,
+  Share,
   Volume2,
   VolumeX,
-  X,
 } from "lucide-react";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { compact, timeAgo } from "@/lib/twitpic/format";
 import { recordView } from "@/lib/twitpic/api";
 import { addHistory, updateLibrary } from "@/lib/twitpic/library";
@@ -23,7 +21,7 @@ import { startPlayback, updateSettings } from "@/lib/twitpic/settings";
 import { track, useWatchTracking } from "@/lib/twitpic/taste";
 import type { Video } from "@/lib/twitpic/types";
 import { Verified } from "./icons";
-import { useLike, VideoActions } from "./VideoActions";
+import { shareVideo, useLike } from "./VideoActions";
 
 export function AuthorRow({ video, dark = false }: { video: Video; dark?: boolean }) {
   return (
@@ -127,19 +125,17 @@ type Props = { videos: Video[]; index: number | null; onIndex: (i: number | null
 export function PlayerDialog({ videos, index, onIndex }: Props) {
   const video = index !== null ? videos[index] : undefined;
   const ref = useRef<HTMLVideoElement>(null);
-  // Videos play with nothing on top; a tap on the video shows the controls, the post and its buttons.
-  const [chrome, setChrome] = useState(false);
   const playback = usePlayback(ref, video?.id ?? "");
   useWatchTracking(ref, video?.id ?? "", !!video);
   const [expanded, setExpanded] = useState(false);
   const [rate, setRate] = useState(1);
+  const swipe = useRef<number | null>(null);
 
   useEffect(() => {
     if (video) {
       updateLibrary((l) => addHistory(l, video));
       recordView(video.id);
     }
-    setChrome(false);
     setExpanded(false);
   }, [video]);
 
@@ -173,8 +169,6 @@ export function PlayerDialog({ videos, index, onIndex }: Props) {
   if (!video || index === null) return null;
   const navBtn =
     "grid size-11 place-items-center rounded-full bg-white/10 text-white transition hover:bg-white/20 disabled:opacity-30";
-  const roundBtn =
-    "pointer-events-auto grid size-11 place-items-center rounded-full bg-black/45 text-white backdrop-blur";
 
   const el = () => ref.current;
   const togglePlay = () => {
@@ -183,11 +177,6 @@ export function PlayerDialog({ videos, index, onIndex }: Props) {
     if (v.paused) v.play().catch(() => {});
     else v.pause();
   };
-  const skip = (s: number) => {
-    const v = el();
-    if (!v) return;
-    v.currentTime = Math.min(Math.max(v.currentTime + s, 0), Math.max((v.duration || 0) - 0.5, 0));
-  };
   const toggleSound = () => {
     const v = el();
     if (!v) return;
@@ -195,7 +184,6 @@ export function PlayerDialog({ videos, index, onIndex }: Props) {
     updateSettings({ soundOnOpen: !v.muted });
     v.play().catch(() => {});
   };
-  const fade = `transition-opacity duration-200 ${chrome ? "opacity-100" : "pointer-events-none opacity-0"}`;
 
   return (
     <div
@@ -231,8 +219,20 @@ export function PlayerDialog({ videos, index, onIndex }: Props) {
       </button>
 
       <div
-        className="relative h-dvh w-full max-w-[520px] overflow-hidden bg-black text-white sm:h-[min(90dvh,900px)] sm:rounded-2xl"
+        className="relative h-dvh w-full max-w-[520px] touch-pan-x overflow-hidden bg-black text-white sm:h-[min(90dvh,900px)] sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
+        onTouchStart={(e) => {
+          swipe.current = e.touches[0]?.clientY ?? null;
+        }}
+        onTouchEnd={(e) => {
+          const start = swipe.current;
+          swipe.current = null;
+          const end = e.changedTouches[0]?.clientY;
+          if (start === null || end === undefined) return;
+          const dy = end - start;
+          if (dy < -60 && index < videos.length - 1) onIndex(index + 1);
+          else if (dy > 60 && index > 0) onIndex(index - 1);
+        }}
       >
         <video
           key={video.id}
@@ -246,149 +246,146 @@ export function PlayerDialog({ videos, index, onIndex }: Props) {
         <TapLayer
           key={`tap-${video.id}`}
           video={video}
-          label={chrome ? "Hide details" : "Show details and controls"}
-          onTap={() => setChrome((c) => !c)}
+          label={playback.playing ? "Pause" : "Play"}
+          onTap={togglePlay}
         />
 
-        <div
-          aria-hidden="true"
-          className={`pointer-events-none absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-black/55 to-transparent ${fade}`}
-        />
-        <div
-          aria-hidden="true"
-          className={`pointer-events-none absolute inset-x-0 bottom-0 h-[420px] bg-gradient-to-t from-black/90 to-transparent ${fade}`}
-        />
-
-        <div
-          className={`pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between p-3 pt-[max(0.75rem,env(safe-area-inset-top))] ${fade}`}
-          inert={!chrome}
-        >
-          <button
-            type="button"
-            aria-label={playback.muted ? "Unmute" : "Mute"}
-            className={roundBtn}
-            onClick={toggleSound}
+        {!playback.playing && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute left-1/2 top-1/2 grid size-20 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-black/40"
           >
-            {playback.muted ? <VolumeX className="size-5" /> : <Volume2 className="size-5" />}
-          </button>
+            <Play className="size-9 translate-x-0.5 fill-white text-white" />
+          </div>
+        )}
+
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/50 to-transparent"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-80 bg-gradient-to-t from-black/75 to-transparent"
+        />
+
+        <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between px-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
           <button
             type="button"
             aria-label="Close"
-            className={roundBtn}
+            className="pointer-events-auto grid size-11 place-items-center"
             onClick={() => onIndex(null)}
           >
-            <X className="size-6" />
+            <ChevronDown className="size-7 drop-shadow" />
           </button>
-        </div>
-
-        <div
-          className={`pointer-events-none absolute inset-x-0 top-1/2 flex -translate-y-1/2 items-center justify-center gap-12 ${fade}`}
-          inert={!chrome}
-        >
-          <button
-            type="button"
-            aria-label="Back 10 seconds"
-            className="pointer-events-auto grid size-14 place-items-center"
-            onClick={() => skip(-10)}
-          >
-            <RotateCcw className="size-8" />
-          </button>
-          <button
-            type="button"
-            aria-label={playback.playing ? "Pause" : "Play"}
-            className="pointer-events-auto grid size-[72px] place-items-center rounded-full bg-black/40"
-            onClick={togglePlay}
-          >
-            {playback.playing ? (
-              <Pause className="size-9 fill-current" />
-            ) : (
-              <Play className="size-9 translate-x-0.5 fill-current" />
-            )}
-          </button>
-          <button
-            type="button"
-            aria-label="Forward 10 seconds"
-            className="pointer-events-auto grid size-14 place-items-center"
-            onClick={() => skip(10)}
-          >
-            <RotateCw className="size-8" />
-          </button>
-        </div>
-
-        <div
-          className={`absolute inset-x-0 bottom-0 space-y-3 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] ${fade}`}
-          inert={!chrome}
-        >
-          <div className="flex items-center gap-3 text-[13px] font-medium tabular-nums text-white/85">
-            <span className="min-w-9">{clock(playback.time)}</span>
-            <input
-              type="range"
-              aria-label="Playback position"
-              min={0}
-              max={playback.duration || 0}
-              step={0.1}
-              value={Math.min(playback.time, playback.duration || 0)}
-              onChange={(e) => {
-                const v = el();
-                if (v) v.currentTime = Number(e.target.value);
-              }}
-              className="h-1 flex-1 cursor-pointer accent-white"
-            />
-            <span className="min-w-10 text-right">-{clock(playback.duration - playback.time)}</span>
+          <div className="flex items-center gap-1">
             <button
               type="button"
               aria-label={`Playback speed ${rate}x`}
-              className="grid h-8 min-w-11 place-items-center rounded-full bg-white/15 px-2 text-[13px] font-bold"
+              className="pointer-events-auto grid h-11 min-w-11 place-items-center text-[15px] font-bold drop-shadow"
               onClick={() => setRate((r) => SPEEDS[(SPEEDS.indexOf(r) + 1) % SPEEDS.length]!)}
             >
               {rate}x
             </button>
-          </div>
-          <div className="flex items-center justify-between gap-3">
-            <AuthorRow video={video} dark />
-            <a
-              href={video.url}
-              onClick={() => track({ kind: "open_x", id: video.id })}
-              target="_blank"
-              rel="noreferrer"
-              aria-label="Open on X"
-              className="grid size-11 shrink-0 place-items-center rounded-full bg-white/15"
+            <button
+              type="button"
+              aria-label={playback.muted ? "Unmute" : "Mute"}
+              className="pointer-events-auto grid size-11 place-items-center"
+              onClick={toggleSound}
             >
-              <ExternalLink className="size-5" />
-            </a>
+              {playback.muted ? (
+                <VolumeX className="size-6 drop-shadow" />
+              ) : (
+                <Volume2 className="size-6 drop-shadow" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        <SideRail video={video} />
+
+        <div className="pointer-events-none absolute bottom-[calc(2.5rem+env(safe-area-inset-bottom))] left-4 right-[84px] space-y-1.5">
+          <div className="flex items-center gap-1.5 text-[16px] font-bold drop-shadow">
+            <span className="truncate">{video.author.name}</span>
+            {video.author.verified && <Verified />}
+            <span className="shrink-0 font-normal text-white/75">· {timeAgo(video.createdAt)}</span>
           </div>
           {video.text && (
             <button
               type="button"
               aria-expanded={expanded}
               onClick={() => setExpanded((e) => !e)}
-              className={`block w-full whitespace-pre-line text-left text-[15px] leading-snug ${expanded ? "max-h-48 overflow-y-auto" : "line-clamp-2"}`}
+              className={`pointer-events-auto block w-full whitespace-pre-line text-left text-[15px] leading-snug drop-shadow ${expanded ? "max-h-48 overflow-y-auto" : "line-clamp-2"}`}
             >
               {video.text}
             </button>
           )}
           <p className="text-[13px] tabular-nums text-white/70">{statsLine(video)}</p>
-          <VideoActions video={video} dark onX={false} />
-          <div className="flex justify-between sm:hidden">
-            <button
-              type="button"
-              className="min-h-11 px-2 text-[14px] font-semibold text-white disabled:opacity-30"
-              disabled={index === 0}
-              onClick={() => onIndex(index - 1)}
-            >
-              ‹ Previous
-            </button>
-            <button
-              type="button"
-              className="min-h-11 px-2 text-[14px] font-semibold text-white disabled:opacity-30"
-              disabled={index >= videos.length - 1}
-              onClick={() => onIndex(index + 1)}
-            >
-              Next ›
-            </button>
-          </div>
+        </div>
+
+        <div className="absolute inset-x-0 bottom-[env(safe-area-inset-bottom)] flex h-10 items-center gap-2.5 px-4 text-[12px] tabular-nums">
+          {!playback.playing && <span>{clock(playback.time)}</span>}
+          <input
+            type="range"
+            aria-label="Playback position"
+            min={0}
+            max={playback.duration || 0}
+            step={0.1}
+            value={Math.min(playback.time, playback.duration || 0)}
+            onChange={(e) => {
+              const v = el();
+              if (v) v.currentTime = Number(e.target.value);
+            }}
+            style={
+              {
+                "--p": `${playback.duration ? (playback.time / playback.duration) * 100 : 0}%`,
+              } as CSSProperties
+            }
+            className={`seek h-4 flex-1 cursor-pointer ${playback.playing ? "" : "seek-paused"}`}
+          />
+          {!playback.playing && <span>{clock(playback.duration)}</span>}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** TikTok-style column on the right: like (with count), share, open on X. */
+function SideRail({ video }: { video: Video }) {
+  const { liked, toggle } = useLike(video);
+  const item =
+    "pointer-events-auto flex w-14 flex-col items-center gap-0.5 text-[13px] font-bold drop-shadow";
+  return (
+    <div className="pointer-events-none absolute bottom-[calc(7rem+env(safe-area-inset-bottom))] right-2 flex flex-col items-center gap-[18px]">
+      <button
+        type="button"
+        aria-label={liked ? "Unlike" : "Like"}
+        aria-pressed={liked}
+        className={item}
+        onClick={() => void toggle()}
+      >
+        <Heart className={`size-[34px] ${liked ? "fill-like text-like" : ""}`} strokeWidth={1.8} />
+        {compact(video.stats.likes + (liked ? 1 : 0))}
+      </button>
+      <button
+        type="button"
+        aria-label="Share"
+        className={item}
+        onClick={() => void shareVideo(video)}
+      >
+        <Share className="size-8" strokeWidth={1.8} />
+        Share
+      </button>
+      <a
+        href={video.url}
+        target="_blank"
+        rel="noreferrer"
+        aria-label="Open on X"
+        onClick={() => track({ kind: "open_x", id: video.id })}
+        className={item}
+      >
+        <ExternalLink className="size-[30px]" strokeWidth={1.8} />
+        On X
+      </a>
     </div>
   );
 }

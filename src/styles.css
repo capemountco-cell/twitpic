@@ -196,3 +196,42 @@
     transform: translate(-50%, -60%) scale(1.05);
   }
 }
+
+/* Player seek bar: a thin line while playing, a fatter one with a thumb while paused. */
+input[type="range"].seek {
+  appearance: none;
+  background: transparent;
+}
+input[type="range"].seek::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 3px;
+  background: linear-gradient(to right, #fff var(--p, 0%), rgb(255 255 255 / 0.3) var(--p, 0%));
+}
+input[type="range"].seek::-moz-range-track {
+  height: 3px;
+  border-radius: 3px;
+  background: linear-gradient(to right, #fff var(--p, 0%), rgb(255 255 255 / 0.3) var(--p, 0%));
+}
+input[type="range"].seek::-webkit-slider-thumb {
+  appearance: none;
+  width: 0;
+  height: 0;
+}
+input[type="range"].seek::-moz-range-thumb {
+  width: 0;
+  height: 0;
+  border: 0;
+}
+input[type="range"].seek-paused::-webkit-slider-thumb {
+  width: 12px;
+  height: 12px;
+  margin-top: -4.5px;
+  border-radius: 50%;
+  background: #fff;
+}
+input[type="range"].seek-paused::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+}
