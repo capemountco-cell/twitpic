@@ -97,23 +97,38 @@ struct VideoActionsRow: View {
     }
 }
 
-/// Full-screen player for a list (ranking, search, library): swipe sideways between videos.
-/// Videos play edge to edge with nothing on top; one tap shows the controls, the post and its buttons.
+/// Full-screen player for a list (ranking, search, library): swipe sideways between videos,
+/// pull down to close. Videos play edge to edge with nothing on top; one tap shows the controls,
+/// the post and its buttons.
 struct PlayerScreen: View {
     let videos: [Video]
     @State private var index: Int
     @State private var showChrome = false
+    /// How far the viewer has pulled the player down (and a little sideways).
+    @State private var pull: CGSize = .zero
+    /// Decided at the start of each drag: true for a downward pull, false for anything else.
+    @State private var pulling: Bool?
+    @State private var pastThreshold = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
+
+    private static let closeDistance: CGFloat = 120
+    private static let closeProjection: CGFloat = 420
 
     init(videos: [Video], startIndex: Int) {
         self.videos = videos
         _index = State(initialValue: startIndex)
     }
 
+    /// 0 at rest, 1 when pulled a long way down.
+    private var progress: CGFloat { min(max(pull.height / 500, 0), 1) }
+
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            Color.black.ignoresSafeArea()
+            Color.black
+                .opacity(1 - progress * 0.85)
+                .ignoresSafeArea()
+
             GeometryReader { geo in
                 let insets = geo.safeAreaInsets
                 TabView(selection: $index) {
@@ -125,6 +140,12 @@ struct PlayerScreen: View {
                 .tabViewStyle(.page(indexDisplayMode: .never))
                 .ignoresSafeArea()
             }
+            .mask {
+                RoundedRectangle(cornerRadius: min(progress * 240, 36), style: .continuous)
+                    .ignoresSafeArea()
+            }
+            .scaleEffect(1 - progress * 0.18)
+            .offset(pull)
 
             if showChrome {
                 Button { dismiss() } label: {
@@ -137,17 +158,59 @@ struct PlayerScreen: View {
                 .padding(.trailing, 12)
                 .padding(.top, 4)
                 .accessibilityLabel("Close")
+                .opacity(1 - min(progress * 4, 1))
                 .transition(.opacity)
             }
         }
+        .presentationBackground(.clear)
         .preferredColorScheme(.dark)
-        .statusBarHidden(!showChrome)
+        .statusBarHidden(!showChrome && pull == .zero)
+        .simultaneousGesture(pullToClose)
         .onChange(of: index, initial: true) { _, i in
             showChrome = false
             if videos.indices.contains(i) {
                 Library.recordWatch(videos[i], in: context)
                 APIClient.shared.recordView(videos[i].id)
             }
+        }
+    }
+
+    private var pullToClose: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { value in
+                let t = value.translation
+                if pulling == nil { pulling = t.height > 0 && abs(t.height) > abs(t.width) }
+                guard pulling == true else { return }
+                // Follows the finger downward; upward and sideways movement is damped like a rubber band.
+                pull = CGSize(width: t.width * 0.4, height: t.height > 0 ? t.height : t.height / 6)
+                let past = t.height > Self.closeDistance
+                if past != pastThreshold {
+                    pastThreshold = past
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                }
+            }
+            .onEnded { value in
+                defer { pulling = nil; pastThreshold = false }
+                guard pulling == true else { return }
+                let projected = value.predictedEndTranslation.height
+                if value.translation.height > Self.closeDistance || projected > Self.closeProjection {
+                    close(velocity: value.velocity.height)
+                } else {
+                    withAnimation(.spring(response: 0.38, dampingFraction: 0.68)) { pull = .zero }
+                }
+            }
+    }
+
+    /// Lets the player fly off the bottom at the speed it was thrown, then removes it without a second animation.
+    private func close(velocity: CGFloat) {
+        let remaining = max(1000 - pull.height, 200)
+        let duration = min(max(Double(remaining / max(velocity, 1)), 0.18), 0.32)
+        withAnimation(.easeOut(duration: duration)) {
+            pull = CGSize(width: pull.width, height: 1000)
+        } completion: {
+            var t = Transaction()
+            t.disablesAnimations = true
+            withTransaction(t) { dismiss() }
         }
     }
 }
