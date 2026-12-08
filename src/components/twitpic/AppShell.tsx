@@ -12,13 +12,23 @@ const TABS = [
 
 const DESKTOP_NAV = [...TABS, { to: "/search", label: "Search", icon: Search }] as const;
 
-export function AppShell({ children, bare = false }: { children: ReactNode; bare?: boolean }) {
+export function AppShell({
+  children,
+  bare = false,
+  headerLeft,
+}: {
+  children: ReactNode;
+  bare?: boolean;
+  /** A control for the header's left side on phones (desktop shows it by the coins instead). */
+  headerLeft?: ReactNode;
+}) {
   useCheckoutReturn();
   return (
     <div className="min-h-dvh bg-background font-sans text-foreground">
       {!bare && (
         <header className="sticky top-0 z-30 border-b bg-background/90 backdrop-blur">
           <div className="mx-auto grid h-14 max-w-6xl grid-cols-[1fr_auto_1fr] items-center px-4">
+            {headerLeft && <div className="flex items-center md:hidden">{headerLeft}</div>}
             <nav className="hidden items-center gap-1 md:flex">
               {DESKTOP_NAV.map(({ to, label, icon: Icon }) => (
                 <Link
@@ -39,7 +49,8 @@ export function AppShell({ children, bare = false }: { children: ReactNode; bare
             >
               <Logo />
             </Link>
-            <div className="col-start-3 flex justify-end">
+            <div className="col-start-3 flex items-center justify-end gap-1">
+              {headerLeft && <div className="hidden md:flex">{headerLeft}</div>}
               <CoinButton />
             </div>
           </div>

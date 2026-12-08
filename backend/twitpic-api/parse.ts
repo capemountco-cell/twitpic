@@ -107,6 +107,8 @@ export type FeedConfig = {
   topicFloor: number;
   /** Most videos one account can have in a ranking (0 = no limit). */
   maxPerAuthor: number;
+  /** Most videos one hashtag can have in a ranking, so one event's fan clips can't fill it (0 = no limit). */
+  maxPerTopic: number;
   /** Hide videos shorter / longer than this many seconds (0 = no limit). */
   minDurationSec: number;
   maxDurationSec: number;
@@ -132,6 +134,7 @@ export const DEFAULT_FEED: FeedConfig = {
   topicDecay: 0.7,
   topicFloor: 0.2,
   maxPerAuthor: 3,
+  maxPerTopic: 3,
   minDurationSec: 0,
   maxDurationSec: 0,
   blockedWords: [],
@@ -210,6 +213,7 @@ export function parseFeed(raw: unknown): FeedConfig {
     topicDecay: dec(r["topicDecay"], d.topicDecay, 0, 1),
     topicFloor: floor("topicFloor"),
     maxPerAuthor: int(r["maxPerAuthor"], d.maxPerAuthor, 0, 100),
+    maxPerTopic: int(r["maxPerTopic"], d.maxPerTopic, 0, 100),
     minDurationSec: int(r["minDurationSec"], d.minDurationSec, 0, 36_000),
     maxDurationSec: int(r["maxDurationSec"], d.maxDurationSec, 0, 36_000),
     blockedWords: words(r["blockedWords"], (x) => BLOCKED_WORD.test(x), 30),
@@ -675,6 +679,37 @@ export function sortVideos(
       count.set(a, n);
       return n <= feed.maxPerAuthor;
     });
+  }
+  if (feed.maxPerTopic > 0) {
+    const count = new Map<string, number>();
+    out = out.filter((v) => {
+      const tags = hashtags(v.text);
+      if (tags.some((t) => (count.get(t) ?? 0) >= feed.maxPerTopic)) return false;
+      for (const t of tags) count.set(t, (count.get(t) ?? 0) + 1);
+      return true;
+    });
+  }
+  return out;
+}
+
+/**
+ * Merges X's default Top results with its sensitive-only Top results for the same query, taking turns,
+ * so "show everything" sees what X shows a viewer with sensitive media on. X's default search hides
+ * posts it marks sensitive, so one query alone never returns them. The list whose first video has more
+ * engagement goes first; a video in both appears once.
+ */
+export function interleave(a: Video[], b: Video[]): Video[] {
+  const first = (b[0] ? engagement(b[0]) : -1) > (a[0] ? engagement(a[0]) : -1) ? [b, a] : [a, b];
+  const out: Video[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    for (const list of first) {
+      const v = list[i];
+      if (v && !seen.has(v.id)) {
+        seen.add(v.id);
+        out.push(v);
+      }
+    }
   }
   return out;
 }

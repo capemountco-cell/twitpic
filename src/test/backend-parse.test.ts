@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   hashSecret,
+  interleave,
   verifySecret,
   newSessionToken,
   tokenHash,
@@ -379,7 +380,7 @@ describe("admin account", () => {
     it("spreads accounts and hashtags out like X's diversity discount", () => {
       expect(discount(0, 0.5, 0.25)).toBe(1);
       expect(discount(1, 0.5, 0.25)).toBe(0.625);
-      const feed = { ...DEFAULT_FEED, maxPerAuthor: 0 };
+      const feed = { ...DEFAULT_FEED, maxPerAuthor: 0, maxPerTopic: 0 };
       const a1 = vid("1", { handle: "fan", likes: 3000 });
       const a2 = vid("2", { handle: "fan", likes: 2900 });
       const b = vid("3", { handle: "other", likes: 2000 });
@@ -398,6 +399,29 @@ describe("admin account", () => {
       ]);
       const capped = sortVideos([a1, a2, b], "likes", now, { ...DEFAULT_FEED, maxPerAuthor: 1 });
       expect(capped.map((v) => v.id)).toEqual(["1", "3"]);
+    });
+
+    it("caps how many videos one hashtag gets in a ranking", () => {
+      const clips = ["1", "2", "3", "4", "5"].map((id, i) =>
+        vid(id, { handle: `fan${id}`, text: `clip ${id} #JeoLee`, likes: 5000 - i * 100 }),
+      );
+      const other = vid("9", { handle: "news", text: "news", likes: 100 });
+      const feed = { ...ALL, maxPerTopic: 3 };
+      expect(sortVideos([...clips, other], "likes", now, feed).map((v) => v.id)).toEqual([
+        "1",
+        "2",
+        "3",
+        "9",
+      ]);
+      expect(parseFeed({ maxPerTopic: 500 }).maxPerTopic).toBe(100);
+      expect(parseFeed({}).maxPerTopic).toBe(3);
+    });
+
+    it("merges X's default and sensitive search results, taking turns", () => {
+      const a = [vid("1", { likes: 10 }), vid("2", { likes: 5 })];
+      const b = [vid("3", { likes: 900 }), vid("1", { likes: 10 }), vid("4", { likes: 1 })];
+      expect(interleave(a, b).map((v) => v.id)).toEqual(["3", "1", "2", "4"]);
+      expect(interleave(a, []).map((v) => v.id)).toEqual(["1", "2"]);
     });
 
     it("filters blocked words, accounts and lengths, and keeps them out of searches", () => {
@@ -466,4 +490,5 @@ const ALL = {
   authorDecay: 1,
   topicDecay: 1,
   maxPerAuthor: 0,
+  maxPerTopic: 0,
 };

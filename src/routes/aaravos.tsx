@@ -1015,6 +1015,12 @@ function LimitsForm({
               help="In any one ranking. 0 = no limit."
             />
             <NumberField
+              label="Max videos per hashtag"
+              value={form.feed.maxPerTopic}
+              onChange={(n) => setFeed("maxPerTopic", n)}
+              help="Stops one event's fan clips filling a ranking. 0 = no limit."
+            />
+            <NumberField
               label="Shortest video"
               value={form.feed.minDurationSec}
               onChange={(n) => setFeed("minDurationSec", n)}

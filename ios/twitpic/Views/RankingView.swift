@@ -80,8 +80,13 @@ struct RankingView: View {
             .refreshable { await model.load(filter: filter, force: true) }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { showSettings = true } label: { Image(systemName: "gearshape") }
-                        .accessibilityLabel("Settings")
+                    HStack(spacing: 4) {
+                        Button { showSettings = true } label: { Image(systemName: "gearshape") }
+                            .accessibilityLabel("Settings")
+                        PaidRefreshButton(range: model.range, refreshedAt: model.refreshedAt, iconOnly: true) {
+                            await model.load(filter: filter, force: true)
+                        }
+                    }
                 }
                 ToolbarItem(placement: .principal) { BrandMark() }
                 ToolbarItem(placement: .topBarTrailing) { CoinBadge() }
@@ -106,37 +111,32 @@ struct RankingView: View {
         }
     }
 
-    /// The time range, then when it was last updated (tap to refresh for coins) and the sort menu.
+    /// The time range and the sort menu on one line (the paid refresh lives in the toolbar).
     private var header: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        HStack(spacing: 12) {
             Picker("Time range", selection: $model.range) {
                 ForEach(TimeRange.allCases) { Text($0.label).tag($0) }
             }
             .pickerStyle(.segmented)
             .controlSize(.large)
-            HStack(spacing: 12) {
-                PaidRefreshButton(range: model.range, refreshedAt: model.refreshedAt) {
-                    await model.load(filter: filter, force: true)
+            Menu {
+                Picker("Sort by", selection: $model.sort) {
+                    ForEach(SortOrder.menuCases) { Text($0.label).tag($0) }
                 }
-                Spacer(minLength: 0)
-                Menu {
-                    Picker("Sort by", selection: $model.sort) {
-                        ForEach(SortOrder.menuCases) { Text($0.label).tag($0) }
-                    }
-                    Toggle(isOn: $tallOnly) { Label("Tall videos only", systemImage: "rectangle.portrait") }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: tallOnly ? "rectangle.portrait.fill" : "line.3.horizontal.decrease")
-                        Text(model.sort.label)
-                        Image(systemName: "chevron.down").font(.system(size: 12, weight: .bold))
-                    }
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(.primary)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                Toggle(isOn: $tallOnly) { Label("Tall videos only", systemImage: "rectangle.portrait") }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: tallOnly ? "rectangle.portrait.fill" : "line.3.horizontal.decrease")
+                    Text(model.sort.label)
+                    Image(systemName: "chevron.down").font(.system(size: 12, weight: .bold))
                 }
-                .accessibilityLabel("Sort by \(model.sort.label)\(tallOnly ? ", tall videos only" : "")")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(.primary)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
+            .fixedSize()
+            .accessibilityLabel("Sort by \(model.sort.label)\(tallOnly ? ", tall videos only" : "")")
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
