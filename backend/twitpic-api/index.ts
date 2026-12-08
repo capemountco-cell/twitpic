@@ -64,6 +64,9 @@ import {
   type Safety,
   type Row,
   type Video,
+  coinUsage,
+  type CoinUsage,
+  type LedgerRow,
 } from "./parse.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
@@ -483,7 +486,26 @@ async function wallet(req: Request): Promise<Response> {
     packs: lim.packs,
     refreshCooldownMin: lim.refreshCooldownMin,
     payments: !!STRIPE_KEY,
+    freeSearchesPerDay: lim.freeSearchesPerDay,
+    usage: await usageOf(device),
   });
+}
+
+/** This device's last 7 days of coin spending, for the Coins sheet. */
+async function usageOf(device: string): Promise<CoinUsage> {
+  const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
+  const d = encodeURIComponent(device);
+  const [recent, topUp] = await Promise.all([
+    db(
+      `twitpic_coin_ledger?device_id=eq.${d}&created_at=gte.${since}&select=delta,reason,created_at&order=created_at.desc&limit=2000`,
+    ),
+    db(
+      `twitpic_coin_ledger?device_id=eq.${d}&delta=gt.0&or=(reason.like.purchase*,reason.eq.admin%20grant)&select=delta&order=created_at.desc&limit=1`,
+    ),
+  ]);
+  const rows = recent.ok ? ((await recent.json()) as LedgerRow[]) : [];
+  const last = topUp.ok ? Number(((await topUp.json()) as { delta: number }[])[0]?.delta ?? 0) : 0;
+  return coinUsage(rows, Date.now(), last);
 }
 
 async function readBody(req: Request): Promise<Record<string, unknown>> {

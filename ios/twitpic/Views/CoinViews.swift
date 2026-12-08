@@ -39,85 +39,71 @@ struct CoinBadge: View {
     }
 }
 
-/// Balance, prices and Stripe checkout.
+/// The coin ring: balance against the last top-up.
+struct CoinRing: View {
+    let value: Int
+    let max: Int
+    var body: some View {
+        let f = max > 0 ? min(1, Double(value) / Double(max)) : 0
+        ZStack {
+            Circle().stroke(Color(.tertiarySystemFill), lineWidth: 11)
+            Circle()
+                .trim(from: 0, to: f)
+                .stroke(value == 0 ? Color.red : Theme.coin, style: StrokeStyle(lineWidth: 11, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            VStack(spacing: 2) {
+                Text("\(value)").font(.system(size: 34, weight: .heavy)).monospacedDigit()
+                Text("coins left").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: 132, height: 132)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The coin sheet: usage (default), packs, or "out of coins" when an action was blocked.
 struct CoinsSheet: View {
+    enum Mode { case usage, buy, out }
+
     @Environment(\.webAuthenticationSession) private var webAuth
     @Environment(\.dismiss) private var dismiss
     private let store = CoinStore.shared
+    @State private var mode: Mode = .usage
+    @State private var pick: String?
+
+    private var offers: [CoinOffer] { CoinOffer.offers(store.packs) }
+    private var popular: CoinOffer? { offers.first { $0.tag == "Most popular" } ?? offers.first }
+    private var chosen: CoinOffer? { offers.first { $0.id == pick } ?? popular }
+    private var usage: CoinUsage { store.usage }
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    VStack(spacing: 6) {
-                        HStack(spacing: 8) {
-                            CoinIcon(size: 30)
-                            Text("\(store.balance)")
-                                .font(.system(size: 44, weight: .heavy))
-                                .monospacedDigit()
-                        }
-                        Text(store.balance == 1 ? "coin" : "coins")
-                            .font(.system(size: 15))
-                            .foregroundStyle(.secondary)
-                        if let reason = store.sheetReason {
-                            Text(reason)
-                                .font(.system(size: 15, weight: .semibold))
-                                .multilineTextAlignment(.center)
-                                .padding(.top, 6)
-                        }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    switch mode {
+                    case .usage: usageView
+                    case .buy: buyView
+                    case .out: outView
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                }
-
-                Section {
-                    ForEach(store.packs) { pack in
-                        Button {
-                            Task { await store.buy(pack, using: webAuth) }
-                        } label: {
-                            HStack {
-                                CoinIcon(size: 20)
-                                Text("\(pack.coins) coins").font(.system(size: 17, weight: .semibold))
-                                Spacer()
-                                if store.buying == pack.id {
-                                    ProgressView()
-                                } else {
-                                    Text(pack.price)
-                                        .font(.system(size: 15, weight: .bold))
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 14)
-                                        .frame(minHeight: 32)
-                                        .background(Theme.accent, in: Capsule())
-                                }
-                            }
-                            .frame(minHeight: 44)
-                        }
-                        .foregroundStyle(.primary)
-                        .disabled(store.buying != nil || !store.payments)
-                    }
-                } header: {
-                    Text("Buy coins")
-                } footer: {
-                    Text(store.payments
-                        ? "Secure checkout by Stripe. Coins stay on this device."
-                        : "Coin purchases aren't available yet.")
-                }
-
-                Section("What coins do") {
-                    LabeledContent("Search") {
-                        Text(searchPrice)
-                    }
-                    LabeledContent("Refresh a ranking now") {
-                        Text("\(store.costs.refresh) coins")
-                    }
-                    Text("Rankings update on their own once a day. A refresh pulls the newest videos from X right away, for everyone.")
-                        .font(.system(size: 14))
+                    Text("Secure payment by Stripe. Coins stay on this device and never expire. Failed searches and refreshes are refunded.")
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 16)
                 }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 20)
             }
-            .navigationTitle("Coins")
+            .navigationTitle(mode == .buy ? "Get more coins" : mode == .out ? "Out of coins" : "Coins")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if mode == .buy && store.sheetReason == nil {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button { mode = .usage } label: { Image(systemName: "chevron.left") }
+                            .accessibilityLabel("Back")
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
             .alert(store.message ?? "", isPresented: Binding(
@@ -127,12 +113,235 @@ struct CoinsSheet: View {
                 Button("OK", role: .cancel) {}
             }
         }
+        .presentationDragIndicator(.visible)
+        .onAppear { mode = store.sheetReason == nil ? .usage : .out }
     }
 
-    private var searchPrice: String {
-        let coin = store.costs.search == 1 ? "1 coin" : "\(store.costs.search) coins"
-        guard let free = store.freeSearchesLeft, free > 0 else { return coin }
-        return "Free today (\(free) left), then \(coin)"
+    // MARK: Usage
+
+    @ViewBuilder private var usageView: some View {
+        if let days = CoinOffer.daysLeft(store.balance, perDay: usage.perDay) {
+            (Text("Heads up: ").bold()
+                + Text("at your pace (~\(Self.pace(usage.perDay)) a day) your coins last \(days == 0 ? "less than a day" : "about \(days) day\(days == 1 ? "" : "s")")."))
+                .font(.system(size: 14))
+                .padding(.horizontal, 16).padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+                .padding(.top, 8)
+        }
+        HStack(spacing: 20) {
+            CoinRing(value: store.balance, max: Swift.max(usage.lastTopUp, store.balance))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("About \(store.balance / Swift.max(1, store.costs.search)) searches")
+                    .font(.system(size: 16, weight: .bold))
+                Text("or \(store.balance / Swift.max(1, store.costs.refresh)) ranking refreshes")
+                    .font(.system(size: 14)).foregroundStyle(.secondary)
+                Text("\(store.costs.search) coin a search · \(store.costs.refresh) a refresh")
+                    .font(.system(size: 12)).foregroundStyle(.secondary).padding(.top, 6)
+            }
+        }
+        .padding(.top, 20)
+
+        if let perDay = store.freeSearchesPerDay, perDay > 0, let left = store.freeSearchesLeft {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Free searches today").font(.system(size: 13, weight: .semibold))
+                    Spacer()
+                    Text("\(left) of \(perDay) left").font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.secondary).monospacedDigit()
+                }
+                ProgressView(value: Double(min(left, perDay)), total: Double(perDay)).tint(Theme.accent)
+                Text("Shared by everyone; then searches use coins.")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            .padding(.top, 20)
+        }
+
+        Text("LAST 7 DAYS")
+            .font(.system(size: 13, weight: .bold)).foregroundStyle(.secondary)
+            .padding(.top, 20).padding(.bottom, 8)
+        VStack(spacing: 0) {
+            row("Searches", "\(usage.searches * store.costs.search) coins")
+            Divider()
+            row("Ranking refreshes", "\(usage.refreshes * store.costs.refresh) coins")
+            Divider()
+            row("Total", "\(usage.spent) coins").bold()
+        }
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color(.separator)))
+
+        Button { mode = .buy } label: {
+            Label("Buy more coins", systemImage: "circle.circle.fill")
+        }
+        .buttonStyle(PrimaryPill())
+        .padding(.top, 20)
+    }
+
+    private func row(_ name: String, _ value: String) -> some View {
+        HStack {
+            Text(name)
+            Spacer()
+            Text(value).monospacedDigit()
+        }
+        .font(.system(size: 15))
+        .padding(.horizontal, 16)
+        .frame(minHeight: 48)
+    }
+
+    // MARK: Out of coins
+
+    @ViewBuilder private var outView: some View {
+        VStack(spacing: 14) {
+            CoinRing(value: store.balance, max: Swift.max(usage.lastTopUp, 1))
+            if let reason = store.sheetReason {
+                Text(reason).font(.system(size: 15)).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 12)
+
+        if store.payments, let p = popular {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("RECOMMENDED").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.accent)
+                    Text("\(p.pack.coins) coins").font(.system(size: 17, weight: .heavy))
+                    Text("About \(p.pack.coins / Swift.max(1, store.costs.search)) searches")
+                        .font(.system(size: 13)).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text(p.pack.price).font(.system(size: 18, weight: .heavy))
+            }
+            .padding(16)
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.accent, lineWidth: 2))
+            .padding(.top, 20)
+
+            Button { buy(p) } label: { buyLabel("Buy \(p.pack.coins) coins · \(p.pack.price)", id: p.id) }
+                .buttonStyle(PrimaryPill())
+                .disabled(store.buying != nil)
+                .padding(.top, 16)
+        } else if !store.payments {
+            unavailable.padding(.top, 20)
+        }
+        Button("See all packs") { mode = .buy }
+            .buttonStyle(QuietPill()).padding(.top, 8)
+        Button("Not now") { dismiss() }
+            .buttonStyle(QuietPill())
+    }
+
+    // MARK: Packs
+
+    @ViewBuilder private var buyView: some View {
+        Text("You have \(store.balance) coins\(usage.perDay > 0 ? " · you use about \(Self.pace(usage.perDay)) a day" : "")")
+            .font(.system(size: 14)).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 4)
+        if !store.payments {
+            unavailable.padding(.top, 16)
+        } else {
+            VStack(spacing: 10) {
+                ForEach(offers) { o in offerRow(o) }
+            }
+            .padding(.top, 16)
+            if let c = chosen {
+                Button { buy(c) } label: { buyLabel("Continue · \(c.pack.price)", id: c.id) }
+                    .buttonStyle(PrimaryPill())
+                    .disabled(store.buying != nil)
+                    .padding(.top, 20)
+            }
+        }
+    }
+
+    private func offerRow(_ o: CoinOffer) -> some View {
+        let on = o.id == chosen?.id
+        let lasts = CoinOffer.daysLeft(o.pack.coins, perDay: usage.perDay)
+        return Button { pick = o.id } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle().stroke(on ? Theme.accent : Color.secondary, lineWidth: 2).frame(width: 20, height: 20)
+                    if on { Circle().fill(Theme.accent).frame(width: 10, height: 10) }
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        Text("\(o.pack.coins) coins").font(.system(size: 16, weight: .bold))
+                        if let tag = o.tag {
+                            Text(tag).font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
+                                .padding(.horizontal, 8).padding(.vertical, 2)
+                                .background(Theme.accent, in: Capsule())
+                        }
+                    }
+                    Text(lasts.map { "Lasts about \($0) day\($0 == 1 ? "" : "s") at your pace" }
+                        ?? "About \(o.pack.coins / Swift.max(1, store.costs.search)) searches")
+                        .font(.system(size: 13)).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(o.pack.price).font(.system(size: 16, weight: .heavy))
+                    if o.save > 0 {
+                        HStack(spacing: 4) {
+                            Text(CoinPack(id: "", coins: 0, cents: o.fullCents).price).strikethrough()
+                            Text("−\(o.save)%").bold().foregroundStyle(.green)
+                        }
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            .frame(minHeight: 68)
+            .background(on ? Theme.accent.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(on ? Theme.accent : Color(.separator), lineWidth: 2))
+            .contentShape(RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    // MARK: Helpers
+
+    private var unavailable: some View {
+        Text("Coin purchases aren't available yet.")
+            .font(.system(size: 14))
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    @ViewBuilder private func buyLabel(_ text: String, id: String) -> some View {
+        HStack(spacing: 8) {
+            if store.buying == id { ProgressView().tint(.white) }
+            Text(text)
+        }
+    }
+
+    private func buy(_ o: CoinOffer) {
+        Task { await store.buy(o.pack, using: webAuth) }
+    }
+
+    static func pace(_ perDay: Double) -> String {
+        perDay == perDay.rounded() ? String(Int(perDay)) : String(format: "%.1f", perDay)
+    }
+}
+
+/// Full-width filled button (the sheet's main action).
+struct PrimaryPill: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 16, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .background(Theme.accent, in: Capsule())
+            .opacity(configuration.isPressed ? 0.8 : 1)
+    }
+}
+
+/// Full-width plain text button.
+struct QuietPill: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Capsule())
+            .opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
 

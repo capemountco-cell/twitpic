@@ -149,6 +149,8 @@ export const DEFAULT_LIMITS: Limits = {
   packs: [
     { id: "small", coins: 50, cents: 99 },
     { id: "large", coins: 300, cents: 499 },
+    { id: "xl", coins: 800, cents: 1199 },
+    { id: "max", coins: 2000, cents: 2499 },
   ],
   ranges: {
     live: { refreshMin: 1440, pages: 2, minFaves: 300 },
@@ -1045,4 +1047,57 @@ export function rankForYou(
     out.push(rest.v);
   }
   return out;
+}
+
+// ---- coin usage (the Coins sheet) ----
+
+export type LedgerRow = { delta: number; reason: string; created_at: string };
+export type CoinUsage = {
+  /** Searches and refreshes paid for in the last 7 days (refunded ones not counted). */
+  searches: number;
+  refreshes: number;
+  /** Coins spent in the last 7 days, net of refunds. */
+  spent: number;
+  /** Average coins spent per day over the days this device has been spending (at most 7). */
+  perDay: number;
+  /** Coins added by the most recent purchase or grant (0 if none). */
+  lastTopUp: number;
+};
+
+const DAY_MS = 86_400_000;
+
+/** Sums a device's recent ledger rows (newest first is fine, any order works). */
+export function coinUsage(rows: LedgerRow[], now: number, lastTopUp = 0): CoinUsage {
+  const since = now - 7 * DAY_MS;
+  let searches = 0;
+  let refreshes = 0;
+  let spent = 0;
+  let first = now;
+  for (const r of rows) {
+    const t = Date.parse(r.created_at);
+    if (!Number.isFinite(t) || t < since) continue;
+    const reason = r.reason ?? "";
+    if (reason.startsWith("search:") && r.delta < 0) {
+      searches++;
+      spent -= r.delta;
+      first = Math.min(first, t);
+    } else if (reason.startsWith("refresh:") && r.delta < 0) {
+      refreshes++;
+      spent -= r.delta;
+      first = Math.min(first, t);
+    } else if (reason.startsWith("refund: ") && r.delta > 0) {
+      spent -= r.delta;
+      if (reason.startsWith("refund: search")) searches = Math.max(0, searches - 1);
+      else if (reason.startsWith("refund: refresh")) refreshes = Math.max(0, refreshes - 1);
+    }
+  }
+  spent = Math.max(0, spent);
+  const days = Math.min(7, Math.max(1, Math.ceil((now - first) / DAY_MS)));
+  return {
+    searches,
+    refreshes,
+    spent,
+    perDay: spent > 0 ? Math.round((spent / days) * 10) / 10 : 0,
+    lastTopUp: Math.max(0, lastTopUp),
+  };
 }

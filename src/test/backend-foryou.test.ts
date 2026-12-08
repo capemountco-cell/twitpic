@@ -123,3 +123,37 @@ describe("rankForYou", () => {
     expect(out[0]!.id).toBe("3");
   });
 });
+
+import { coinUsage, DEFAULT_LIMITS } from "../../backend/twitpic-api/parse";
+
+describe("coin usage", () => {
+  const now = Date.parse("2026-12-08T12:00:00Z");
+  const at = (h: number) => new Date(now - h * 3_600_000).toISOString();
+  it("counts paid searches and refreshes, net of refunds", () => {
+    const u = coinUsage(
+      [
+        { delta: -1, reason: "search: cats", created_at: at(1) },
+        { delta: -1, reason: "search: f1", created_at: at(30) },
+        { delta: 1, reason: "refund: search failed", created_at: at(30) },
+        { delta: -2, reason: "refresh: 24h", created_at: at(50) },
+        { delta: 300, reason: "purchase: large", created_at: at(60) },
+        { delta: -1, reason: "search: old", created_at: at(24 * 9) },
+      ],
+      now,
+      300,
+    );
+    expect(u).toEqual({ searches: 1, refreshes: 1, spent: 3, perDay: 1.0, lastTopUp: 300 });
+  });
+  it("is zero for a new device", () => {
+    expect(coinUsage([], now)).toEqual({
+      searches: 0,
+      refreshes: 0,
+      spent: 0,
+      perDay: 0,
+      lastTopUp: 0,
+    });
+  });
+  it("offers four packs by default", () => {
+    expect(DEFAULT_LIMITS.packs.map((p) => p.coins)).toEqual([50, 300, 800, 2000]);
+  });
+});
