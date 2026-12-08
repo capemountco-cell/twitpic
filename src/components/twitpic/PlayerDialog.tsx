@@ -144,6 +144,7 @@ export function PlayerDialog({ videos, index, onIndex }: Props) {
   }, [rate, video]);
 
   const open = index !== null;
+  const [pull, setPull] = useState(0);
   useEffect(() => (open ? pausePreviews() : undefined), [open]);
 
   useEffect(() => {
@@ -221,17 +222,34 @@ export function PlayerDialog({ videos, index, onIndex }: Props) {
       <div
         className="relative h-dvh w-full max-w-[520px] touch-pan-x overflow-hidden bg-black text-white sm:h-[min(90dvh,900px)] sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
+        style={
+          pull > 0
+            ? { transform: `translateY(${pull}px)`, opacity: 1 - Math.min(pull / 400, 0.5) }
+            : undefined
+        }
         onTouchStart={(e) => {
           swipe.current = e.touches[0]?.clientY ?? null;
+        }}
+        onTouchMove={(e) => {
+          // On the first video there is nothing above, so pulling down drags the player away.
+          const start = swipe.current;
+          const y = e.touches[0]?.clientY;
+          if (index === 0 && start !== null && y !== undefined) setPull(Math.max(0, y - start));
         }}
         onTouchEnd={(e) => {
           const start = swipe.current;
           swipe.current = null;
+          setPull(0);
           const end = e.changedTouches[0]?.clientY;
           if (start === null || end === undefined) return;
           const dy = end - start;
           if (dy < -60 && index < videos.length - 1) onIndex(index + 1);
           else if (dy > 60 && index > 0) onIndex(index - 1);
+          else if (dy > 100 && index === 0) onIndex(null);
+        }}
+        onTouchCancel={() => {
+          swipe.current = null;
+          setPull(0);
         }}
       >
         <video
