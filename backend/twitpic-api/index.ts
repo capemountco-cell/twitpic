@@ -49,6 +49,8 @@ import {
   sortVideos,
   capDiversity,
   dedupeVideos,
+  dHash,
+  tinyPoster,
   interleave,
   toRow,
   trendingQuery,
@@ -72,6 +74,7 @@ import {
   type CoinUsage,
   type LedgerRow,
 } from "./parse.ts";
+import jpeg from "npm:jpeg-js@0.4.4";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -379,7 +382,70 @@ async function refreshRange(range: Range, sensitive = false): Promise<boolean> {
 async function loadRows(query: string): Promise<Video[]> {
   const r = await db(`twitpic_videos?${query}`);
   if (!r.ok) throw new Error(`db ${r.status}`);
-  return ((await r.json()) as Row[]).map(fromRow);
+  const rows = (await r.json()) as Row[];
+  hashLater(rows.filter((x) => x.poster_hash == null).map((x) => x.tweet_id));
+  return rows.map(fromRow);
+}
+
+// ---------- poster hashes (finding re-uploads of the same video) ----------
+
+/** How many unhashed videos one request hashes in the background. */
+const HASH_BATCH = 120;
+const hashing = new Set<string>();
+
+/** Hashes these videos' posters after the response is sent; later requests de-duplicate with them. */
+function hashLater(ids: string[]): void {
+  const todo = ids.filter((id) => !hashing.has(id)).slice(0, HASH_BATCH - hashing.size);
+  if (!todo.length) return;
+  for (const id of todo) hashing.add(id);
+  const job = hashPosters(todo).finally(() => todo.forEach((id) => hashing.delete(id)));
+  const rt = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime;
+  if (rt) rt.waitUntil(job);
+  else void job;
+}
+
+async function posterHash(url: string | null): Promise<string> {
+  const tiny = tinyPoster(url);
+  if (!tiny) return "";
+  const r = await fetch(tiny, { signal: AbortSignal.timeout(8000) });
+  if (!r.ok) throw new Error(`poster ${r.status}`);
+  const img = jpeg.decode(new Uint8Array(await r.arrayBuffer()), {
+    useTArray: true,
+    maxResolutionInMP: 1,
+    maxMemoryUsageInMB: 32,
+  });
+  const gray = new Float32Array(img.width * img.height);
+  for (let i = 0; i < gray.length; i++) {
+    const o = i * 4;
+    gray[i] = 0.299 * img.data[o]! + 0.587 * img.data[o + 1]! + 0.114 * img.data[o + 2]!;
+  }
+  return dHash(gray, img.width, img.height);
+}
+
+async function hashPosters(ids: string[]): Promise<void> {
+  const r = await db(
+    `twitpic_videos?select=tweet_id,poster_url&tweet_id=in.(${ids.map((i) => `"${i}"`).join(",")})`,
+  );
+  if (!r.ok) return;
+  const rows = (await r.json()) as { tweet_id: string; poster_url: string | null }[];
+  let next = 0;
+  const worker = async () => {
+    while (next < rows.length) {
+      const row = rows[next++]!;
+      try {
+        const poster_hash = await posterHash(row.poster_url);
+        await db(`twitpic_videos?tweet_id=eq.${row.tweet_id}`, {
+          method: "PATCH",
+          headers: { Prefer: "return=minimal" },
+          body: JSON.stringify({ poster_hash }),
+        });
+      } catch (e) {
+        // Left null, so a later request tries again.
+        console.error("poster hash", row.tweet_id, String(e));
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: 10 }, worker));
 }
 
 // ---------- handlers ----------

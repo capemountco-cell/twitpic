@@ -27,6 +27,8 @@ import {
   sortVideos,
   DEFAULT_FEED,
   dedupeVideos,
+  dHash,
+  tinyPoster,
   exclusions,
   mediaId,
   parseFeed,
@@ -376,6 +378,26 @@ describe("admin account", () => {
       ).toEqual(["1", "3", "5", "6", "7"]);
       expect(sortVideos([original, reshare], "likes", now).map((v) => v.id)).toEqual(["2"]);
       expect(sortVideos([original, reshare], "likes", now, ALL)).toHaveLength(2);
+    });
+
+    it("drops re-uploads whose poster looks the same, even with a new media id and length", () => {
+      const a = { ...vid("1", { ms: 46_368 }), posterHash: "f0f0f0f0f0f0f0f0" };
+      const b = { ...vid("2", { ms: 46_371 }), posterHash: "f0f0f0f0f0f0f0f1" }; // 1 bit off
+      const c = { ...vid("3", { ms: 46_400 }), posterHash: "0f0f0f0f0f0f0f0f" }; // different picture
+      const wide = { ...vid("4", { w: 1280, h: 720 }), posterHash: "f0f0f0f0f0f0f0f0" }; // other shape
+      expect(dedupeVideos([a, b, c, wide]).map((v) => v.id)).toEqual(["1", "3", "4"]);
+    });
+
+    it("hashes a poster by brightness steps and skips flat frames", () => {
+      const w = 36;
+      const h = 64;
+      const ramp = Array.from({ length: w * h }, (_, i) => 255 - ((i % w) * 255) / w);
+      expect(dHash(ramp, w, h)).toBe("ffffffffffffffff");
+      expect(dHash(new Array(w * h).fill(0), w, h)).toBe("");
+      expect(tinyPoster("https://pbs.twimg.com/amplify_video_thumb/1/img/a.jpg")).toBe(
+        "https://pbs.twimg.com/amplify_video_thumb/1/img/a?format=jpg&name=tiny",
+      );
+      expect(tinyPoster("https://example.com/a.jpg")).toBeNull();
     });
 
     it("spreads accounts and hashtags out like X's diversity discount", () => {
