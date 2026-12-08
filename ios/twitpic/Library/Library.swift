@@ -80,8 +80,8 @@ enum Library {
         } else {
             context.insert(WatchedVideo(video: video, watchedAt: now))
         }
-        trimHistory(in: context)
         try? context.save()
+        trimHistory(in: context)
     }
 
     static func setVoted(_ id: String, _ on: Bool, in context: ModelContext) {
@@ -111,9 +111,10 @@ enum Library {
     }
 
     static func trimHistory(in context: ModelContext) {
-        var d = FetchDescriptor<WatchedVideo>(sortBy: [SortDescriptor(\.watchedAt, order: .reverse)])
-        d.fetchOffset = historyLimit
-        let overflow = (try? context.fetch(d)) ?? []
-        overflow.forEach(context.delete)
+        // Trim in memory: fetchOffset is unreliable for objects inserted in the same context.
+        let all = (try? context.fetch(FetchDescriptor<WatchedVideo>(sortBy: [SortDescriptor(\.watchedAt, order: .reverse)]))) ?? []
+        guard all.count > historyLimit else { return }
+        all.dropFirst(historyLimit).forEach(context.delete)
+        try? context.save()
     }
 }
