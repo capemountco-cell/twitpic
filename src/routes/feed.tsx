@@ -12,7 +12,6 @@ import { addHistory, updateLibrary } from "@/lib/twitpic/library";
 import { mergeFeed } from "@/lib/twitpic/merge";
 import { readSettings, updateSettings } from "@/lib/twitpic/settings";
 import { track, useWatchTracking } from "@/lib/twitpic/taste";
-import { TapForSound } from "@/components/twitpic/TapForSound";
 import type { Video } from "@/lib/twitpic/types";
 
 export const Route = createFileRoute("/feed")({
@@ -128,12 +127,6 @@ function Feed() {
             />
           </div>
         </div>
-        {muted && list.length > 0 && (
-          <TapForSound
-            onClick={() => setSound(true)}
-            className="absolute left-1/2 top-16 z-20 -translate-x-1/2"
-          />
-        )}
 
         {loading ? (
           <div className="grid h-full place-items-center">

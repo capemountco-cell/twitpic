@@ -58,20 +58,3 @@ enum Settings {
         defaults.object(forKey: soundOnOpenKey) as? Bool ?? false
     }
 }
-
-/// Shown over a muted video: one tap turns sound on, and later videos keep it (the speaker button turns it off).
-struct TapForSoundButton: View {
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Label("Tap for sound", systemImage: "speaker.slash.fill")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 16)
-                .frame(minHeight: 44)
-                .background(.black.opacity(0.6), in: Capsule())
-        }
-        .accessibilityLabel("Turn sound on")
-    }
-}

@@ -72,7 +72,7 @@ export function PlaybackSettings() {
         />
         <Toggle
           label="Sound on when opening a video"
-          hint="Off: videos start muted with a “Tap for sound” button. Tapping it, or the speaker button, changes this setting."
+          hint="Off: videos start muted. The speaker button turns sound on and changes this setting."
           checked={s.soundOnOpen}
           onChange={(on) => set({ soundOnOpen: on })}
         />

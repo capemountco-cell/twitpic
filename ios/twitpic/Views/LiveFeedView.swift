@@ -173,13 +173,6 @@ private struct FeedCell: View {
             } else {
                 AsyncImage(url: video.video.poster) { $0.resizable().scaledToFit() } placeholder: { Color.black }
             }
-            if muted && isActive && looper != nil {
-                VStack {
-                    TapForSoundButton { muted = false }
-                        .padding(.top, 72)
-                    Spacer()
-                }
-            }
             if paused && isActive {
                 Image(systemName: "play.fill")
                     .font(.system(size: 56))
