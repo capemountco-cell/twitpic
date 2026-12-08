@@ -98,9 +98,11 @@ struct VideoActionsRow: View {
 }
 
 /// Full-screen player for a list (ranking, search, library): swipe sideways between videos.
+/// Videos play edge to edge with nothing on top; one tap shows the controls, the post and its buttons.
 struct PlayerScreen: View {
     let videos: [Video]
     @State private var index: Int
+    @State private var showChrome = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
 
@@ -112,28 +114,36 @@ struct PlayerScreen: View {
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Color.black.ignoresSafeArea()
-            TabView(selection: $index) {
-                ForEach(Array(videos.enumerated()), id: \.element.id) { i, video in
-                    PlayerPage(video: video, isActive: i == index)
-                        .tag(i)
+            GeometryReader { geo in
+                let insets = geo.safeAreaInsets
+                TabView(selection: $index) {
+                    ForEach(Array(videos.enumerated()), id: \.element.id) { i, video in
+                        PlayerPage(video: video, isActive: i == index, insets: insets, showChrome: $showChrome)
+                            .tag(i)
+                    }
                 }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                .ignoresSafeArea()
             }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .ignoresSafeArea(edges: .bottom)
 
-            Button { dismiss() } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
-                    .background(.white.opacity(0.15), in: Circle())
+            if showChrome {
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(.black.opacity(0.45), in: Circle())
+                }
+                .padding(.trailing, 12)
+                .padding(.top, 4)
+                .accessibilityLabel("Close")
+                .transition(.opacity)
             }
-            .padding(.trailing, 12)
-            .padding(.top, 4)
-            .accessibilityLabel("Close")
         }
         .preferredColorScheme(.dark)
+        .statusBarHidden(!showChrome)
         .onChange(of: index, initial: true) { _, i in
+            showChrome = false
             if videos.indices.contains(i) {
                 Library.recordWatch(videos[i], in: context)
                 APIClient.shared.recordView(videos[i].id)
@@ -142,79 +152,207 @@ struct PlayerScreen: View {
     }
 }
 
+/// Current time, length and play state of a player, for the controls.
+@MainActor
+final class PlaybackClock: ObservableObject {
+    @Published private(set) var current: Double = 0
+    @Published private(set) var duration: Double = 0
+    @Published private(set) var isPlaying = false
+    private var token: Any?
+    private var statusObservation: NSKeyValueObservation?
+    private weak var player: AVPlayer?
+
+    func attach(_ p: AVPlayer) {
+        detach()
+        player = p
+        token = p.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] t in
+            let now = t.seconds
+            Task { @MainActor in
+                guard let self, let p = self.player else { return }
+                self.current = now.isFinite ? now : 0
+                if let d = p.currentItem?.duration.seconds, d.isFinite, d > 0 { self.duration = d }
+            }
+        }
+        statusObservation = p.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] p, _ in
+            let playing = p.timeControlStatus != .paused
+            Task { @MainActor in self?.isPlaying = playing }
+        }
+    }
+
+    func detach() {
+        if let token, let player { player.removeTimeObserver(token) }
+        token = nil
+        statusObservation = nil
+        player = nil
+        current = 0
+        duration = 0
+        isPlaying = false
+    }
+}
+
 private struct PlayerPage: View {
     let video: Video
     let isActive: Bool
-    @State private var player: AVPlayer?
-    /// Off until the viewer taps for sound; the choice carries over to the next videos.
+    /// The screen's safe area, read outside the edge-to-edge pager.
+    let insets: EdgeInsets
+    @Binding var showChrome: Bool
+    @State private var looper: LoopingPlayer?
+    @StateObject private var clock = PlaybackClock()
+    @State private var scrubbing: Double?
+    /// Off until the viewer turns sound on; the choice carries over to the next videos.
     @AppStorage(Settings.soundOnOpenKey) private var soundOn = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                Color.black
-                if let player {
-                    VideoPlayer(player: player)
-                    VStack {
-                        HStack {
-                            Button { soundOn.toggle() } label: {
-                                Image(systemName: soundOn ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                                    .font(.system(size: 17))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 44, height: 44)
-                                    .background(.black.opacity(0.45), in: Circle())
-                            }
-                            .accessibilityLabel(soundOn ? "Mute" : "Unmute")
-                            Spacer()
-                        }
-                        .padding(12)
-                        if !soundOn {
-                            TapForSoundButton { soundOn = true }
-                        }
-                        Spacer()
-                    }
-                } else {
-                    AsyncImage(url: video.video.poster) { $0.resizable().scaledToFit() } placeholder: { ProgressView().tint(.white) }
-                }
+        ZStack {
+            Color.black
+            if let looper {
+                PlayerLayerView(player: looper.player)
+            } else {
+                AsyncImage(url: video.video.poster) { $0.resizable().scaledToFit() } placeholder: { ProgressView().tint(.white) }
             }
-            .frame(maxHeight: .infinity)
 
-            VStack(alignment: .leading, spacing: 12) {
-                AuthorRow(video: video, dark: true)
-                if !video.text.isEmpty {
-                    Text(video.text)
-                        .font(.system(size: 15))
-                        .lineLimit(4)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                StatsRow(video: video, dark: true)
-                VideoActionsRow(video: video, dark: true)
+            // The whole screen is the tap target that shows and hides everything else.
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture { withAnimation(.easeInOut(duration: 0.2)) { showChrome.toggle() } }
+                .accessibilityElement()
+                .accessibilityLabel("Video by \(video.author.name)")
+                .accessibilityHint(showChrome ? "Double-tap to hide the details" : "Double-tap to show the details and controls")
+                .accessibilityAddTraits(.isButton)
+
+            if showChrome {
+                chrome.transition(.opacity)
             }
-            .foregroundStyle(.white)
-            .padding(16)
-            .padding(.bottom, 8)
-            .background(Color(white: 0.08))
         }
+        .ignoresSafeArea()
         .onChange(of: isActive, initial: true) { _, active in
             if active {
-                if player == nil {
-                    let p = AVPlayer(url: video.video.url)
-                    // "Sound on when opening a video" (default off); "Tap for sound" turns it on.
-                    p.isMuted = !soundOn
-                    player = p
+                if looper == nil {
+                    let l = LoopingPlayer(url: video.video.url)
+                    // "Sound on when opening a video" (default off); the speaker button changes it.
+                    l.player.isMuted = !soundOn
+                    looper = l
+                    clock.attach(l.player)
                 }
                 AudioSession.useSound()
-                player?.play()
+                looper?.play()
             } else {
-                player?.pause()
-                player = nil
+                looper?.pause()
+                clock.detach()
+                looper = nil
             }
         }
         .onChange(of: soundOn) { _, on in
             guard isActive else { return }
             if on { AudioSession.useSound() }
-            player?.isMuted = !on
+            looper?.player.isMuted = !on
         }
-        .onDisappear { player?.pause() }
+        .onDisappear { looper?.pause() }
+    }
+
+    private var chrome: some View {
+        ZStack {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 140)
+                Spacer(minLength: 0)
+                LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 420)
+            }
+            .allowsHitTesting(false)
+
+            VStack(spacing: 0) {
+                HStack {
+                    Button { soundOn.toggle() } label: {
+                        Image(systemName: soundOn ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                            .font(.system(size: 17))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .background(.black.opacity(0.45), in: Circle())
+                    }
+                    .accessibilityLabel(soundOn ? "Mute" : "Unmute")
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, insets.top + 4)
+
+                Spacer(minLength: 0)
+                transport
+                Spacer(minLength: 0)
+
+                VStack(alignment: .leading, spacing: 12) {
+                    scrubBar
+                    AuthorRow(video: video, dark: true)
+                    if !video.text.isEmpty {
+                        Text(video.text)
+                            .font(.system(size: 15))
+                            .lineLimit(4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    StatsRow(video: video, dark: true)
+                    VideoActionsRow(video: video, dark: true)
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16)
+                .padding(.bottom, insets.bottom + 8)
+            }
+        }
+    }
+
+    private var transport: some View {
+        HStack(spacing: 48) {
+            Button { skip(-10) } label: {
+                Image(systemName: "gobackward.10").font(.system(size: 30, weight: .medium))
+            }
+            .accessibilityLabel("Back 10 seconds")
+            Button {
+                if clock.isPlaying { looper?.pause() } else { looper?.play() }
+            } label: {
+                Image(systemName: clock.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 34))
+                    .frame(width: 72, height: 72)
+                    .background(.black.opacity(0.4), in: Circle())
+            }
+            .accessibilityLabel(clock.isPlaying ? "Pause" : "Play")
+            Button { skip(10) } label: {
+                Image(systemName: "goforward.10").font(.system(size: 30, weight: .medium))
+            }
+            .accessibilityLabel("Forward 10 seconds")
+        }
+        .foregroundStyle(.white)
+        .frame(minHeight: 72)
+    }
+
+    private var scrubBar: some View {
+        let length = max(clock.duration, 0.1)
+        let shown = min(scrubbing ?? clock.current, length)
+        return HStack(spacing: 10) {
+            Text(Self.time(shown)).frame(minWidth: 36, alignment: .leading)
+            Slider(
+                value: Binding(get: { shown }, set: { scrubbing = $0 }),
+                in: 0...length
+            ) { editing in
+                if !editing, let s = scrubbing {
+                    looper?.player.seek(to: CMTime(seconds: s, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                    scrubbing = nil
+                }
+            }
+            .tint(.white)
+            .accessibilityLabel("Playback position")
+            Text("-" + Self.time(max(length - shown, 0))).frame(minWidth: 40, alignment: .trailing)
+        }
+        .font(.system(size: 13, weight: .medium).monospacedDigit())
+        .foregroundStyle(.white.opacity(0.85))
+    }
+
+    private func skip(_ seconds: Double) {
+        guard let p = looper?.player else { return }
+        let target = min(max(clock.current + seconds, 0), max(clock.duration - 0.5, 0))
+        p.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    static func time(_ s: Double) -> String {
+        let total = Int(s.rounded(.down))
+        return String(format: "%d:%02d", total / 60, total % 60)
     }
 }
