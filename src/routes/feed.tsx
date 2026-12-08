@@ -12,7 +12,8 @@ import { fetchFeed, recordView } from "@/lib/twitpic/api";
 import { compact } from "@/lib/twitpic/format";
 import { addHistory, toggleSaved, updateLibrary } from "@/lib/twitpic/library";
 import { mergeFeed } from "@/lib/twitpic/merge";
-import { readSettings } from "@/lib/twitpic/settings";
+import { readSettings, updateSettings } from "@/lib/twitpic/settings";
+import { TapForSound } from "@/components/twitpic/TapForSound";
 import type { Video } from "@/lib/twitpic/types";
 
 export const Route = createFileRoute("/feed")({
@@ -47,6 +48,11 @@ function Feed() {
   // Starts from "Sound on when opening a video"; the speaker button changes it for this visit.
   const [muted, setMuted] = useState(true);
   useEffect(() => setMuted(!readSettings().soundOnOpen), []);
+  /** The viewer's choice, remembered as "Sound on when opening a video". */
+  const setSound = (on: boolean) => {
+    setMuted(!on);
+    updateSettings({ soundOnOpen: on });
+  };
   const [active, setActive] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
 
@@ -101,12 +107,18 @@ function Feed() {
           <button
             type="button"
             aria-label={muted ? "Unmute" : "Mute"}
-            onClick={() => setMuted((m) => !m)}
+            onClick={() => setSound(muted)}
             className="grid size-11 place-items-center rounded-full bg-black/40"
           >
             {muted ? <VolumeX className="size-5" /> : <Volume2 className="size-5" />}
           </button>
         </div>
+        {muted && list.length > 0 && (
+          <TapForSound
+            onClick={() => setSound(true)}
+            className={`absolute left-1/2 z-20 -translate-x-1/2 ${newCount > 0 ? "top-28" : "top-16"}`}
+          />
+        )}
         {newCount > 0 && (
           <button
             type="button"

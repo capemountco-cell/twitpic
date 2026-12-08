@@ -44,8 +44,9 @@ struct LiveFeedView: View {
     let isActive: Bool
     @State private var model = LiveFeedModel()
     @State private var current: String?
-    /// Starts from the "Sound on when opening a video" setting; the speaker button changes it for this session.
-    @State private var muted = !Settings.soundOnOpen()
+    /// The "Sound on when opening a video" setting: off until the viewer taps for sound, which is remembered.
+    @AppStorage(Settings.soundOnOpenKey) private var soundOn = false
+    private var muted: Binding<Bool> { Binding(get: { !soundOn }, set: { soundOn = !$0 }) }
     @AppStorage(Settings.showSensitiveKey) private var showSensitive = false
     @Environment(\.modelContext) private var context
 
@@ -99,7 +100,7 @@ struct LiveFeedView: View {
                     ForEach(Array(model.videos.enumerated()), id: \.element.id) { i, video in
                         let active = isActive && video.id == (current ?? model.videos.first?.id)
                         let currentIndex = model.videos.firstIndex { $0.id == (current ?? model.videos.first?.id) } ?? 0
-                        FeedCell(video: video, isActive: active, isNear: abs(i - currentIndex) <= 1, muted: $muted)
+                        FeedCell(video: video, isActive: active, isNear: abs(i - currentIndex) <= 1, muted: muted)
                             .containerRelativeFrame([.horizontal, .vertical])
                             .id(video.id)
                     }
@@ -148,14 +149,14 @@ struct LiveFeedView: View {
                 await model.refresh(safe: !showSensitive)
             }
             CoinBadge(dark: true)
-            Button { muted.toggle() } label: {
-                Image(systemName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+            Button { soundOn.toggle() } label: {
+                Image(systemName: soundOn ? "speaker.wave.2.fill" : "speaker.slash.fill")
                     .font(.system(size: 17))
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
                     .background(.black.opacity(0.35), in: Circle())
             }
-            .accessibilityLabel(muted ? "Unmute" : "Mute")
+            .accessibilityLabel(soundOn ? "Mute" : "Unmute")
         }
         .padding(.horizontal, 16)
     }
@@ -179,6 +180,13 @@ private struct FeedCell: View {
                     .accessibilityLabel(paused ? "Play" : "Pause")
             } else {
                 AsyncImage(url: video.video.poster) { $0.resizable().scaledToFit() } placeholder: { Color.black }
+            }
+            if muted && isActive && looper != nil {
+                VStack {
+                    TapForSoundButton { muted = false }
+                        .padding(.top, 72)
+                    Spacer()
+                }
             }
             if paused && isActive {
                 Image(systemName: "play.fill")

@@ -77,7 +77,7 @@ struct SettingsView: View {
                     }
                     Toggle(isOn: $soundOnOpen) {
                         Text("Sound on when opening a video")
-                        Text("For the full player and the Live feed. You can still mute each video.")
+                        Text("Off: videos start muted with a “Tap for sound” button. Tapping it, or the speaker button, changes this setting.")
                     }
                 } header: {
                     Text("Playback")

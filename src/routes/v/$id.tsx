@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { AppShell } from "@/components/twitpic/AppShell";
 import { AuthorRow, Stats } from "@/components/twitpic/PlayerDialog";
 import { StatusMessage, pillButton } from "@/components/twitpic/StatusMessage";
@@ -8,6 +8,7 @@ import { VideoActions } from "@/components/twitpic/VideoActions";
 import { fetchVideo, recordView } from "@/lib/twitpic/api";
 import { addHistory, updateLibrary } from "@/lib/twitpic/library";
 import { startPlayback } from "@/lib/twitpic/settings";
+import { SoundOverlay } from "@/components/twitpic/TapForSound";
 
 export const Route = createFileRoute("/v/$id")({
   head: () => ({
@@ -29,6 +30,7 @@ function VideoPage() {
     retry: false,
   });
   const video = q.data;
+  const player = useRef<HTMLVideoElement | null>(null);
   useEffect(() => {
     if (video) {
       updateLibrary((l) => addHistory(l, video));
@@ -54,20 +56,24 @@ function VideoPage() {
           </StatusMessage>
         ) : (
           <article className="overflow-hidden sm:rounded-2xl sm:border">
-            <video
-              ref={(el) => {
-                if (el && !el.dataset["started"]) {
-                  el.dataset["started"] = "1";
-                  startPlayback(el);
-                }
-              }}
-              src={video.video.url}
-              poster={video.video.poster ?? undefined}
-              controls
-              playsInline
-              loop
-              className="max-h-[75dvh] w-full bg-black object-contain"
-            />
+            <div className="relative">
+              <video
+                ref={(el) => {
+                  player.current = el;
+                  if (el && !el.dataset["started"]) {
+                    el.dataset["started"] = "1";
+                    startPlayback(el);
+                  }
+                }}
+                src={video.video.url}
+                poster={video.video.poster ?? undefined}
+                controls
+                playsInline
+                loop
+                className="max-h-[75dvh] w-full bg-black object-contain"
+              />
+              <SoundOverlay video={player} />
+            </div>
             <div className="space-y-3 p-4">
               <AuthorRow video={video} />
               {video.text && (

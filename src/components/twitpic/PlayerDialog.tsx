@@ -5,6 +5,7 @@ import { recordView } from "@/lib/twitpic/api";
 import { addHistory, updateLibrary } from "@/lib/twitpic/library";
 import { pausePreviews } from "@/lib/twitpic/preview";
 import { startPlayback } from "@/lib/twitpic/settings";
+import { SoundOverlay } from "./TapForSound";
 import type { Video } from "@/lib/twitpic/types";
 import { Verified } from "./icons";
 import { VideoActions } from "./VideoActions";
@@ -158,6 +159,7 @@ export function PlayerDialog({ videos, index, onIndex }: Props) {
             loop
             onEnded={() => index < videos.length - 1 && onIndex(index + 1)}
           />
+          <SoundOverlay key={`s${video.id}`} video={ref} />
         </div>
         <div className="space-y-3 p-4">
           <AuthorRow video={video} />

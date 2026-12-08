@@ -146,6 +146,8 @@ private struct PlayerPage: View {
     let video: Video
     let isActive: Bool
     @State private var player: AVPlayer?
+    /// Off until the viewer taps for sound; the choice carries over to the next videos.
+    @AppStorage(Settings.soundOnOpenKey) private var soundOn = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -153,6 +155,24 @@ private struct PlayerPage: View {
                 Color.black
                 if let player {
                     VideoPlayer(player: player)
+                    VStack {
+                        HStack {
+                            Button { soundOn.toggle() } label: {
+                                Image(systemName: soundOn ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                                    .font(.system(size: 17))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 44, height: 44)
+                                    .background(.black.opacity(0.45), in: Circle())
+                            }
+                            .accessibilityLabel(soundOn ? "Mute" : "Unmute")
+                            Spacer()
+                        }
+                        .padding(12)
+                        if !soundOn {
+                            TapForSoundButton { soundOn = true }
+                        }
+                        Spacer()
+                    }
                 } else {
                     AsyncImage(url: video.video.poster) { $0.resizable().scaledToFit() } placeholder: { ProgressView().tint(.white) }
                 }
@@ -179,8 +199,8 @@ private struct PlayerPage: View {
             if active {
                 if player == nil {
                     let p = AVPlayer(url: video.video.url)
-                    // "Sound on when opening a video" (default off); the player's own control can still mute.
-                    p.isMuted = !Settings.soundOnOpen()
+                    // "Sound on when opening a video" (default off); "Tap for sound" turns it on.
+                    p.isMuted = !soundOn
                     player = p
                 }
                 AudioSession.useSound()
@@ -189,6 +209,11 @@ private struct PlayerPage: View {
                 player?.pause()
                 player = nil
             }
+        }
+        .onChange(of: soundOn) { _, on in
+            guard isActive else { return }
+            if on { AudioSession.useSound() }
+            player?.isMuted = !on
         }
         .onDisappear { player?.pause() }
     }
