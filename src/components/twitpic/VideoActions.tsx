@@ -1,6 +1,8 @@
-import { Bookmark, ExternalLink, Share } from "lucide-react";
+import { ExternalLink, Heart, Share } from "lucide-react";
 import { toast } from "sonner";
-import { toggleSaved, updateLibrary, useLibrary } from "@/lib/twitpic/library";
+import { vote } from "@/lib/twitpic/api";
+import { compact } from "@/lib/twitpic/format";
+import { setVoted, toggleSaved, updateLibrary, useLibrary, voterId } from "@/lib/twitpic/library";
 import type { Video } from "@/lib/twitpic/types";
 
 export function shareURL(v: Video): string {
@@ -30,33 +32,74 @@ export function useIsSaved(id: string) {
   return useLibrary().saved.some((e) => e.video.id === id);
 }
 
-export function VideoActions({ video, dark = false }: { video: Video; dark?: boolean }) {
-  const saved = useIsSaved(video.id);
-  const base = `flex min-h-11 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-full border px-3 text-[14px] font-semibold transition-colors ${
-    dark ? "border-white/20 text-white hover:bg-white/10" : "hover:bg-secondary"
+/**
+ * One "Like": keeps the video in the Like tab (on this device) and counts as this browser's
+ * xvideo vote. Rolls the vote back if the server doesn't take it.
+ */
+export function useLike(video: Video) {
+  const lib = useLibrary();
+  const liked = lib.saved.some((e) => e.video.id === video.id);
+  const voted = lib.voted.includes(video.id);
+  const toggle = async () => {
+    const on = !liked;
+    updateLibrary((l) => toggleSaved(l, video));
+    if (voted === on) return;
+    updateLibrary((l) => setVoted(l, video.id, on));
+    try {
+      await vote(video.id, voterId(), on);
+    } catch {
+      updateLibrary((l) => setVoted(l, video.id, !on));
+    }
+  };
+  return { liked, toggle };
+}
+
+/** A big Like button and Share, plus On X unless it is shown elsewhere (as beside the author). */
+export function VideoActions({
+  video,
+  dark = false,
+  onX = true,
+}: {
+  video: Video;
+  dark?: boolean;
+  onX?: boolean;
+}) {
+  const { liked, toggle } = useLike(video);
+  const round = `grid size-12 shrink-0 place-items-center rounded-full transition-colors ${
+    dark ? "bg-white/15 text-white hover:bg-white/25" : "bg-secondary hover:bg-secondary/70"
   }`;
   return (
-    <div className="flex gap-2">
+    <div className="flex gap-2.5">
       <button
         type="button"
-        className={`${base} ${saved ? "border-primary text-primary" : ""}`}
-        aria-pressed={saved}
-        onClick={() => {
-          updateLibrary((l) => toggleSaved(l, video));
-          toast(saved ? "Removed from Saved" : "Saved");
-        }}
+        aria-pressed={liked}
+        onClick={toggle}
+        className={`flex min-h-12 flex-1 items-center justify-center gap-2 rounded-full text-[16px] font-bold transition-colors ${
+          liked
+            ? "bg-like text-white"
+            : dark
+              ? "bg-white text-black hover:bg-white/90"
+              : "bg-foreground text-background hover:bg-foreground/90"
+        }`}
       >
-        <Bookmark className={`size-[18px] ${saved ? "fill-primary" : ""}`} />
-        {saved ? "Saved" : "Save"}
+        <Heart className={`size-5 ${liked ? "fill-current" : ""}`} aria-hidden />
+        {liked ? "Liked" : "Like"}
+        <span className="font-medium tabular-nums opacity-80">{compact(video.stats.likes)}</span>
       </button>
-      <button type="button" className={base} onClick={() => shareVideo(video)}>
-        <Share className="size-[18px]" />
-        Share
+      <button type="button" aria-label="Share" className={round} onClick={() => shareVideo(video)}>
+        <Share className="size-5" />
       </button>
-      <a className={base} href={video.url} target="_blank" rel="noreferrer">
-        <ExternalLink className="size-[18px]" />
-        On X
-      </a>
+      {onX && (
+        <a
+          className={round}
+          href={video.url}
+          target="_blank"
+          rel="noreferrer"
+          aria-label="Open on X"
+        >
+          <ExternalLink className="size-5" />
+        </a>
+      )}
     </div>
   );
 }

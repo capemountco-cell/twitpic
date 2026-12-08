@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Coins, Search as SearchIcon, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AppShell } from "@/components/twitpic/AppShell";
 import { PlayerDialog } from "@/components/twitpic/PlayerDialog";
 import { StatusMessage } from "@/components/twitpic/StatusMessage";
@@ -37,8 +37,11 @@ function writeCache(q: string, videos: Video[]) {
 const SUGGESTIONS = ["NBA", "cats", "F1", "anime", "music", "football", "gaming", "news"];
 
 export const Route = createFileRoute("/search")({
-  validateSearch: (s: Record<string, unknown>): { q?: string } =>
-    typeof s["q"] === "string" && s["q"] ? { q: s["q"].slice(0, 100) } : {},
+  // go=1 means the search was typed in the bottom bar just now, so it runs (and may cost a coin).
+  validateSearch: (s: Record<string, unknown>): { q?: string; go?: 1 } =>
+    typeof s["q"] === "string" && s["q"]
+      ? { q: s["q"].slice(0, 100), ...(String(s["go"]) === "1" ? { go: 1 as const } : {}) }
+      : {},
   head: () => ({
     meta: [
       { title: "Search videos — xvideo" },
@@ -51,7 +54,7 @@ export const Route = createFileRoute("/search")({
 });
 
 function SearchPage() {
-  const { q = "" } = Route.useSearch();
+  const { q = "", go: typedNow } = Route.useSearch();
   const navigate = useNavigate({ from: "/search" });
   const [text, setText] = useState(q);
   const [open, setOpen] = useState<number | null>(null);
@@ -90,6 +93,14 @@ function SearchPage() {
     setRequested(v);
     void navigate({ search: { q: v } });
   };
+  useEffect(() => {
+    if (!typedNow || !q) return;
+    setText(q);
+    go(q);
+    void navigate({ search: { q }, replace: true });
+    // Runs once per search typed in the bottom bar.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [typedNow, q]);
   const videos = res.data ?? [];
   const coinError = res.error instanceof ApiError && res.error.code === "coins";
 
@@ -102,7 +113,7 @@ function SearchPage() {
             e.preventDefault();
             go(text);
           }}
-          className="flex h-12 items-center gap-2 rounded-full bg-secondary px-4 focus-within:bg-background focus-within:ring-2 focus-within:ring-primary"
+          className="hidden h-12 items-center gap-2 rounded-full bg-secondary px-4 focus-within:bg-background focus-within:ring-2 focus-within:ring-primary md:flex"
         >
           <SearchIcon className="size-5 text-muted-foreground" />
           <input

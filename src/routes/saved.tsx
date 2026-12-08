@@ -11,10 +11,10 @@ import { clearHistory, updateLibrary, useLibrary } from "@/lib/twitpic/library";
 export const Route = createFileRoute("/saved")({
   head: () => ({
     meta: [
-      { title: "Saved — xvideo" },
-      { name: "description", content: "Your saved videos and watch history on xvideo." },
-      { property: "og:title", content: "Saved — xvideo" },
-      { property: "og:description", content: "Your saved videos and watch history on xvideo." },
+      { title: "Like — xvideo" },
+      { name: "description", content: "Videos you liked and watched on xvideo." },
+      { property: "og:title", content: "Like — xvideo" },
+      { property: "og:description", content: "Videos you liked and watched on xvideo." },
     ],
   }),
   component: SavedPage,
@@ -30,13 +30,13 @@ function SavedPage() {
   return (
     <AppShell>
       <section className="mx-auto max-w-6xl px-4 pt-5">
-        <h1 className="text-[26px] font-extrabold tracking-tight">Library</h1>
+        <h1 className="text-[26px] font-extrabold tracking-tight">Like</h1>
         <div className="mt-3 flex items-center justify-between border-b pb-3">
           <Segmented
-            label="Library"
+            label="Like"
             options={[
-              { value: "saved", label: `Saved${lib.saved.length ? ` · ${lib.saved.length}` : ""}` },
-              { value: "history", label: "History" },
+              { value: "saved", label: `Liked${lib.saved.length ? ` · ${lib.saved.length}` : ""}` },
+              { value: "history", label: "Watched" },
             ]}
             value={tab}
             onChange={(t) => setTab(t as "saved" | "history")}
@@ -53,7 +53,7 @@ function SavedPage() {
         </div>
         {videos.length === 0 ? (
           <StatusMessage
-            title={tab === "saved" ? "Nothing saved yet" : "No history yet"}
+            title={tab === "saved" ? "Nothing liked yet" : "Nothing watched yet"}
             action={
               <Link to="/" className={pillButton}>
                 Browse trending
@@ -61,7 +61,7 @@ function SavedPage() {
             }
           >
             {tab === "saved"
-              ? "Tap Save on any video to keep it here. Saved videos stay on this device."
+              ? "Tap the heart on any video to keep it here. Liked videos stay on this device."
               : "Videos you watch show up here."}
           </StatusMessage>
         ) : (

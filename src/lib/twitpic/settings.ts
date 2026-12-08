@@ -6,9 +6,15 @@ export type Settings = {
   autoplayPreviews: boolean;
   /** The player and the Live feed start with sound. Grid previews never have sound. */
   soundOnOpen: boolean;
+  /** Rankings show only vertical (portrait) videos. */
+  tallOnly: boolean;
 };
 
-export const DEFAULT_SETTINGS: Settings = { autoplayPreviews: true, soundOnOpen: false };
+export const DEFAULT_SETTINGS: Settings = {
+  autoplayPreviews: true,
+  soundOnOpen: false,
+  tallOnly: false,
+};
 const KEY = "twitpic.settings.v1";
 
 export function parseSettings(raw: string | null): Settings {
@@ -22,6 +28,7 @@ export function parseSettings(raw: string | null): Settings {
           : DEFAULT_SETTINGS.autoplayPreviews,
       soundOnOpen:
         typeof v.soundOnOpen === "boolean" ? v.soundOnOpen : DEFAULT_SETTINGS.soundOnOpen,
+      tallOnly: typeof v.tallOnly === "boolean" ? v.tallOnly : DEFAULT_SETTINGS.tallOnly,
     };
   } catch {
     return DEFAULT_SETTINGS;

@@ -12,15 +12,20 @@ export type FeedPage = {
 };
 
 export const RANGE_OPTIONS: { value: Range; label: string }[] = [
-  { value: "live", label: "Live" },
-  { value: "24h", label: "24 hours" },
-  { value: "3d", label: "3 days" },
-  { value: "7d", label: "Week" },
+  { value: "live", label: "Newest" },
+  { value: "24h", label: "24h" },
+  { value: "3d", label: "3d" },
+  { value: "7d", label: "7d" },
 ];
 
 export const SORT_OPTIONS: { value: Sort; label: string }[] = [
   { value: "trending", label: "Trending" },
   { value: "likes", label: "Most liked" },
   { value: "views", label: "Most viewed" },
-  { value: "latest", label: "Newest" },
 ];
+
+/** A vertical (portrait) video. Unknown sizes count as not tall. */
+export function isTall(v: Video): boolean {
+  const { width, height } = v.video;
+  return !!width && !!height && width / height < 0.9;
+}

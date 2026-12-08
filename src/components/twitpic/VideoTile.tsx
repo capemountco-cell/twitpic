@@ -1,8 +1,6 @@
 import { Heart, Play } from "lucide-react";
 import { useRef } from "react";
-import { toast } from "sonner";
-import { vote } from "@/lib/twitpic/api";
-import { setVoted, updateLibrary, useLibrary, voterId } from "@/lib/twitpic/library";
+import { useLike } from "./VideoActions";
 import { usePreviewActive } from "@/lib/twitpic/preview";
 import { useSettings } from "@/lib/twitpic/settings";
 import type { Video } from "@/lib/twitpic/types";
@@ -13,21 +11,6 @@ export function XLogo({ className = "" }: { className?: string }) {
       <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
     </svg>
   );
-}
-
-export function useVote(video: Video) {
-  const voted = useLibrary().voted.includes(video.id);
-  const toggle = async () => {
-    const on = !voted;
-    updateLibrary((l) => setVoted(l, video.id, on));
-    try {
-      await vote(video.id, voterId(), on);
-    } catch {
-      updateLibrary((l) => setVoted(l, video.id, !on));
-      toast.error("Couldn't record your vote");
-    }
-  };
-  return { voted, toggle };
 }
 
 const glass = "bg-[rgba(70,70,70,0.55)] text-white backdrop-blur-[2px]";
@@ -42,7 +25,7 @@ export function VideoTile({
   rank?: number | undefined;
   onOpen: () => void;
 }) {
-  const { voted, toggle } = useVote(video);
+  const { liked, toggle } = useLike(video);
   const box = useRef<HTMLDivElement>(null);
   const { autoplayPreviews } = useSettings();
   const previewing = usePreviewActive(video.id, box, autoplayPreviews);
@@ -85,14 +68,14 @@ export function VideoTile({
 
       <button
         type="button"
-        aria-pressed={voted}
-        aria-label={voted ? "Unlike" : "Like"}
+        aria-pressed={liked}
+        aria-label={liked ? "Unlike" : "Like"}
         onClick={toggle}
         className="absolute bottom-0.5 right-0.5 grid size-11 place-items-center"
       >
         <span className={`grid size-9 place-items-center rounded-full ${glass}`}>
           <Heart
-            className={`size-[18px] ${voted ? "fill-like text-like" : "text-white"}`}
+            className={`size-[18px] ${liked ? "fill-like text-like" : "text-white"}`}
             strokeWidth={2.25}
           />
         </span>

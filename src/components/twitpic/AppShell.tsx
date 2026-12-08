@@ -1,15 +1,16 @@
-import { Link } from "@tanstack/react-router";
-import { Bookmark, Flame, Search, Tv } from "lucide-react";
-import type { ReactNode } from "react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { Flame, Heart, Search, Tv } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { CoinButton, CoinsDialog, useCheckoutReturn } from "./Coins";
 import { Logo } from "./icons";
 
-const NAV = [
-  { to: "/", label: "Ranking", icon: Flame },
-  { to: "/feed", label: "Live feed", icon: Tv },
-  { to: "/search", label: "Search", icon: Search },
-  { to: "/saved", label: "Saved", icon: Bookmark },
+const TABS = [
+  { to: "/", label: "Top", icon: Flame },
+  { to: "/feed", label: "Live", icon: Tv },
+  { to: "/saved", label: "Like", icon: Heart },
 ] as const;
+
+const DESKTOP_NAV = [...TABS, { to: "/search", label: "Search", icon: Search }] as const;
 
 export function AppShell({ children, bare = false }: { children: ReactNode; bare?: boolean }) {
   useCheckoutReturn();
@@ -17,53 +18,94 @@ export function AppShell({ children, bare = false }: { children: ReactNode; bare
     <div className="min-h-dvh bg-background font-sans text-foreground">
       {!bare && (
         <header className="sticky top-0 z-30 border-b bg-background/90 backdrop-blur">
-          <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4">
-            <Link to="/" aria-label="xvideo home" className="min-h-11 flex items-center">
+          <div className="mx-auto grid h-14 max-w-6xl grid-cols-[1fr_auto_1fr] items-center px-4">
+            <nav className="hidden items-center gap-1 md:flex">
+              {DESKTOP_NAV.map(({ to, label, icon: Icon }) => (
+                <Link
+                  key={to}
+                  to={to}
+                  activeOptions={{ exact: to === "/" }}
+                  className="flex min-h-11 items-center gap-2 rounded-full px-3 text-[15px] font-semibold text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground data-[status=active]:text-foreground"
+                >
+                  <Icon className="size-[18px]" />
+                  {label}
+                </Link>
+              ))}
+            </nav>
+            <Link
+              to="/"
+              aria-label="xvideo home"
+              className="col-start-2 flex min-h-11 items-center justify-center"
+            >
               <Logo />
             </Link>
-            <div className="flex items-center gap-2">
-              <nav className="hidden items-center gap-1 md:flex">
-                {NAV.map(({ to, label, icon: Icon }) => (
-                  <Link
-                    key={to}
-                    to={to}
-                    activeOptions={{ exact: to === "/" }}
-                    className="flex min-h-11 items-center gap-2 rounded-full px-4 text-[15px] font-semibold text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground data-[status=active]:text-foreground"
-                  >
-                    <Icon className="size-[18px]" />
-                    {label}
-                  </Link>
-                ))}
-              </nav>
+            <div className="col-start-3 flex justify-end">
               <CoinButton />
             </div>
           </div>
         </header>
       )}
-      <main className={bare ? "" : "pb-24 md:pb-10"}>{children}</main>
+      <main className={bare ? "" : "pb-40 md:pb-10"}>{children}</main>
       <CoinsDialog />
-      <nav
-        className={`fixed inset-x-0 bottom-0 z-40 border-t pb-[env(safe-area-inset-bottom)] md:hidden ${
-          bare ? "border-white/10 bg-black text-white" : "bg-background/95 backdrop-blur"
+      <MobileBar dark={bare} />
+    </div>
+  );
+}
+
+/** Phones: the search field on top, the three tabs (icons only) under it. */
+function MobileBar({ dark }: { dark: boolean }) {
+  const navigate = useNavigate();
+  const [text, setText] = useState("");
+  return (
+    <div
+      className={`fixed inset-x-0 bottom-0 z-40 space-y-2 border-t px-3.5 pt-2.5 pb-[max(0.25rem,env(safe-area-inset-bottom))] md:hidden ${
+        dark ? "border-white/10 bg-black/90 text-white" : "bg-background/95 backdrop-blur"
+      }`}
+    >
+      <form
+        role="search"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const q = text.trim();
+          if (!q) return;
+          (document.activeElement as HTMLElement | null)?.blur();
+          void navigate({ to: "/search", search: { q, go: 1 } });
+        }}
+        className={`flex h-12 items-center gap-2 rounded-full border px-4 focus-within:ring-2 focus-within:ring-primary ${
+          dark ? "border-white/15 bg-white/10" : "bg-background"
         }`}
       >
-        <div className="grid grid-cols-4">
-          {NAV.map(({ to, label, icon: Icon }) => (
-            <Link
-              key={to}
-              to={to}
-              activeOptions={{ exact: to === "/" }}
-              className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
-                bare
-                  ? "text-white/60 data-[status=active]:text-white"
-                  : "text-muted-foreground data-[status=active]:text-primary"
-              }`}
-            >
-              <Icon className="size-6" />
-              {label}
-            </Link>
-          ))}
-        </div>
+        <Search className="size-5 shrink-0" aria-hidden />
+        <input
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="Search videos"
+          aria-label="Search videos"
+          enterKeyHint="search"
+          maxLength={100}
+          className={`h-full min-w-0 flex-1 bg-transparent text-[16px] outline-none ${
+            dark ? "placeholder:text-white/60" : "placeholder:text-muted-foreground"
+          }`}
+        />
+      </form>
+      <nav aria-label="Tabs" className="grid grid-cols-3">
+        {TABS.map(({ to, label, icon: Icon }) => (
+          <Link
+            key={to}
+            to={to}
+            aria-label={label}
+            activeOptions={{ exact: to === "/" }}
+            className={`group flex min-h-11 items-center justify-center ${
+              dark
+                ? "text-white/60 data-[status=active]:text-white"
+                : "text-muted-foreground data-[status=active]:text-primary"
+            }`}
+          >
+            <span className="grid h-11 w-16 place-items-center rounded-full group-data-[status=active]:bg-primary/15">
+              <Icon className="size-6 group-data-[status=active]:fill-current" />
+            </span>
+          </Link>
+        ))}
       </nav>
     </div>
   );

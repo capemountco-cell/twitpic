@@ -1,16 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { Bookmark, ExternalLink, Heart, Share, Volume2, VolumeX } from "lucide-react";
+import { ExternalLink, Heart, Share, Volume2, VolumeX } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AppShell } from "@/components/twitpic/AppShell";
 import { CoinButton, PaidRefresh } from "@/components/twitpic/Coins";
 import { AuthorRow } from "@/components/twitpic/PlayerDialog";
 import { StatusMessage, pillButton } from "@/components/twitpic/StatusMessage";
-import { shareVideo, useIsSaved } from "@/components/twitpic/VideoActions";
-import { useVote } from "@/components/twitpic/VideoTile";
+import { shareVideo, useLike } from "@/components/twitpic/VideoActions";
 import { fetchFeed, recordView } from "@/lib/twitpic/api";
 import { compact } from "@/lib/twitpic/format";
-import { addHistory, toggleSaved, updateLibrary } from "@/lib/twitpic/library";
+import { addHistory, updateLibrary } from "@/lib/twitpic/library";
 import { mergeFeed } from "@/lib/twitpic/merge";
 import { readSettings, updateSettings } from "@/lib/twitpic/settings";
 import { TapForSound } from "@/components/twitpic/TapForSound";
@@ -197,8 +196,7 @@ function FeedItem({
   onSoundBlocked: () => void;
 }) {
   const ref = useRef<HTMLVideoElement>(null);
-  const saved = useIsSaved(video.id);
-  const { voted, toggle: toggleVote } = useVote(video);
+  const { liked, toggle: toggleLike } = useLike(video);
   const [paused, setPaused] = useState(false);
   const soundBlocked = useRef(onSoundBlocked);
   soundBlocked.current = onSoundBlocked;
@@ -268,23 +266,18 @@ function FeedItem({
       )}
       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/80 to-transparent" />
 
-      <div className="absolute bottom-[calc(5.5rem+env(safe-area-inset-bottom))] right-3 flex flex-col gap-4 md:bottom-8">
-        <button type="button" className={side} aria-pressed={voted} onClick={toggleVote}>
-          <span className={sideBtn}>
-            <Heart className={`size-6 ${voted ? "fill-like text-like" : ""}`} />
-          </span>
-          {voted ? "Liked" : compact(video.stats.likes)}
-        </button>
+      <div className="absolute bottom-[calc(8.5rem+env(safe-area-inset-bottom))] right-3 flex flex-col gap-4 md:bottom-8">
         <button
           type="button"
           className={side}
-          aria-pressed={saved}
-          onClick={() => updateLibrary((l) => toggleSaved(l, video))}
+          aria-pressed={liked}
+          aria-label={liked ? "Unlike" : "Like"}
+          onClick={toggleLike}
         >
           <span className={sideBtn}>
-            <Bookmark className={`size-6 ${saved ? "fill-primary text-primary" : ""}`} />
+            <Heart className={`size-6 ${liked ? "fill-like text-like" : ""}`} />
           </span>
-          {saved ? "Saved" : "Save"}
+          {compact(video.stats.likes)}
         </button>
         <button type="button" className={side} onClick={() => shareVideo(video)}>
           <span className={sideBtn}>
@@ -300,7 +293,7 @@ function FeedItem({
         </a>
       </div>
 
-      <div className="absolute bottom-[calc(5.5rem+env(safe-area-inset-bottom))] left-4 right-20 space-y-2 md:bottom-8">
+      <div className="absolute bottom-[calc(8.5rem+env(safe-area-inset-bottom))] left-4 right-20 space-y-2 md:bottom-8">
         <AuthorRow video={video} dark />
         {video.text && (
           <p className="line-clamp-3 text-[15px] leading-snug drop-shadow">{video.text}</p>

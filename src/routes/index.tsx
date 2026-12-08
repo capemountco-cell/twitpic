@@ -8,7 +8,9 @@ import { PlayerDialog } from "@/components/twitpic/PlayerDialog";
 import { StatusMessage, pillButton } from "@/components/twitpic/StatusMessage";
 import { TileSkeleton, VideoTile } from "@/components/twitpic/VideoTile";
 import { fetchFeed } from "@/lib/twitpic/api";
-import { RANGE_OPTIONS, SORT_OPTIONS, type Range, type Sort } from "@/lib/twitpic/types";
+import { SortMenu } from "@/components/twitpic/SortMenu";
+import { updateSettings, useSettings } from "@/lib/twitpic/settings";
+import { RANGE_OPTIONS, isTall, type Range, type Sort } from "@/lib/twitpic/types";
 import { parseRange, parseSort } from "../../backend/twitpic-api/parse.ts";
 
 export const Route = createFileRoute("/")({
@@ -52,36 +54,35 @@ function Ranking() {
     staleTime: 30_000,
   });
 
-  const videos = useMemo(() => q.data?.pages.flatMap((p) => p.videos) ?? [], [q.data]);
+  const { tallOnly } = useSettings();
+  const all = useMemo(() => q.data?.pages.flatMap((p) => p.videos) ?? [], [q.data]);
+  // "Tall videos only": just the vertical ones.
+  const videos = useMemo(() => (tallOnly ? all.filter((v) => isTall(v)) : all), [all, tallOnly]);
   const first = q.data?.pages[0];
 
   return (
     <AppShell>
       <section className="mx-auto max-w-6xl px-4 pt-5">
-        <h1 className="sr-only">Trending videos</h1>
-        <div className="flex justify-end">
-          <PaidRefresh range={range} refreshedAt={first?.refreshedAt} onDone={() => q.refetch()} />
-        </div>
-
-        <div className="mt-4 space-y-2 border-b pb-3">
+        <h1 className="sr-only">Top videos</h1>
+        <div className="space-y-2.5">
           <Segmented
             label="Time range"
             options={RANGE_OPTIONS}
             value={range}
             onChange={(r) => navigate({ search: (s) => ({ ...s, range: r }) })}
           />
-          <div className="no-scrollbar flex gap-2 overflow-x-auto">
-            {SORT_OPTIONS.map((o) => (
-              <button
-                key={o.value}
-                type="button"
-                aria-pressed={o.value === sort}
-                onClick={() => navigate({ search: (s) => ({ ...s, sort: o.value }) })}
-                className="min-h-11 shrink-0 rounded-full border px-4 text-[14px] font-semibold text-muted-foreground transition-colors hover:bg-secondary aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-primary"
-              >
-                {o.label}
-              </button>
-            ))}
+          <div className="flex items-center justify-between gap-3">
+            <PaidRefresh
+              range={range}
+              refreshedAt={first?.refreshedAt}
+              onDone={() => q.refetch()}
+            />
+            <SortMenu
+              sort={sort}
+              tallOnly={tallOnly}
+              onSort={(v) => navigate({ search: (s) => ({ ...s, sort: v }) })}
+              onTallOnly={(on) => updateSettings({ tallOnly: on })}
+            />
           </div>
         </div>
 
@@ -101,6 +102,22 @@ function Ranking() {
             }
           >
             {q.error.message}
+          </StatusMessage>
+        ) : videos.length === 0 && all.length > 0 ? (
+          <StatusMessage
+            title="No tall videos here yet"
+            action={
+              <button
+                type="button"
+                className={pillButton}
+                onClick={() => updateSettings({ tallOnly: false })}
+              >
+                Show all videos
+              </button>
+            }
+          >
+            None of the videos loaded so far are vertical. Try another time range, or turn off Tall
+            videos only.
           </StatusMessage>
         ) : videos.length === 0 ? (
           <StatusMessage

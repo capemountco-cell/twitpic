@@ -11,6 +11,7 @@ import {
   useCoinsDialog,
   useWallet,
 } from "@/lib/twitpic/coins";
+import { timeAgo } from "@/lib/twitpic/format";
 import type { Range } from "@/lib/twitpic/types";
 
 /** Header pill with the coin balance; opens the shop. */
@@ -239,29 +240,58 @@ export function PaidRefresh({
     }
   };
 
+  if (dark) {
+    return (
+      <button
+        type="button"
+        onClick={run}
+        disabled={busy || fresh}
+        className="flex min-h-11 shrink-0 items-center gap-2 rounded-full bg-white/15 px-4 text-[14px] font-bold text-white transition-colors disabled:opacity-60"
+      >
+        <RefreshCw className={`size-4 ${busy ? "animate-spin" : ""}`} aria-hidden />
+        {busy ? (
+          "Refreshing…"
+        ) : fresh ? (
+          "New"
+        ) : (
+          <span className="flex items-center gap-0.5 tabular-nums">
+            <Coins className="size-3.5" aria-hidden />
+            {cost}
+          </span>
+        )}
+      </button>
+    );
+  }
+
+  // "Updated 1h ago ↻": a green dot right after an update; tapping refreshes for coins (after a confirm).
+  const ago = refreshedAt ? timeAgo(refreshedAt, now) : "";
+  const updated = !refreshedAt
+    ? "Refresh"
+    : ago === "now"
+      ? "Updated just now"
+      : `Updated ${ago} ago`;
   return (
     <button
       type="button"
-      onClick={run}
+      onClick={() => {
+        if (
+          window.confirm(
+            `Refresh this ranking now for ${cost} coins? It pulls the newest videos from X for everyone.`,
+          )
+        )
+          void run();
+      }}
       disabled={busy || fresh}
-      className={`flex min-h-11 shrink-0 items-center gap-2 rounded-full px-4 text-[14px] font-bold transition-colors disabled:opacity-60 ${
-        dark ? "bg-white/15 text-white" : "bg-primary text-primary-foreground hover:bg-primary/90"
-      }`}
+      aria-label={fresh ? "Ranking just updated" : `${updated}. Refresh now for ${cost} coins`}
+      className="flex min-h-11 shrink-0 items-center gap-2 rounded-full bg-secondary px-4 text-[14px] font-semibold transition-colors hover:bg-secondary/70 disabled:cursor-default disabled:hover:bg-secondary"
     >
-      <RefreshCw className={`size-4 ${busy ? "animate-spin" : ""}`} aria-hidden />
       {busy ? (
-        "Refreshing…"
+        <Loader2 className="size-4 animate-spin" aria-hidden />
       ) : fresh ? (
-        "Just updated"
-      ) : (
-        <>
-          Refresh
-          <span className="flex items-center gap-0.5 tabular-nums opacity-90">
-            · <Coins className="size-3.5" aria-hidden />
-            {cost}
-          </span>
-        </>
-      )}
+        <span className="size-2 rounded-full bg-emerald-500" aria-hidden />
+      ) : null}
+      <span className="text-muted-foreground">{busy ? "Refreshing…" : updated}</span>
+      {!fresh && !busy && <RefreshCw className="size-4" aria-hidden />}
     </button>
   );
 }

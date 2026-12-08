@@ -1,6 +1,7 @@
 import {
   ChevronLeft,
   ChevronRight,
+  ExternalLink,
   Eye,
   Heart,
   MessageCircle,
@@ -21,7 +22,7 @@ import { pausePreviews } from "@/lib/twitpic/preview";
 import { startPlayback, updateSettings } from "@/lib/twitpic/settings";
 import type { Video } from "@/lib/twitpic/types";
 import { Verified } from "./icons";
-import { VideoActions } from "./VideoActions";
+import { useLike, VideoActions } from "./VideoActions";
 
 export function AuthorRow({ video, dark = false }: { video: Video; dark?: boolean }) {
   return (
@@ -75,6 +76,18 @@ export function Stats({ video, dark = false }: { video: Video; dark?: boolean })
   );
 }
 
+/** "1.2K views · 340 reposts · 12 replies" */
+export function statsLine(video: Video) {
+  const parts = [
+    video.stats.views > 0 ? `${compact(video.stats.views)} views` : null,
+    `${compact(video.stats.retweets)} reposts`,
+    `${compact(video.stats.replies)} replies`,
+  ];
+  return parts.filter(Boolean).join(" · ");
+}
+
+const SPEEDS = [1, 1.5, 2, 0.5];
+
 function clock(s: number) {
   const t = Math.max(0, Math.floor(Number.isFinite(s) ? s : 0));
   return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
@@ -116,6 +129,8 @@ export function PlayerDialog({ videos, index, onIndex }: Props) {
   // Videos play with nothing on top; a tap on the video shows the controls, the post and its buttons.
   const [chrome, setChrome] = useState(false);
   const playback = usePlayback(ref, video?.id ?? "");
+  const [expanded, setExpanded] = useState(false);
+  const [rate, setRate] = useState(1);
 
   useEffect(() => {
     if (video) {
@@ -123,7 +138,12 @@ export function PlayerDialog({ videos, index, onIndex }: Props) {
       recordView(video.id);
     }
     setChrome(false);
+    setExpanded(false);
   }, [video]);
+
+  useEffect(() => {
+    if (ref.current) ref.current.playbackRate = rate;
+  }, [rate, video]);
 
   const open = index !== null;
   useEffect(() => (open ? pausePreviews() : undefined), [open]);
@@ -217,11 +237,15 @@ export function PlayerDialog({ videos, index, onIndex }: Props) {
           ref={ref}
           src={video.video.url}
           poster={video.video.poster ?? undefined}
-          className="absolute inset-0 size-full cursor-pointer object-contain"
+          className="absolute inset-0 size-full object-contain"
           playsInline
           loop
-          aria-label={chrome ? "Hide details" : "Show details and controls"}
-          onClick={() => setChrome((c) => !c)}
+        />
+        <TapLayer
+          key={`tap-${video.id}`}
+          video={video}
+          label={chrome ? "Hide details" : "Show details and controls"}
+          onTap={() => setChrome((c) => !c)}
         />
 
         <div
@@ -309,15 +333,39 @@ export function PlayerDialog({ videos, index, onIndex }: Props) {
               className="h-1 flex-1 cursor-pointer accent-white"
             />
             <span className="min-w-10 text-right">-{clock(playback.duration - playback.time)}</span>
+            <button
+              type="button"
+              aria-label={`Playback speed ${rate}x`}
+              className="grid h-8 min-w-11 place-items-center rounded-full bg-white/15 px-2 text-[13px] font-bold"
+              onClick={() => setRate((r) => SPEEDS[(SPEEDS.indexOf(r) + 1) % SPEEDS.length]!)}
+            >
+              {rate}x
+            </button>
           </div>
-          <AuthorRow video={video} dark />
+          <div className="flex items-center justify-between gap-3">
+            <AuthorRow video={video} dark />
+            <a
+              href={video.url}
+              target="_blank"
+              rel="noreferrer"
+              aria-label="Open on X"
+              className="grid size-11 shrink-0 place-items-center rounded-full bg-white/15"
+            >
+              <ExternalLink className="size-5" />
+            </a>
+          </div>
           {video.text && (
-            <p className="line-clamp-4 whitespace-pre-line text-[15px] leading-snug">
+            <button
+              type="button"
+              aria-expanded={expanded}
+              onClick={() => setExpanded((e) => !e)}
+              className={`block w-full whitespace-pre-line text-left text-[15px] leading-snug ${expanded ? "max-h-48 overflow-y-auto" : "line-clamp-2"}`}
+            >
               {video.text}
-            </p>
+            </button>
           )}
-          <Stats video={video} dark />
-          <VideoActions video={video} dark />
+          <p className="text-[13px] tabular-nums text-white/70">{statsLine(video)}</p>
+          <VideoActions video={video} dark onX={false} />
           <div className="flex justify-between sm:hidden">
             <button
               type="button"
@@ -339,5 +387,46 @@ export function PlayerDialog({ videos, index, onIndex }: Props) {
         </div>
       </div>
     </div>
+  );
+}
+
+/** Over the video: one tap shows or hides the controls; a double tap likes it, with a heart burst. */
+function TapLayer({ video, label, onTap }: { video: Video; label: string; onTap: () => void }) {
+  const { liked, toggle } = useLike(video);
+  const [burst, setBurst] = useState(0);
+  const timer = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (timer.current) window.clearTimeout(timer.current);
+    },
+    [],
+  );
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      className="absolute inset-0 size-full cursor-pointer"
+      onClick={() => {
+        if (timer.current) {
+          window.clearTimeout(timer.current);
+          timer.current = null;
+          if (!liked) toggle();
+          setBurst((b) => b + 1);
+          return;
+        }
+        timer.current = window.setTimeout(() => {
+          timer.current = null;
+          onTap();
+        }, 250);
+      }}
+    >
+      {burst > 0 && (
+        <Heart
+          key={burst}
+          aria-hidden
+          className="pointer-events-none absolute left-1/2 top-1/2 size-24 animate-[heart-burst_700ms_ease-out_forwards] fill-like text-like drop-shadow-lg"
+        />
+      )}
+    </button>
   );
 }
