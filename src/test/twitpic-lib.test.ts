@@ -105,17 +105,19 @@ describe("feed", () => {
 });
 
 describe("playback settings", () => {
-  it("defaults to autoplay previews and sound off", () => {
+  it("defaults to autoplay previews, sound off and no On X button", () => {
     expect(parseSettings(null)).toEqual({
       autoplayPreviews: true,
       soundOnOpen: false,
       tallOnly: false,
+      showOnX: false,
     });
     expect(parseSettings("{oops")).toEqual(DEFAULT_SETTINGS);
     expect(parseSettings(JSON.stringify({ autoplayPreviews: false, soundOnOpen: "x" }))).toEqual({
       autoplayPreviews: false,
       soundOnOpen: false,
       tallOnly: false,
+      showOnX: false,
     });
   });
 });

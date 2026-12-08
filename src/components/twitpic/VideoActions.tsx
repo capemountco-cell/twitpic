@@ -2,6 +2,7 @@ import { ExternalLink, Heart, Share } from "lucide-react";
 import { vote } from "@/lib/twitpic/api";
 import { compact } from "@/lib/twitpic/format";
 import { setVoted, toggleSaved, updateLibrary, useLibrary, voterId } from "@/lib/twitpic/library";
+import { useSettings } from "@/lib/twitpic/settings";
 import { track } from "@/lib/twitpic/taste";
 import { openShare, tinyURL } from "./ShareSheet";
 import type { Video } from "@/lib/twitpic/types";
@@ -42,7 +43,7 @@ export function useLike(video: Video) {
   return { liked, toggle };
 }
 
-/** A big Like button and Share, plus On X unless it is shown elsewhere (as beside the author). */
+/** A big Like button and Share, plus On X when the "Show On X button" setting is on. */
 export function VideoActions({
   video,
   dark = false,
@@ -53,6 +54,7 @@ export function VideoActions({
   onX?: boolean;
 }) {
   const { liked, toggle } = useLike(video);
+  const showOnX = useSettings().showOnX && onX;
   const round = `grid size-12 shrink-0 place-items-center rounded-full transition-colors ${
     dark ? "bg-white/15 text-white hover:bg-white/25" : "bg-secondary hover:bg-secondary/70"
   }`;
@@ -77,7 +79,7 @@ export function VideoActions({
       <button type="button" aria-label="Share" className={round} onClick={() => shareVideo(video)}>
         <Share className="size-5" />
       </button>
-      {onX && (
+      {showOnX && (
         <a
           className={round}
           href={video.url}

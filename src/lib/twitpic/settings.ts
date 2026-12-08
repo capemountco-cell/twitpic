@@ -8,12 +8,15 @@ export type Settings = {
   soundOnOpen: boolean;
   /** Rankings show only vertical (portrait) videos. */
   tallOnly: boolean;
+  /** The player shows an "On X" button that opens the post on x.com. Off by default. */
+  showOnX: boolean;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
   autoplayPreviews: true,
   soundOnOpen: false,
   tallOnly: false,
+  showOnX: false,
 };
 const KEY = "twitpic.settings.v1";
 
@@ -29,6 +32,7 @@ export function parseSettings(raw: string | null): Settings {
       soundOnOpen:
         typeof v.soundOnOpen === "boolean" ? v.soundOnOpen : DEFAULT_SETTINGS.soundOnOpen,
       tallOnly: typeof v.tallOnly === "boolean" ? v.tallOnly : DEFAULT_SETTINGS.tallOnly,
+      showOnX: typeof v.showOnX === "boolean" ? v.showOnX : DEFAULT_SETTINGS.showOnX,
     };
   } catch {
     return DEFAULT_SETTINGS;

@@ -70,6 +70,7 @@ struct SettingsView: View {
     @State private var askAge = false
     @AppStorage(Settings.autoplayPreviewsKey) private var autoplayPreviews = true
     @AppStorage(Settings.soundOnOpenKey) private var soundOnOpen = false
+    @AppStorage(Settings.showOnXKey) private var showOnX = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @State private var cleared = false
@@ -88,6 +89,10 @@ struct SettingsView: View {
                     Toggle(isOn: $soundOnOpen) {
                         Text("Sound on when opening a video")
                         Text("Off: videos start muted. The speaker button changes this setting.")
+                    }
+                    Toggle(isOn: $showOnX) {
+                        Text("Show “On X” button")
+                        Text("Adds a button to the player that opens the post on X.")
                     }
                 } header: {
                     Text("Playback")

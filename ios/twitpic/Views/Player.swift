@@ -448,6 +448,7 @@ private struct SideRail: View {
     let openOnX: () -> Void
     @Environment(\.modelContext) private var context
     @Query private var liked: [SavedVideo]
+    @AppStorage(Settings.showOnXKey) private var showOnX = false
 
     init(video: Video, openOnX: @escaping () -> Void) {
         self.video = video
@@ -473,9 +474,11 @@ private struct SideRail: View {
             .simultaneousGesture(TapGesture().onEnded { Taste.track(.share, video.id) })
             .accessibilityLabel("Share")
 
-            Button(action: openOnX) { item("arrow.up.right.square", "On X", tint: .white) }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Open on X")
+            if showOnX {
+                Button(action: openOnX) { item("arrow.up.right.square", "On X", tint: .white) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Open on X")
+            }
         }
         .frame(width: 60)
     }

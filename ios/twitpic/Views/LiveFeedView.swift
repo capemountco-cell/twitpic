@@ -241,6 +241,7 @@ private struct SideActions: View {
     @Environment(\.modelContext) private var context
     @Environment(\.openURL) private var openURL
     @Query private var liked: [SavedVideo]
+    @AppStorage(Settings.showOnXKey) private var showOnX = false
 
     init(video: Video) {
         self.video = video
@@ -259,11 +260,13 @@ private struct SideActions: View {
             .accessibilityLabel(isLiked ? "Unlike" : "Like")
             ShareLink(item: Shortlink.url(for: video)) { item("square.and.arrow.up", "Share") }
                 .simultaneousGesture(TapGesture().onEnded { Taste.track(.share, video.id) })
-            Button {
-                Taste.track(.openX, video.id)
-                openURL(video.url)
-            } label: { item("arrow.up.right.square", "X") }
-                .accessibilityLabel("Open on X")
+            if showOnX {
+                Button {
+                    Taste.track(.openX, video.id)
+                    openURL(video.url)
+                } label: { item("arrow.up.right.square", "X") }
+                    .accessibilityLabel("Open on X")
+            }
         }
         .buttonStyle(.plain)
     }
