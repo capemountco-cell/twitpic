@@ -10,7 +10,7 @@ import { fetchForYou, recordView } from "@/lib/twitpic/api";
 import { compact } from "@/lib/twitpic/format";
 import { addHistory, updateLibrary } from "@/lib/twitpic/library";
 import { mergeFeed } from "@/lib/twitpic/merge";
-import { readSettings, updateSettings } from "@/lib/twitpic/settings";
+import { readSettings, updateSettings, useSettings } from "@/lib/twitpic/settings";
 import { track, useWatchTracking } from "@/lib/twitpic/taste";
 import type { Video } from "@/lib/twitpic/types";
 
@@ -197,6 +197,7 @@ function FeedItem({
 }) {
   const ref = useRef<HTMLVideoElement>(null);
   const { liked, toggle: toggleLike } = useLike(video);
+  const { showOnX } = useSettings();
   useWatchTracking(ref, video.id, active && near);
   const [paused, setPaused] = useState(false);
   const soundBlocked = useRef(onSoundBlocked);
@@ -286,18 +287,20 @@ function FeedItem({
           </span>
           Share
         </button>
-        <a
-          className={side}
-          href={video.url}
-          target="_blank"
-          rel="noreferrer"
-          onClick={() => track({ kind: "open_x", id: video.id })}
-        >
-          <span className={sideBtn}>
-            <ExternalLink className="size-6" />
-          </span>
-          X
-        </a>
+        {showOnX && (
+          <a
+            className={side}
+            href={video.url}
+            target="_blank"
+            rel="noreferrer"
+            onClick={() => track({ kind: "open_x", id: video.id })}
+          >
+            <span className={sideBtn}>
+              <ExternalLink className="size-6" />
+            </span>
+            X
+          </a>
+        )}
       </div>
 
       <div className="absolute bottom-[calc(10rem+env(safe-area-inset-bottom))] left-4 right-20 space-y-2 md:bottom-8">

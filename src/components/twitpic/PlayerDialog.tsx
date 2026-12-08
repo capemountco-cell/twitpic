@@ -17,7 +17,7 @@ import { compact, timeAgo } from "@/lib/twitpic/format";
 import { recordView } from "@/lib/twitpic/api";
 import { addHistory, updateLibrary } from "@/lib/twitpic/library";
 import { pausePreviews } from "@/lib/twitpic/preview";
-import { startPlayback, updateSettings } from "@/lib/twitpic/settings";
+import { startPlayback, updateSettings, useSettings } from "@/lib/twitpic/settings";
 import { track, useWatchTracking } from "@/lib/twitpic/taste";
 import type { Video } from "@/lib/twitpic/types";
 import { Verified } from "./icons";
@@ -370,6 +370,7 @@ export function PlayerDialog({ videos, index, onIndex }: Props) {
 /** TikTok-style column on the right: like (with count), share, open on X. */
 function SideRail({ video }: { video: Video }) {
   const { liked, toggle } = useLike(video);
+  const { showOnX } = useSettings();
   const item =
     "pointer-events-auto flex w-14 flex-col items-center gap-0.5 text-[13px] font-bold drop-shadow";
   return (
@@ -393,17 +394,19 @@ function SideRail({ video }: { video: Video }) {
         <Share className="size-8" strokeWidth={1.8} />
         Share
       </button>
-      <a
-        href={video.url}
-        target="_blank"
-        rel="noreferrer"
-        aria-label="Open on X"
-        onClick={() => track({ kind: "open_x", id: video.id })}
-        className={item}
-      >
-        <ExternalLink className="size-[30px]" strokeWidth={1.8} />
-        On X
-      </a>
+      {showOnX && (
+        <a
+          href={video.url}
+          target="_blank"
+          rel="noreferrer"
+          aria-label="Open on X"
+          onClick={() => track({ kind: "open_x", id: video.id })}
+          className={item}
+        >
+          <ExternalLink className="size-[30px]" strokeWidth={1.8} />
+          On X
+        </a>
+      )}
     </div>
   );
 }

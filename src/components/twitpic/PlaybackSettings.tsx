@@ -76,6 +76,12 @@ export function PlaybackSettings() {
           checked={s.soundOnOpen}
           onChange={(on) => set({ soundOnOpen: on })}
         />
+        <Toggle
+          label="Show “On X” button"
+          hint="Adds a button to the player that opens the post on X."
+          checked={s.showOnX}
+          onChange={(on) => set({ showOnX: on })}
+        />
       </div>
       <p className="mt-3 flex gap-2.5 rounded-xl bg-primary/10 px-3.5 py-3 text-[13px] leading-[18px] text-foreground">
         <VolumeX className="mt-px size-[18px] shrink-0 text-primary" aria-hidden />

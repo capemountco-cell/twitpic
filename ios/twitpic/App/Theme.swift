@@ -40,6 +40,8 @@ enum Settings {
     static let sensitiveOnlyKey = "sensitiveOnly"
     /// Rankings show only vertical (portrait) videos.
     static let tallOnlyKey = "tallOnly"
+    /// The player shows an "On X" button that opens the post on x.com. Off by default.
+    static let showOnXKey = "showOnX"
 
     static func contentFilter(showSensitive: Bool, sensitiveOnly: Bool) -> ContentFilter {
         showSensitive ? (sensitiveOnly ? .only : .all) : .safe
