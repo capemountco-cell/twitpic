@@ -8,7 +8,7 @@ import { PlayerDialog } from "@/components/twitpic/PlayerDialog";
 import { StatusMessage } from "@/components/twitpic/StatusMessage";
 import { TileSkeleton, VideoTile } from "@/components/twitpic/VideoTile";
 import { pillButton } from "@/components/twitpic/StatusMessage";
-import { ApiError, searchVideos } from "@/lib/twitpic/api";
+import { ApiError, fetchTopics, searchVideos } from "@/lib/twitpic/api";
 import { useQueryClient } from "@tanstack/react-query";
 import { openCoins, setSearchResult, useWallet } from "@/lib/twitpic/coins";
 import type { Video } from "@/lib/twitpic/types";
@@ -34,8 +34,6 @@ function writeCache(q: string, videos: Video[]) {
     /* storage full or blocked */
   }
 }
-
-const SUGGESTIONS = ["NBA", "cats", "F1", "anime", "music", "football", "gaming", "news"];
 
 export const Route = createFileRoute("/search")({
   // go=1 means the search was typed in the bottom bar just now, so it runs (and may cost a coin).
@@ -63,6 +61,12 @@ function SearchPage() {
   const [requested, setRequested] = useState<string | null>(null);
   const wallet = useWallet();
   const qc = useQueryClient();
+  // What's trending on X right now; the server pulls it hourly, so this costs no search.
+  const trends = useQuery({
+    queryKey: ["topics"],
+    queryFn: ({ signal }) => fetchTopics(signal),
+    staleTime: 10 * 60_000,
+  });
   const cost = wallet.data?.costs.search ?? 1;
   const freeLeft = wallet.data?.freeSearchesLeft ?? 0;
   const cached = q ? readCache(q) : null;
@@ -161,9 +165,19 @@ function SearchPage() {
                 ? `${freeLeft} free search${freeLeft === 1 ? "" : "es"} left today for everyone on xvideo. After that, each search costs ${cost} coin.`
                 : `Today's free searches are used up. Each search costs ${cost} coin until they reset at midnight UTC.`}
             </p>
-            <h2 className="text-[17px] font-extrabold">Popular topics</h2>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {SUGGESTIONS.map((s) => (
+            {(trends.isPending || !!trends.data?.length) && (
+              <h2 className="text-[17px] font-extrabold">Trending now</h2>
+            )}
+            <div className="mt-3 flex flex-wrap gap-2" aria-busy={trends.isPending}>
+              {trends.isPending &&
+                [72, 96, 64, 110, 84, 70].map((w, i) => (
+                  <span
+                    key={i}
+                    className="h-11 animate-pulse rounded-full bg-secondary"
+                    style={{ width: w }}
+                  />
+                ))}
+              {(trends.data ?? []).map((s) => (
                 <button
                   key={s}
                   type="button"

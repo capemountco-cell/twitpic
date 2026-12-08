@@ -359,6 +359,20 @@ export function searchQuery(
   return `${cleaned} filter:native_video -filter:replies -filter:retweets${safetyFilter(safety)}${exclusions(feed)}`;
 }
 
+/** TwitterAPI.io /twitter/trends items → trend names in rank order, short, unique, no control characters. */
+export function trendNames(list: unknown[]): string[] {
+  const out: { name: string; rank: number }[] = [];
+  const seen = new Set<string>();
+  list.forEach((item, i) => {
+    const t = (item as J)?.trend ?? item;
+    const name = typeof t?.name === "string" ? t.name.replace(/\p{Cc}/gu, " ").trim() : "";
+    if (!name || name.length > 40 || seen.has(name.toLowerCase())) return;
+    seen.add(name.toLowerCase());
+    out.push({ name, rank: typeof t?.rank === "number" ? t.rank : i + 1 });
+  });
+  return out.sort((a, b) => a.rank - b.rank).map((x) => x.name);
+}
+
 export function searchKey(q: string): string {
   return "search:" + q.toLowerCase().replace(/\s+/g, " ").trim().slice(0, 100);
 }

@@ -121,6 +121,13 @@ export const startCheckout = (pack: string) =>
 export const claimCoins = (sessionId: string) =>
   post<{ balance: number; added: number }>("claim", { sessionId });
 
+/** What's trending on X right now (worldwide), refreshed hourly by the server. Empty if unavailable. */
+export async function fetchTopics(signal?: AbortSignal): Promise<string[]> {
+  const u = new URL(API_BASE);
+  u.searchParams.set("action", "topics");
+  return (await get<{ topics: string[] }>(u.toString(), signal)).topics ?? [];
+}
+
 export async function fetchVideo(id: string, signal?: AbortSignal): Promise<Video> {
   const u = new URL(API_BASE);
   u.searchParams.set("action", "video");

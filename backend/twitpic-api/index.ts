@@ -4,6 +4,7 @@
 //        &safe=1 (X-safe only, default) | 0 (everything) | only (only videos X marks sensitive)
 //   GET  ?action=video&id=<tweet id>
 //   GET  ?action=health
+//   GET  ?action=topics                                         → {"topics": [names], "refreshedAt"}
 //   POST ?action=vote      {"id", "voter", "on"}               → {"votes"}
 //   Coins (header X-Twitpic-Device: <install uuid>, the device's wallet key):
 //   GET  ?action=wallet                                         → {"balance", "costs", "packs", ...}
@@ -51,6 +52,7 @@ import {
   interleave,
   toRow,
   trendingQuery,
+  trendNames,
   hashSecret,
   verifySecret,
   newSessionToken,
@@ -174,6 +176,57 @@ async function searchTwitter(
     cursor = page.nextCursor;
   }
   return [...all.values()];
+}
+
+// ---------- trending topics (search suggestions) ----------
+
+const TRENDS_KEY = "trends:worldwide";
+/** X's trends move hourly; one pull an hour costs about 30 trends' worth of credits. */
+const TRENDS_REFRESH_MIN = 60;
+
+/** Pulls X's worldwide trends (WOEID 1) into twitpic_fetches, the names kept in tweet_ids. */
+async function refreshTrends(): Promise<void> {
+  try {
+    const lim = await getLimits();
+    if (!API_KEY || lim.paused || (await creditsToday()) >= lim.dailyCreditCap) return;
+    const r = await fetch("https://api.twitterapi.io/twitter/trends?woeid=1&count=30", {
+      headers: { "X-API-Key": API_KEY },
+      signal: AbortSignal.timeout(15000),
+    });
+    const body = await r.json().catch(() => null);
+    const list: unknown[] = Array.isArray(body?.trends) ? body.trends : [];
+    await addCredits(creditsFor(list.length));
+    const names = trendNames(list);
+    if (!r.ok || !names.length) throw new Error(`trends ${r.status} ${body?.msg ?? ""}`.trim());
+    await recordFetch(TRENDS_KEY, names, null, TRENDS_REFRESH_MIN);
+  } catch (e) {
+    console.error("trends", e);
+    // Keep the last good list; just let the next request try again soon.
+    await db(`twitpic_fetches?fetch_key=eq.${encodeURIComponent(TRENDS_KEY)}`, {
+      method: "PATCH",
+      headers: { Prefer: "return=minimal" },
+      body: JSON.stringify({
+        fetched_at: new Date(Date.now() - (TRENDS_REFRESH_MIN - 5) * 60_000).toISOString(),
+      }),
+    });
+  }
+}
+
+async function topics(): Promise<Response> {
+  const state = await getFetch(TRENDS_KEY);
+  const ageMin = state ? (Date.now() - Date.parse(state.fetched_at)) / 60_000 : Infinity;
+  if (ageMin > TRENDS_REFRESH_MIN && (await claim(TRENDS_KEY, TRENDS_REFRESH_MIN))) {
+    if (!state?.tweet_ids?.length) await refreshTrends();
+    else {
+      const rt = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } })
+        .EdgeRuntime;
+      if (rt) rt.waitUntil(refreshTrends());
+      else void refreshTrends();
+    }
+  }
+  const now = await getFetch(TRENDS_KEY);
+  const names = (now?.tweet_ids ?? []).slice(0, 12);
+  return json({ topics: names, refreshedAt: names.length ? now?.fetched_at : null }, 200, 300);
 }
 
 /** The day's TwitterAPI.io budget is used up; nothing was fetched or charged. */
@@ -1311,6 +1364,8 @@ Deno.serve(async (req) => {
         return json({ error: "Update xvideo: search now costs coins." }, 410);
       case "video":
         return await video(p);
+      case "topics":
+        return await topics();
       case "health":
         return json({
           ok: true,

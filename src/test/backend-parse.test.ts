@@ -36,6 +36,7 @@ import {
   toVideo,
   trendingQuery,
   type Video,
+  trendNames,
 } from "../../backend/twitpic-api/parse.ts";
 
 const tweet = (over: Record<string, unknown> = {}) => ({
@@ -492,3 +493,19 @@ const ALL = {
   maxPerAuthor: 0,
   maxPerTopic: 0,
 };
+
+describe("trendNames", () => {
+  it("keeps names in rank order, drops duplicates, blanks and long ones", () => {
+    expect(
+      trendNames([
+        { trend: { name: "#WWE", rank: 2, target: { query: "#WWE" } } },
+        { trend: { name: "Lakers", rank: 1 } },
+        { trend: { name: "lakers", rank: 3 } },
+        { trend: { name: "" } },
+        { trend: { name: "x".repeat(41), rank: 4 } },
+        { trend: { name: "Taylor Swift", rank: 5 } },
+      ]),
+    ).toEqual(["Lakers", "#WWE", "Taylor Swift"]);
+    expect(trendNames([])).toEqual([]);
+  });
+});
