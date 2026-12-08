@@ -350,6 +350,8 @@ struct PaidRefreshButton: View {
     let range: TimeRange
     let refreshedAt: Date?
     var dark = false
+    /// Just the arrow (a green dot right after an update), for the toolbar.
+    var iconOnly = false
     let onDone: () async -> Void
 
     private let store = CoinStore.shared
@@ -361,7 +363,21 @@ struct PaidRefreshButton: View {
         TimelineView(.periodic(from: .now, by: 15)) { context in
             let cooling = refreshedAt.map { context.date.timeIntervalSince($0) < Double(store.cooldownMin * 60) } ?? false
             Button(action: tap) {
-                if dark {
+                if iconOnly {
+                    ZStack(alignment: .topTrailing) {
+                        if working {
+                            ProgressView()
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                                .foregroundStyle(cooling ? Color.secondary : Theme.accent)
+                        }
+                        if cooling && !working {
+                            Circle().fill(Color.green).frame(width: 7, height: 7).offset(x: 3, y: -2)
+                        }
+                    }
+                    .frame(minWidth: 32, minHeight: 44)
+                    .contentShape(Rectangle())
+                } else if dark {
                     HStack(spacing: 5) {
                         if working {
                             ProgressView().controlSize(.small).tint(.white)

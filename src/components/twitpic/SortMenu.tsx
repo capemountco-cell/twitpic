@@ -49,7 +49,7 @@ export function SortMenu({
         ) : (
           <ListFilter className="size-4" aria-hidden />
         )}
-        {label}
+        <span className="max-[359px]:sr-only">{label}</span>
         <ChevronDown className="size-4" aria-hidden />
         {tallOnly && <span className="sr-only">, tall videos only</span>}
       </button>

@@ -61,22 +61,27 @@ function Ranking() {
   const first = q.data?.pages[0];
 
   return (
-    <AppShell>
+    <AppShell
+      headerLeft={
+        <PaidRefresh
+          range={range}
+          refreshedAt={first?.refreshedAt}
+          onDone={() => q.refetch()}
+          iconOnly
+        />
+      }
+    >
       <section className="mx-auto max-w-6xl px-4 pt-5">
         <h1 className="sr-only">Top videos</h1>
-        <div className="space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
           <Segmented
             label="Time range"
             options={RANGE_OPTIONS}
             value={range}
             onChange={(r) => navigate({ search: (s) => ({ ...s, range: r }) })}
+            compact
           />
-          <div className="flex items-center justify-between gap-3">
-            <PaidRefresh
-              range={range}
-              refreshedAt={first?.refreshedAt}
-              onDone={() => q.refetch()}
-            />
+          <div className="shrink-0">
             <SortMenu
               sort={sort}
               tallOnly={tallOnly}

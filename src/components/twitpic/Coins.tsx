@@ -398,11 +398,14 @@ export function PaidRefresh({
   refreshedAt,
   onDone,
   dark = false,
+  iconOnly = false,
 }: {
   range: Range;
   refreshedAt: string | null | undefined;
   onDone: () => void;
   dark?: boolean;
+  /** Just the refresh arrow (a green dot right after an update), for the header. */
+  iconOnly?: boolean;
 }) {
   const qc = useQueryClient();
   const w = useWallet();
@@ -469,6 +472,38 @@ export function PaidRefresh({
     : ago === "now"
       ? "Updated just now"
       : `Updated ${ago} ago`;
+  const confirmRun = () => {
+    if (
+      window.confirm(
+        `${updated}. Refresh this ranking now for ${cost} coins? It pulls the newest videos from X for everyone.`,
+      )
+    )
+      void run();
+  };
+  if (iconOnly) {
+    return (
+      <button
+        type="button"
+        onClick={confirmRun}
+        disabled={busy || fresh}
+        title={updated}
+        aria-label={fresh ? "Ranking just updated" : `${updated}. Refresh now for ${cost} coins`}
+        className="relative grid size-11 shrink-0 place-items-center rounded-full transition-colors hover:bg-secondary disabled:cursor-default disabled:hover:bg-transparent"
+      >
+        {busy ? (
+          <Loader2 className="size-5 animate-spin" aria-hidden />
+        ) : (
+          <RefreshCw className={`size-5 ${fresh ? "text-muted-foreground" : ""}`} aria-hidden />
+        )}
+        {fresh && !busy && (
+          <span
+            className="absolute right-2 top-2 size-2 rounded-full bg-emerald-500 ring-2 ring-background"
+            aria-hidden
+          />
+        )}
+      </button>
+    );
+  }
   return (
     <button
       type="button"

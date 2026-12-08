@@ -47,6 +47,7 @@ import {
   searchQuery,
   sortVideos,
   dedupeVideos,
+  interleave,
   toRow,
   trendingQuery,
   hashSecret,
@@ -548,8 +549,23 @@ async function search(req: Request): Promise<Response> {
     ids = state.tweet_ids;
   } else {
     try {
-      const videos = await searchTwitter(q, "Top", 1);
-      await upsertVideos(videos, safety === "only");
+      let videos: Video[];
+      if (safety === "all") {
+        // X's default search leaves sensitive posts out, so "everything" also runs the sensitive-only query.
+        const [plain, sensitive] = await Promise.all([
+          searchTwitter(q, "Top", 1),
+          searchTwitter(searchQuery(raw, lim.feed, "only")!, "Top", 1).catch((e) => {
+            console.error("sensitive search", e);
+            return [] as Video[];
+          }),
+        ]);
+        await upsertVideos(plain, false);
+        await upsertVideos(sensitive, true);
+        videos = interleave(plain, sensitive);
+      } else {
+        videos = await searchTwitter(q, "Top", 1);
+        await upsertVideos(videos, safety === "only");
+      }
       ids = videos.map((v) => v.id);
       await db("twitpic_fetches?on_conflict=fetch_key", {
         method: "POST",
@@ -900,9 +916,11 @@ async function forYou(req: Request, p: URLSearchParams): Promise<Response> {
     seenBy(device),
   ]);
   // The admin's blocked words/handles, duration limits and de-duplication apply here too.
-  const pool = sortVideos(rows, "likes", Date.now(), { ...lim.feed, maxPerAuthor: 0 }).filter(
-    (v) => !exclude.has(v.id),
-  );
+  const pool = sortVideos(rows, "likes", Date.now(), {
+    ...lim.feed,
+    maxPerAuthor: 0,
+    maxPerTopic: 0,
+  }).filter((v) => !exclude.has(v.id));
   const opts = {
     nowMs: Date.now(),
     limit,

@@ -40,6 +40,7 @@ export type FeedConfig = {
   topicDecay: number;
   topicFloor: number;
   maxPerAuthor: number;
+  maxPerTopic: number;
   minDurationSec: number;
   maxDurationSec: number;
   blockedWords: string[];
