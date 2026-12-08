@@ -218,10 +218,26 @@ function SearchPage() {
           </StatusMessage>
         ) : (
           <>
-            <p className="mt-4 text-[14px] text-muted-foreground">
-              {videos.length} popular video{videos.length === 1 ? "" : "s"} for “{q}”
-            </p>
-            <div className="mt-2 grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4">
+            <div className="mt-4 flex items-center gap-3">
+              <div className="min-w-0 flex-1">
+                <h1 className="truncate text-[24px] font-extrabold leading-tight">{q}</h1>
+                <p className="text-[14px] text-muted-foreground">
+                  {videos.length} popular video{videos.length === 1 ? "" : "s"}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Clear search"
+                className="grid size-11 shrink-0 place-items-center rounded-full bg-secondary transition hover:bg-secondary/80"
+                onClick={() => {
+                  setText("");
+                  go("");
+                }}
+              >
+                <X className="size-[18px]" />
+              </button>
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4">
               {videos.map((v, i) => (
                 <VideoTile key={v.id} video={v} onOpen={() => setOpen(i)} />
               ))}

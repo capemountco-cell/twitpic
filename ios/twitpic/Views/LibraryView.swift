@@ -12,6 +12,7 @@ struct LibraryView: View {
     @State private var player: PlayerTarget?
     /// True while this tab is hidden behind another one.
     @Environment(\.previewsPaused) private var tabHidden
+    @Environment(\.bottomBarHeight) private var barHeight
     @State private var confirmClear = false
     @Query(sort: \SavedVideo.savedAt, order: .reverse) private var saved: [SavedVideo]
     @Query(sort: \WatchedVideo.watchedAt, order: .reverse) private var history: [WatchedVideo]
@@ -47,6 +48,7 @@ struct LibraryView: View {
                 }
                 .padding(16)
             }
+            .contentMargins(.bottom, barHeight)
             .navigationTitle("Like")
             .toolbar {
                 if section == .history && !history.isEmpty {

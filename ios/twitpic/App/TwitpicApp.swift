@@ -26,6 +26,8 @@ struct RootView: View {
     @State private var query = ""
     @State private var request: SearchRequest?
     @State private var searching = false
+    /// Height of the search field and tabs, so scrolling screens can end above them.
+    @State private var barHeight: CGFloat = 140
     @FocusState private var fieldFocused: Bool
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
@@ -34,10 +36,17 @@ struct RootView: View {
         ZStack {
             page(RankingView(), shown: tab == .ranking && !searching)
             page(LiveFeedView(isActive: tab == .live && !searching), shown: tab == .live && !searching)
+                .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: barHeight) }
             page(LibraryView(), shown: tab == .like && !searching)
             page(SearchView(query: $query, request: request), shown: searching)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
+        .environment(\.bottomBarHeight, barHeight)
+        // An overlay, not a safe-area inset: the inset did not reach the scroll views inside each
+        // NavigationStack, so their last row stayed hidden behind the bar. They add barHeight themselves.
+        .overlay(alignment: .bottom) {
+            bottomBar
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
+        }
         .sheet(isPresented: $coins.showSheet) { CoinsSheet() }
         .task { await coins.load() }
         .onChange(of: scenePhase) { _, phase in
