@@ -100,7 +100,7 @@ function MobileBar({ dark }: { dark: boolean }) {
                 : "text-muted-foreground data-[status=active]:text-primary"
             }`}
           >
-            <span className="grid h-8 w-[60px] place-items-center rounded-full group-data-[status=active]:bg-primary/20">
+            <span className="grid h-8 w-[60px] place-items-center">
               <Icon className="size-6 group-data-[status=active]:fill-current" />
             </span>
             <span className="text-[12px] font-semibold group-data-[status=active]:font-bold">
