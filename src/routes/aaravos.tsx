@@ -196,8 +196,8 @@ function Dashboard({
   return (
     <div className="min-h-dvh bg-secondary/40">
       <header className="sticky top-0 z-30 border-b bg-background/90 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4">
-          <div className="flex items-center gap-3">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-2">
+          <div className="flex min-h-11 items-center gap-3">
             <Link to="/" aria-label="xvideo home" className="flex min-h-11 items-center">
               <Logo />
             </Link>
@@ -205,37 +205,54 @@ function Dashboard({
               ADMIN
             </span>
           </div>
-          <div className="flex items-center gap-2">
-            <select
-              aria-label="Period"
-              value={days}
-              onChange={(e) => setDays(Number(e.target.value))}
-              className="h-10 rounded-md border bg-background px-2 text-[14px]"
+          <div className="flex items-center gap-1 sm:order-last">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-11"
+              aria-label="Reload"
+              onClick={reload}
             >
-              <option value={1}>Today</option>
-              <option value={7}>7 days</option>
-              <option value={30}>30 days</option>
-              <option value={90}>90 days</option>
-            </select>
-            <Button variant="ghost" size="icon" aria-label="Reload" onClick={reload}>
-              <RefreshCw className={`size-4 ${q.isFetching ? "animate-spin" : ""}`} />
+              <RefreshCw className={`size-[18px] ${q.isFetching ? "animate-spin" : ""}`} />
             </Button>
             <Button
               variant="ghost"
               size="icon"
+              className="size-11"
               aria-label="Sign out"
               onClick={() => {
                 adminCall(adminKey, "admin_logout").catch(() => {});
                 onSignOut();
               }}
             >
-              <LogOut className="size-4" />
+              <LogOut className="size-[18px]" />
             </Button>
+          </div>
+          <div
+            role="group"
+            aria-label="Period"
+            className="grid w-full grid-cols-4 gap-1 rounded-xl bg-secondary p-1 sm:ml-auto sm:w-auto"
+          >
+            {PERIODS.map(([n, label]) => (
+              <button
+                key={n}
+                type="button"
+                aria-pressed={days === n}
+                onClick={() => setDays(n)}
+                className={`h-9 rounded-lg px-3 text-[14px] transition-colors ${
+                  days === n
+                    ? "bg-background font-bold text-foreground"
+                    : "font-semibold text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6">
+      <main className="mx-auto min-w-0 max-w-6xl space-y-6 px-4 py-4 sm:py-6">
         {q.isPending ? (
           <p className="text-muted-foreground">Loading…</p>
         ) : q.isError ? (
@@ -244,19 +261,33 @@ function Dashboard({
           <>
             <Overview data={q.data} />
             <Tabs defaultValue="usage">
-              <TabsList className="flex h-auto flex-wrap justify-start">
-                <TabsTrigger value="usage">Usage</TabsTrigger>
-                <TabsTrigger value="videos">Videos</TabsTrigger>
-                <TabsTrigger value="searches">Searches</TabsTrigger>
-                <TabsTrigger value="money">Coins & sales</TabsTrigger>
-                <TabsTrigger value="rankings">Rankings</TabsTrigger>
-                <TabsTrigger value="limits">Limits</TabsTrigger>
-                <TabsTrigger value="account">Account</TabsTrigger>
+              <TabsList className="-mx-4 flex h-auto w-[calc(100%+2rem)] justify-start gap-1.5 overflow-x-auto bg-transparent px-4 pb-1 [scrollbar-width:none] sm:mx-0 sm:w-auto sm:flex-wrap sm:bg-muted sm:p-1">
+                <TabsTrigger value="usage" className={tab}>
+                  Usage
+                </TabsTrigger>
+                <TabsTrigger value="videos" className={tab}>
+                  Videos
+                </TabsTrigger>
+                <TabsTrigger value="searches" className={tab}>
+                  Searches
+                </TabsTrigger>
+                <TabsTrigger value="money" className={tab}>
+                  Coins & sales
+                </TabsTrigger>
+                <TabsTrigger value="rankings" className={tab}>
+                  Rankings
+                </TabsTrigger>
+                <TabsTrigger value="limits" className={tab}>
+                  Limits
+                </TabsTrigger>
+                <TabsTrigger value="account" className={tab}>
+                  Account
+                </TabsTrigger>
               </TabsList>
               <TabsContent value="usage">
                 <DailyTable data={q.data} />
               </TabsContent>
-              <TabsContent value="videos" className="grid gap-4 lg:grid-cols-3">
+              <TabsContent value="videos" className="grid grid-cols-1 gap-4 lg:grid-cols-3">
                 <VideoList
                   title="Most watched on xvideo"
                   videos={q.data.stats.top_viewed}
@@ -309,7 +340,7 @@ function Card({
   className?: string;
 }) {
   return (
-    <section className={`rounded-xl border bg-background p-4 ${className}`}>
+    <section className={`min-w-0 rounded-xl border bg-background p-4 ${className}`}>
       {title && <h2 className="mb-3 text-[16px] font-extrabold">{title}</h2>}
       {children}
     </section>
@@ -318,9 +349,11 @@ function Card({
 
 function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
-    <div className="rounded-xl border bg-background p-4">
-      <div className="text-[13px] font-medium text-muted-foreground">{label}</div>
-      <div className="mt-1 text-[24px] font-extrabold tabular-nums">{value}</div>
+    <div className="min-w-0 rounded-xl border bg-background p-3 sm:p-4">
+      <div className="text-[12px] font-semibold text-muted-foreground sm:text-[13px]">{label}</div>
+      <div className="mt-1 text-[20px] font-extrabold tabular-nums [overflow-wrap:anywhere] sm:text-[24px]">
+        {value}
+      </div>
       {sub && <div className="text-[12px] text-muted-foreground">{sub}</div>}
     </div>
   );
@@ -389,9 +422,20 @@ function Overview({ data }: { data: AdminStats }) {
   );
 }
 
+const PERIODS = [
+  [1, "Today"],
+  [7, "7 days"],
+  [30, "30 days"],
+  [90, "90 days"],
+] as const;
+
+/** Tabs: one scrolling row of pills on phones, the usual segmented bar on wider screens. */
+const tab =
+  "h-10 shrink-0 rounded-full border px-4 text-[14px] data-[state=active]:border-transparent data-[state=active]:bg-foreground data-[state=active]:text-background sm:h-9 sm:rounded-md sm:border-0 sm:data-[state=active]:bg-background sm:data-[state=active]:text-foreground";
+
 const th =
-  "px-3 py-2 text-left text-[12px] font-semibold uppercase tracking-wide text-muted-foreground";
-const td = "px-3 py-2 tabular-nums";
+  "whitespace-nowrap px-3 py-2 text-left text-[12px] font-semibold uppercase tracking-wide text-muted-foreground";
+const td = "whitespace-nowrap px-3 py-2 tabular-nums";
 
 function DailyTable({ data }: { data: AdminStats }) {
   return (
@@ -488,7 +532,7 @@ function VideoList({
                     <ExternalLink className="size-3.5" />
                   </a>
                 </div>
-                <p className="line-clamp-2 text-[13px] text-muted-foreground">
+                <p className="line-clamp-2 text-[13px] text-muted-foreground [overflow-wrap:anywhere]">
                   {v.text || "No caption"}
                 </p>
                 <p className="text-[12px] font-semibold">
@@ -510,24 +554,28 @@ function SearchTable({ data }: { data: AdminStats }) {
       {!rows.length ? (
         <p className="text-[14px] text-muted-foreground">No searches in this period yet.</p>
       ) : (
-        <table className="w-full text-[14px]">
-          <thead className="border-b">
-            <tr>
-              <th className={th}>Search</th>
-              <th className={th}>Times</th>
-              <th className={th}>Free</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y">
-            {rows.map((r) => (
-              <tr key={r.query}>
-                <td className="px-3 py-2 font-semibold">{r.query}</td>
-                <td className={td}>{r.searches}</td>
-                <td className={td}>{r.free}</td>
+        <div className="overflow-x-auto">
+          <table className="w-full text-[14px]">
+            <thead className="border-b">
+              <tr>
+                <th className={th}>Search</th>
+                <th className={th}>Times</th>
+                <th className={th}>Free</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody className="divide-y">
+              {rows.map((r) => (
+                <tr key={r.query}>
+                  <td className="max-w-[16rem] px-3 py-2 font-semibold [overflow-wrap:anywhere]">
+                    {r.query}
+                  </td>
+                  <td className={td}>{r.searches}</td>
+                  <td className={td}>{r.free}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </Card>
   );
