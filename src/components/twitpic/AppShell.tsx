@@ -72,7 +72,7 @@ function MobileBar({ dark }: { dark: boolean }) {
           void navigate({ to: "/search", search: { q, go: 1 } });
         }}
         className={`flex h-12 items-center gap-2 rounded-full border px-4 focus-within:ring-2 focus-within:ring-primary ${
-          dark ? "border-white/15 bg-white/10" : "bg-background"
+          dark ? "border-white/15 bg-white/10" : "bg-secondary"
         }`}
       >
         <Search className="size-5 shrink-0" aria-hidden />

@@ -84,7 +84,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
       { title: "xvideo" },
       { name: "description", content: "Trending videos on X, ranked and refreshed live." },
-      { name: "theme-color", content: "#ffffff" },
+      { name: "theme-color", content: "#000000" },
       { property: "og:title", content: "xvideo" },
       { property: "og:description", content: "Trending videos on X, ranked and refreshed live." },
       { property: "og:type", content: "website" },
@@ -106,7 +106,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 
 function RootShell({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" className="dark">
       <head>
         <HeadContent />
       </head>
@@ -125,7 +125,7 @@ function RootComponent() {
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <Outlet />
-      <Toaster position="bottom-center" />
+      <Toaster position="bottom-center" theme="dark" />
     </QueryClientProvider>
   );
 }

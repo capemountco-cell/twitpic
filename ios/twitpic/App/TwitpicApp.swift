@@ -13,6 +13,7 @@ struct TwitpicApp: App {
         WindowGroup {
             RootView()
                 .tint(Theme.accent)
+                .preferredColorScheme(.dark)
         }
         .modelContainer(for: [SavedVideo.self, WatchedVideo.self, VotedVideo.self])
     }
