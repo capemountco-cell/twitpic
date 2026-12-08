@@ -69,7 +69,7 @@ struct RootView: View {
 
     /// The search field sits on top; the three tabs, icons only, sit under it.
     private var bottomBar: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 10) {
             HStack(spacing: 10) {
                 HStack(spacing: 12) {
                     Image(systemName: "magnifyingglass")
@@ -113,30 +113,30 @@ struct RootView: View {
             }
             if !searching {
                 HStack(spacing: 8) {
-                    tabButton(.ranking, icon: "flame", label: "Top")
-                    tabButton(.live, icon: "sparkles", label: "For you")
-                    tabButton(.like, icon: "heart", label: "Like")
+                    tabButton(.ranking, icon: .flame, label: "Top")
+                    tabButton(.live, icon: .sparkles, label: "For you")
+                    tabButton(.like, icon: .heart, label: "Like")
                 }
                 .transition(.opacity)
             }
         }
         .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 8)
+        .padding(.top, 12)
+        // Tucks the tab row a little into the home-indicator area so it sits closer to the edge.
+        .padding(.bottom, searching ? 8 : -6)
         .background(.bar)
         .overlay(alignment: .top) { Divider() }
         .environment(\.colorScheme, tab == .live && !searching ? .dark : colorScheme)
     }
 
-    private func tabButton(_ t: Tab, icon: String, label: String) -> some View {
+    private func tabButton(_ t: Tab, icon: TabIcon.Kind, label: String) -> some View {
         let on = tab == t
         return Button {
             tab = t
         } label: {
-            Image(systemName: on ? icon + ".fill" : icon)
-                .font(.system(size: 24, weight: .medium))
+            TabIcon(kind: icon, filled: on)
                 .foregroundStyle(on ? Theme.accent : Color.secondary)
-                .frame(maxWidth: .infinity, minHeight: 52)
+                .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
