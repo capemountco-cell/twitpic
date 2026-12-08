@@ -1,3 +1,4 @@
+import Combine
 import SwiftData
 import SwiftUI
 
@@ -5,6 +6,8 @@ import SwiftUI
 struct VideoTile: View {
     let video: Video
     var rank: Int?
+    /// Plays a silent looping preview over the poster (the grid turns this on for one tile at a time).
+    var previewing = false
     var onOpen: () -> Void = {}
 
     @Environment(\.modelContext) private var context
@@ -12,9 +15,10 @@ struct VideoTile: View {
     @Query private var saved: [SavedVideo]
     @Query private var voted: [VotedVideo]
 
-    init(video: Video, rank: Int? = nil, onOpen: @escaping () -> Void = {}) {
+    init(video: Video, rank: Int? = nil, previewing: Bool = false, onOpen: @escaping () -> Void = {}) {
         self.video = video
         self.rank = rank
+        self.previewing = previewing
         self.onOpen = onOpen
         let id = video.id
         _saved = Query(filter: #Predicate<SavedVideo> { $0.videoID == id })
@@ -39,6 +43,9 @@ struct VideoTile: View {
                     }
                 }
             }
+            .overlay {
+                if previewing { GridPreview(url: video.video.url) }
+            }
             .clipped()
             .contentShape(Rectangle())
             .onTapGesture(perform: onOpen)
@@ -47,17 +54,29 @@ struct VideoTile: View {
             .accessibilityAddTraits(.isButton)
             .accessibilityAction(.default, onOpen)
             .overlay(alignment: .topLeading) {
-                if let rank {
-                    Text("No.\(rank)")
-                        .font(.system(size: 15).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .frame(height: 32)
-                        .background(Self.glass, in: Capsule())
-                        .padding(5)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 6) {
+                    if let rank {
+                        Text("No.\(rank)")
+                            .font(.system(size: 15).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .frame(height: 32)
+                            .background(Self.glass, in: Capsule())
+                    }
+                    if previewing {
+                        Label("Muted", systemImage: "speaker.slash.fill")
+                            .labelStyle(TightLabel())
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .frame(height: 24)
+                            .background(.black.opacity(0.6), in: Capsule())
+                            .transition(.opacity)
+                    }
                 }
+                .padding(5)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
             .overlay(alignment: .topTrailing) {
                 Button { openURL(video.url) } label: {
@@ -156,14 +175,94 @@ struct VideoGrid: View {
     var showRank = false
     let onOpen: (Int) -> Void
 
+    @AppStorage(Settings.autoplayPreviewsKey) private var autoplay = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.previewsPaused) private var paused
+    @State private var onScreen = false
+    @State private var activeID: String?
+    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+
     private let columns = [GridItem(.adaptive(minimum: 160, maximum: 280), spacing: 12)]
 
     var body: some View {
+        // Previews are silent, one at a time, and stop in Low Power Mode, with Reduce Motion,
+        // when the grid is off screen, or while a player covers it.
+        let enabled = autoplay && !reduceMotion && !lowPower && onScreen && !paused && scenePhase == .active
         LazyVGrid(columns: columns, spacing: 12) {
             ForEach(Array(videos.enumerated()), id: \.element.id) { index, video in
-                VideoTile(video: video, rank: showRank ? index + 1 : nil) { onOpen(index) }
+                VideoTile(video: video, rank: showRank ? index + 1 : nil, previewing: enabled && activeID == video.id) {
+                    onOpen(index)
+                }
+                .background {
+                    if enabled {
+                        GeometryReader { g in
+                            Color.clear.preference(key: TileFramesKey.self, value: [video.id: g.frame(in: .global)])
+                        }
+                    }
+                }
             }
         }
+        .onPreferenceChange(TileFramesKey.self) { frames in
+            let id = PreviewPicker.pick(frames: frames, viewport: UIScreen.main.bounds)
+            if id != activeID { activeID = id }
+        }
+        .animation(.easeOut(duration: 0.2), value: activeID)
+        .onAppear { onScreen = true }
+        .onDisappear { onScreen = false }
+        .onReceive(
+            NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)
+        ) { _ in
+            lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
+    }
+}
+
+private struct TileFramesKey: PreferenceKey {
+    static var defaultValue: [String: CGRect] { [:] }
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+private struct PreviewsPausedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Set while something covers a grid (a player), so its preview stops.
+    var previewsPaused: Bool {
+        get { self[PreviewsPausedKey.self] }
+        set { self[PreviewsPausedKey.self] = newValue }
+    }
+}
+
+/// A silent, looping preview drawn over a tile's poster. Never has sound.
+struct GridPreview: View {
+    let url: URL
+    @State private var looper: LoopingPlayer?
+
+    var body: some View {
+        Color.clear
+            .overlay {
+                if let looper {
+                    PlayerLayerView(player: looper.player, gravity: .resizeAspectFill, background: .clear)
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onAppear {
+                AudioSession.usePreviews()
+                let l = LoopingPlayer(url: url)
+                l.player.isMuted = true
+                l.player.preventsDisplaySleepDuringVideoPlayback = false
+                l.play()
+                looper = l
+            }
+            .onDisappear {
+                looper?.pause()
+                looper = nil
+            }
     }
 }
 

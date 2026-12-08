@@ -88,6 +88,7 @@ struct RankingView: View {
             }
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $showSettings) { SettingsView() }
+            .environment(\.previewsPaused, player != nil)
             .fullScreenCover(item: $player) { target in
                 PlayerScreen(videos: target.videos, startIndex: target.index)
             }

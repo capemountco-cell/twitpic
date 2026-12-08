@@ -9,6 +9,8 @@ import {
 } from "@/lib/twitpic/library";
 import { mergeFeed } from "@/lib/twitpic/merge";
 import { feedURL } from "@/lib/twitpic/api";
+import { pickActive } from "@/lib/twitpic/preview";
+import { DEFAULT_SETTINGS, parseSettings } from "@/lib/twitpic/settings";
 import type { Video } from "@/lib/twitpic/types";
 
 const v = (id: string, likes = 1): Video => ({
@@ -99,5 +101,33 @@ describe("feed", () => {
     expect(u.searchParams.get("range")).toBe("3d");
     expect(u.searchParams.get("offset")).toBe("30");
     expect(u.searchParams.has("safe")).toBe(false);
+  });
+});
+
+describe("playback settings", () => {
+  it("defaults to autoplay previews and sound on", () => {
+    expect(parseSettings(null)).toEqual({ autoplayPreviews: true, soundOnOpen: true });
+    expect(parseSettings("{oops")).toEqual(DEFAULT_SETTINGS);
+    expect(parseSettings(JSON.stringify({ autoplayPreviews: false, soundOnOpen: "x" }))).toEqual({
+      autoplayPreviews: false,
+      soundOnOpen: true,
+    });
+  });
+});
+
+describe("grid preview picker", () => {
+  const vp = { width: 390, height: 844 };
+  const box = (left: number, top: number) => ({ left, top, right: left + 173, bottom: top + 307 });
+  it("plays the visible tile nearest the centre", () => {
+    const boxes = new Map([
+      ["a", box(16, 120)],
+      ["b", box(16, 300)],
+      ["c", box(190, 300)],
+    ]);
+    expect(pickActive(boxes, vp)).toBe("c");
+  });
+  it("skips tiles that are mostly off screen", () => {
+    expect(pickActive(new Map([["cut", box(100, 700)]]), vp)).toBeNull();
+    expect(pickActive(new Map(), vp)).toBeNull();
   });
 });

@@ -42,7 +42,8 @@ struct LiveFeedView: View {
     let isActive: Bool
     @State private var model = LiveFeedModel()
     @State private var current: String?
-    @AppStorage(Settings.startMutedKey) private var muted = true
+    /// Starts from the "Sound on when opening a video" setting; the speaker button changes it for this session.
+    @State private var muted = !Settings.soundOnOpen()
     @AppStorage(Settings.showSensitiveKey) private var showSensitive = false
     @Environment(\.modelContext) private var context
 
@@ -186,13 +187,17 @@ private struct FeedCell: View {
         }
         .onChange(of: isActive, initial: true) { _, active in syncPlayback(active) }
         .onChange(of: looper == nil) { _, _ in syncPlayback(isActive) }
-        .onChange(of: muted, initial: true) { _, m in looper?.player.isMuted = m }
+        .onChange(of: muted, initial: true) { _, m in
+            if !m, isActive { AudioSession.useSound() }
+            looper?.player.isMuted = m
+        }
     }
 
     private func syncPlayback(_ active: Bool) {
         guard let looper else { return }
         looper.player.isMuted = muted
         if active {
+            if !muted { AudioSession.useSound() }
             paused = false
             looper.play()
         } else {

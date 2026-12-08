@@ -11,6 +11,7 @@ import { fetchFeed } from "@/lib/twitpic/api";
 import { compact } from "@/lib/twitpic/format";
 import { addHistory, toggleSaved, updateLibrary } from "@/lib/twitpic/library";
 import { mergeFeed } from "@/lib/twitpic/merge";
+import { readSettings } from "@/lib/twitpic/settings";
 import type { Video } from "@/lib/twitpic/types";
 
 export const Route = createFileRoute("/feed")({
@@ -42,7 +43,9 @@ function Feed() {
 
   const [list, setList] = useState<Video[]>([]);
   const [newCount, setNewCount] = useState(0);
+  // Starts from "Sound on when opening a video"; the speaker button changes it for this visit.
   const [muted, setMuted] = useState(true);
+  useEffect(() => setMuted(!readSettings().soundOnOpen), []);
   const [active, setActive] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
 
@@ -146,6 +149,7 @@ function Feed() {
                 active={i === active}
                 near={Math.abs(i - active) <= 1}
                 muted={muted}
+                onSoundBlocked={() => setMuted(true)}
               />
             ))}
           </div>
@@ -161,23 +165,33 @@ function FeedItem({
   active,
   near,
   muted,
+  onSoundBlocked,
 }: {
   video: Video;
   index: number;
   active: boolean;
   near: boolean;
   muted: boolean;
+  onSoundBlocked: () => void;
 }) {
   const ref = useRef<HTMLVideoElement>(null);
   const saved = useIsSaved(video.id);
   const { voted, toggle: toggleVote } = useVote(video);
   const [paused, setPaused] = useState(false);
+  const soundBlocked = useRef(onSoundBlocked);
+  soundBlocked.current = onSoundBlocked;
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     if (active) {
-      el.play().catch(() => setPaused(true));
+      el.play().catch(() => {
+        if (el.muted) return setPaused(true);
+        // The browser refused autoplay with sound: play muted; the speaker button unmutes.
+        el.muted = true;
+        soundBlocked.current();
+        el.play().catch(() => setPaused(true));
+      });
       updateLibrary((l) => addHistory(l, video));
     } else {
       el.pause();

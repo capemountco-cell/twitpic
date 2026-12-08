@@ -2,6 +2,8 @@ import { ChevronLeft, ChevronRight, Eye, Heart, MessageCircle, Repeat2, X } from
 import { useEffect, useRef } from "react";
 import { compact, timeAgo } from "@/lib/twitpic/format";
 import { addHistory, updateLibrary } from "@/lib/twitpic/library";
+import { pausePreviews } from "@/lib/twitpic/preview";
+import { startPlayback } from "@/lib/twitpic/settings";
 import type { Video } from "@/lib/twitpic/types";
 import { Verified } from "./icons";
 import { VideoActions } from "./VideoActions";
@@ -66,6 +68,13 @@ export function PlayerDialog({ videos, index, onIndex }: Props) {
 
   useEffect(() => {
     if (video) updateLibrary((l) => addHistory(l, video));
+  }, [video]);
+
+  const open = index !== null;
+  useEffect(() => (open ? pausePreviews() : undefined), [open]);
+
+  useEffect(() => {
+    if (ref.current && video) startPlayback(ref.current);
   }, [video]);
 
   useEffect(() => {
@@ -141,7 +150,6 @@ export function PlayerDialog({ videos, index, onIndex }: Props) {
             poster={video.video.poster ?? undefined}
             className="max-h-[70dvh] w-full object-contain"
             controls
-            autoPlay
             playsInline
             loop
             onEnded={() => index < videos.length - 1 && onIndex(index + 1)}

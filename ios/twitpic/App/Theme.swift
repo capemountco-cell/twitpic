@@ -22,5 +22,12 @@ enum Theme {
 
 enum Settings {
     static let showSensitiveKey = "showSensitive"
-    static let startMutedKey = "startMuted"
+    /// Grid tiles play a silent preview of the video you're scrolling past (default on).
+    static let autoplayPreviewsKey = "autoplayPreviews"
+    /// The full player and the Live feed start with sound (default on). Grid previews never have sound.
+    static let soundOnOpenKey = "soundOnOpen"
+
+    static func soundOnOpen(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: soundOnOpenKey) as? Bool ?? true
+    }
 }

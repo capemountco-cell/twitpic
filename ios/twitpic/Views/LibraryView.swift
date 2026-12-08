@@ -53,6 +53,7 @@ struct LibraryView: View {
             .confirmationDialog("Clear watch history?", isPresented: $confirmClear, titleVisibility: .visible) {
                 Button("Clear History", role: .destructive) { Library.clearHistory(in: context) }
             }
+            .environment(\.previewsPaused, player != nil)
             .fullScreenCover(item: $player) { PlayerScreen(videos: $0.videos, startIndex: $0.index) }
         }
     }
@@ -60,7 +61,8 @@ struct LibraryView: View {
 
 struct SettingsView: View {
     @AppStorage(Settings.showSensitiveKey) private var showSensitive = false
-    @AppStorage(Settings.startMutedKey) private var startMuted = true
+    @AppStorage(Settings.autoplayPreviewsKey) private var autoplayPreviews = true
+    @AppStorage(Settings.soundOnOpenKey) private var soundOnOpen = true
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @State private var cleared = false
@@ -69,7 +71,20 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    Toggle("Start live feed muted", isOn: $startMuted)
+                    Toggle(isOn: $autoplayPreviews) {
+                        Text("Autoplay previews in grid")
+                        Text("Plays the video you're scrolling past. Previews are always muted.")
+                    }
+                    Toggle(isOn: $soundOnOpen) {
+                        Text("Sound on when opening a video")
+                        Text("For the full player and the Live feed. You can still mute each video.")
+                    }
+                } header: {
+                    Text("Playback")
+                } footer: {
+                    Text("Grid previews never play sound, whatever these settings say. They pause in Low Power Mode and with Reduce Motion on.")
+                }
+                Section {
                     Toggle("Show sensitive videos", isOn: $showSensitive)
                 } footer: {
                     Text("Sensitive videos are the ones X marks as possibly sensitive. They're hidden unless you turn this on.")

@@ -5,8 +5,8 @@ import SwiftUI
 @main
 struct TwitpicApp: App {
     init() {
-        // Play sound even with the ring/silent switch off, like other video apps.
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        // Silent grid previews must not stop the user's music; switch to .playback only for sound.
+        AudioSession.usePreviews()
     }
 
     var body: some Scene {

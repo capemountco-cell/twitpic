@@ -32,6 +32,8 @@ final class LoopingPlayer: ObservableObject {
 /// AVPlayerLayer in a UIView, aspect-fit, no controls (the feed draws its own).
 struct PlayerLayerView: UIViewRepresentable {
     let player: AVPlayer
+    var gravity: AVLayerVideoGravity = .resizeAspect
+    var background: UIColor = .black
 
     final class LayerView: UIView {
         override class var layerClass: AnyClass { AVPlayerLayer.self }
@@ -40,9 +42,9 @@ struct PlayerLayerView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> LayerView {
         let v = LayerView()
-        v.playerLayer.videoGravity = .resizeAspect
+        v.playerLayer.videoGravity = gravity
         v.playerLayer.player = player
-        v.backgroundColor = .black
+        v.backgroundColor = background
         return v
     }
 
@@ -172,7 +174,13 @@ private struct PlayerPage: View {
         }
         .onChange(of: isActive, initial: true) { _, active in
             if active {
-                if player == nil { player = AVPlayer(url: video.video.url) }
+                if player == nil {
+                    let p = AVPlayer(url: video.video.url)
+                    // "Sound on when opening a video" (default on); the player's own control can still mute.
+                    p.isMuted = !Settings.soundOnOpen()
+                    player = p
+                }
+                AudioSession.useSound()
                 player?.play()
             } else {
                 player?.pause()

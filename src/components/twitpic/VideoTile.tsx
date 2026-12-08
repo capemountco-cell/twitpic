@@ -1,7 +1,10 @@
-import { Play, Star, ThumbsUp } from "lucide-react";
+import { Play, Star, ThumbsUp, VolumeX } from "lucide-react";
+import { useRef } from "react";
 import { toast } from "sonner";
 import { vote } from "@/lib/twitpic/api";
 import { setVoted, toggleSaved, updateLibrary, useLibrary, voterId } from "@/lib/twitpic/library";
+import { usePreviewActive } from "@/lib/twitpic/preview";
+import { useSettings } from "@/lib/twitpic/settings";
 import type { Video } from "@/lib/twitpic/types";
 
 export function XLogo({ className = "" }: { className?: string }) {
@@ -41,9 +44,15 @@ export function VideoTile({
 }) {
   const saved = useLibrary().saved.some((e) => e.video.id === video.id);
   const { voted, toggle } = useVote(video);
+  const box = useRef<HTMLDivElement>(null);
+  const { autoplayPreviews } = useSettings();
+  const previewing = usePreviewActive(video.id, box, autoplayPreviews);
 
   return (
-    <div className="relative aspect-[9/16] w-full overflow-hidden rounded-md bg-secondary">
+    <div
+      ref={box}
+      className="relative aspect-[9/16] w-full overflow-hidden rounded-md bg-secondary"
+    >
       <button
         type="button"
         onClick={onOpen}
@@ -65,11 +74,24 @@ export function VideoTile({
         )}
       </button>
 
+      {previewing && <GridPreview src={video.video.url} />}
+
       {rank !== undefined && (
         <span
           className={`pointer-events-none absolute left-1 top-1 flex h-8 items-center rounded-full px-3 text-[15px] tabular-nums sm:left-1.5 sm:top-1.5 ${glass}`}
         >
           No.{rank}
+        </span>
+      )}
+
+      {previewing && (
+        <span
+          className={`pointer-events-none absolute left-1 flex h-6 items-center gap-1 rounded-full bg-black/60 px-2 text-[12px] font-semibold text-white sm:left-1.5 ${
+            rank !== undefined ? "top-11 sm:top-11.5" : "top-1 sm:top-1.5"
+          }`}
+        >
+          <VolumeX className="size-3.5" aria-hidden />
+          Muted
         </span>
       )}
 
@@ -108,6 +130,36 @@ export function VideoTile({
         <ThumbsUp className="size-6 fill-current" strokeWidth={1.5} />
       </button>
     </div>
+  );
+}
+
+/** Silent looping preview over the poster. Always muted, whatever the settings say. */
+function GridPreview({ src }: { src: string }) {
+  return (
+    <video
+      src={src}
+      ref={(el) => {
+        if (el) {
+          el.muted = true;
+          el.defaultMuted = true;
+        }
+      }}
+      muted
+      autoPlay
+      loop
+      playsInline
+      preload="auto"
+      disablePictureInPicture
+      aria-hidden
+      tabIndex={-1}
+      onVolumeChange={(e) => {
+        e.currentTarget.muted = true;
+      }}
+      onError={(e) => {
+        e.currentTarget.style.display = "none";
+      }}
+      className="pointer-events-none absolute inset-0 size-full object-cover"
+    />
   );
 }
 

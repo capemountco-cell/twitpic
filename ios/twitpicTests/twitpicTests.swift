@@ -177,3 +177,34 @@ final class FeedMergeTests: XCTestCase {
         XCTAssertEqual(try ctx.fetchCount(FetchDescriptor<WatchedVideo>()), Library.historyLimit)
     }
 }
+
+final class PreviewPickerTests: XCTestCase {
+    let screen = CGRect(x: 0, y: 0, width: 390, height: 844)
+
+    func testPicksTileNearestCentre() {
+        let frames: [String: CGRect] = [
+            "top": CGRect(x: 16, y: 120, width: 173, height: 307),
+            "middle": CGRect(x: 16, y: 300, width: 173, height: 307),
+            "right": CGRect(x: 190, y: 300, width: 173, height: 307),
+        ]
+        // "right" is nearer the horizontal centre than "middle" (both at the same height).
+        XCTAssertEqual(PreviewPicker.pick(frames: frames, viewport: screen), "right")
+    }
+
+    func testIgnoresMostlyHiddenTiles() {
+        let frames: [String: CGRect] = [
+            "cut": CGRect(x: 100, y: 700, width: 173, height: 307), // under half visible
+            "seen": CGRect(x: 16, y: 40, width: 173, height: 307),
+        ]
+        XCTAssertEqual(PreviewPicker.pick(frames: frames, viewport: screen), "seen")
+        XCTAssertNil(PreviewPicker.pick(frames: ["cut": frames["cut"]!], viewport: screen))
+        XCTAssertNil(PreviewPicker.pick(frames: [:], viewport: screen))
+    }
+
+    func testSoundOnOpenDefaultsToOn() {
+        let defaults = UserDefaults(suiteName: "twitpic.tests.\(UUID().uuidString)")!
+        XCTAssertTrue(Settings.soundOnOpen(defaults))
+        defaults.set(false, forKey: Settings.soundOnOpenKey)
+        XCTAssertFalse(Settings.soundOnOpen(defaults))
+    }
+}

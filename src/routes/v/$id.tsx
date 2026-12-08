@@ -7,6 +7,7 @@ import { StatusMessage, pillButton } from "@/components/twitpic/StatusMessage";
 import { VideoActions } from "@/components/twitpic/VideoActions";
 import { fetchVideo } from "@/lib/twitpic/api";
 import { addHistory, updateLibrary } from "@/lib/twitpic/library";
+import { startPlayback } from "@/lib/twitpic/settings";
 
 export const Route = createFileRoute("/v/$id")({
   head: () => ({
@@ -51,10 +52,15 @@ function VideoPage() {
         ) : (
           <article className="overflow-hidden sm:rounded-2xl sm:border">
             <video
+              ref={(el) => {
+                if (el && !el.dataset["started"]) {
+                  el.dataset["started"] = "1";
+                  startPlayback(el);
+                }
+              }}
               src={video.video.url}
               poster={video.video.poster ?? undefined}
               controls
-              autoPlay
               playsInline
               loop
               className="max-h-[75dvh] w-full bg-black object-contain"

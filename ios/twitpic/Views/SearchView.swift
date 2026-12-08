@@ -43,6 +43,7 @@ struct SearchView: View {
             .onChange(of: query) { _, q in
                 if q.isEmpty { submitted = ""; results = []; error = nil }
             }
+            .environment(\.previewsPaused, player != nil)
             .fullScreenCover(item: $player) { PlayerScreen(videos: $0.videos, startIndex: $0.index) }
         }
     }
