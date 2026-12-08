@@ -1,14 +1,13 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { RefreshCw } from "lucide-react";
 import { useMemo, useState } from "react";
 import { AppShell } from "@/components/twitpic/AppShell";
 import { Segmented } from "@/components/twitpic/Segmented";
+import { PaidRefresh, updatedLabel } from "@/components/twitpic/Coins";
 import { PlayerDialog } from "@/components/twitpic/PlayerDialog";
 import { StatusMessage, pillButton } from "@/components/twitpic/StatusMessage";
 import { TileSkeleton, VideoTile } from "@/components/twitpic/VideoTile";
 import { fetchFeed } from "@/lib/twitpic/api";
-import { timeAgo } from "@/lib/twitpic/format";
 import { RANGE_OPTIONS, SORT_OPTIONS, type Range, type Sort } from "@/lib/twitpic/types";
 import { parseRange, parseSort } from "../../backend/twitpic-api/parse.ts";
 
@@ -48,7 +47,8 @@ function Ranking() {
       fetchFeed({ range, sort, offset: pageParam, limit: 30 }, signal),
     initialPageParam: 0,
     getNextPageParam: (last) => last.nextOffset ?? undefined,
-    refetchInterval: range === "live" ? 60_000 : 120_000,
+    // Rankings change daily or when someone pays to refresh; polling only reads the cache.
+    refetchInterval: 120_000,
     staleTime: 30_000,
   });
 
@@ -68,19 +68,10 @@ function Ranking() {
                 <span className="absolute inline-flex size-full animate-ping rounded-full bg-like opacity-60" />
                 <span className="relative inline-flex size-2 rounded-full bg-like" />
               </span>
-              {first?.refreshedAt
-                ? `Live · updated ${timeAgo(first.refreshedAt)} ago`.replace("now ago", "just now")
-                : "Live ranking from X"}
+              {updatedLabel(first?.refreshedAt)}
             </p>
           </div>
-          <button
-            type="button"
-            aria-label="Refresh"
-            onClick={() => q.refetch()}
-            className="grid size-11 place-items-center rounded-full text-muted-foreground hover:bg-secondary"
-          >
-            <RefreshCw className={`size-5 ${q.isFetching ? "animate-spin" : ""}`} />
-          </button>
+          <PaidRefresh range={range} refreshedAt={first?.refreshedAt} onDone={() => q.refetch()} />
         </div>
 
         <div className="mt-4 space-y-2 border-b pb-3">

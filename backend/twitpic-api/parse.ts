@@ -52,6 +52,8 @@ export const RANGES: Record<
 
 /** Coins each paid action costs. */
 export const COSTS = { search: 1, refresh: 2 } as const;
+/** Searches anyone can run for free each UTC day, shared by the whole site, before searches cost coins. */
+export const FREE_SEARCHES_PER_DAY = 100;
 /** After any refresh, nobody can pay for another one of the same window for this long. */
 export const REFRESH_COOLDOWN_MIN = 5;
 /** TwitterAPI.io credits the server may spend per UTC day ($1 = 100,000 credits). */

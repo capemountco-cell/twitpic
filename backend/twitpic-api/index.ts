@@ -6,7 +6,8 @@
 //   POST ?action=vote      {"id", "voter", "on"}               → {"votes"}
 //   Coins (header X-Twitpic-Device: <install uuid>, the device's wallet key):
 //   GET  ?action=wallet                                         → {"balance", "costs", "packs", ...}
-//   POST ?action=search    {"q", "safe"}        (1 coin)        → {"query", "videos", "balance"}
+//   POST ?action=search    {"q", "safe"}  (free while today's shared pool lasts, then 1 coin)
+//                                                               → {"query", "videos", "balance", "free"}
 //   POST ?action=refresh   {"range"}            (2 coins)       → {"refreshedAt", "balance"}
 //   POST ?action=checkout  {"pack", "platform": "web"|"ios"}    → {"url"}   (Stripe Checkout)
 //   POST ?action=claim     {"sessionId"}                        → {"balance", "added"}
@@ -19,6 +20,7 @@
 import {
   COSTS,
   DAILY_CREDIT_CAP,
+  FREE_SEARCHES_PER_DAY,
   PACKS,
   REFRESH_COOLDOWN_MIN,
   creditsFor,
@@ -385,11 +387,29 @@ const budgetSpent = () =>
     503,
   );
 
+const FREE_POOL = "free-search";
+
+/** Free searches left in today's shared pool (the pool's count lives in twitpic_usage). */
+async function freeSearchesLeft(): Promise<number> {
+  const day = new Date().toISOString().slice(0, 10);
+  const r = await db(`twitpic_usage?caller=eq.${FREE_POOL}&day=eq.${day}&select=calls`);
+  const used = r.ok ? Number(((await r.json()) as { calls: number }[])[0]?.calls ?? 0) : 0;
+  return Math.max(0, FREE_SEARCHES_PER_DAY - used);
+}
+
+/** Takes one search from today's free pool; false once it's used up. */
+async function takeFreeSearch(): Promise<boolean> {
+  if ((await freeSearchesLeft()) <= 0) return false;
+  const n = await rpcNumber("twitpic_bump_usage", { p_caller: FREE_POOL });
+  return n <= FREE_SEARCHES_PER_DAY;
+}
+
 async function wallet(req: Request): Promise<Response> {
   const device = deviceOf(req);
   if (!device) return noDevice();
   return json({
     balance: await balanceOf(device),
+    freeSearchesLeft: await freeSearchesLeft(),
     costs: COSTS,
     packs: PACKS,
     refreshCooldownMin: REFRESH_COOLDOWN_MIN,
@@ -419,8 +439,12 @@ async function search(req: Request): Promise<Response> {
     Date.now() - Date.parse(state.fetched_at) < SEARCH_CACHE_MIN * 60_000;
   if (!cached && (await creditsToday()) >= DAILY_CREDIT_CAP) return budgetSpent();
 
-  const balance = await spend(device, COSTS.search, `search: ${raw.slice(0, 60)}`);
+  const free = await takeFreeSearch();
+  const balance = free
+    ? await balanceOf(device)
+    : await spend(device, COSTS.search, `search: ${raw.slice(0, 60)}`);
   if (balance === null) return notEnough(await balanceOf(device), COSTS.search);
+  const meta = { balance, free, freeSearchesLeft: free ? await freeSearchesLeft() : 0 };
 
   let ids: string[];
   if (cached) {
@@ -442,23 +466,25 @@ async function search(req: Request): Promise<Response> {
       });
     } catch (e) {
       console.error("search", e);
-      const back = await refund(device, COSTS.search, "search failed");
+      const back = free ? balance : await refund(device, COSTS.search, "search failed");
       if (e instanceof BudgetError) return budgetSpent();
       return json(
         {
-          error: "Search is unavailable right now. Your coin was refunded.",
+          error: free
+            ? "Search is unavailable right now. Try again in a minute."
+            : "Search is unavailable right now. Your coin was refunded.",
           balance: back,
         },
         502,
       );
     }
   }
-  if (!ids.length) return json({ query: raw, videos: [], balance });
+  if (!ids.length) return json({ query: raw, videos: [], ...meta });
   const rows = await loadRows(
     `select=*&tweet_id=in.(${ids.map((i) => `"${i}"`).join(",")})${safe ? "&sensitive=eq.false" : ""}`,
   );
   const byId = new Map(rows.map((v) => [v.id, v]));
-  return json({ query: raw, videos: ids.map((i) => byId.get(i)).filter(Boolean), balance });
+  return json({ query: raw, videos: ids.map((i) => byId.get(i)).filter(Boolean), ...meta });
 }
 
 /** A paid refresh of one window. Free if it's refused (cooldown, budget, failure). */

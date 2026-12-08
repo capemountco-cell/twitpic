@@ -3,6 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { Bookmark, ExternalLink, Share, ThumbsUp, Volume2, VolumeX } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AppShell } from "@/components/twitpic/AppShell";
+import { CoinButton, PaidRefresh } from "@/components/twitpic/Coins";
 import { AuthorRow } from "@/components/twitpic/PlayerDialog";
 import { StatusMessage, pillButton } from "@/components/twitpic/StatusMessage";
 import { shareVideo, useIsSaved } from "@/components/twitpic/VideoActions";
@@ -33,7 +34,7 @@ function Feed() {
   const q = useQuery({
     queryKey: ["live-feed"],
     queryFn: ({ signal }) => fetchFeed({ range: "live", sort: "trending", limit: 60 }, signal),
-    refetchInterval: 60_000,
+    refetchInterval: 120_000,
   });
   const backup = useQuery({
     queryKey: ["live-feed-24h"],
@@ -89,14 +90,23 @@ function Feed() {
             LIVE
           </span>
         </Link>
-        <button
-          type="button"
-          aria-label={muted ? "Unmute" : "Mute"}
-          onClick={() => setMuted((m) => !m)}
-          className="absolute right-3 top-[max(0.5rem,env(safe-area-inset-top))] z-20 grid size-11 place-items-center rounded-full bg-black/40"
-        >
-          {muted ? <VolumeX className="size-5" /> : <Volume2 className="size-5" />}
-        </button>
+        <div className="absolute right-3 top-[max(0.5rem,env(safe-area-inset-top))] z-20 flex items-center gap-2">
+          <PaidRefresh
+            range="live"
+            refreshedAt={q.data?.refreshedAt}
+            onDone={() => q.refetch()}
+            dark
+          />
+          <CoinButton dark />
+          <button
+            type="button"
+            aria-label={muted ? "Unmute" : "Mute"}
+            onClick={() => setMuted((m) => !m)}
+            className="grid size-11 place-items-center rounded-full bg-black/40"
+          >
+            {muted ? <VolumeX className="size-5" /> : <Volume2 className="size-5" />}
+          </button>
+        </div>
         {newCount > 0 && (
           <button
             type="button"

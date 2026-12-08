@@ -1,10 +1,15 @@
 import { API_BASE } from "./config";
+import { voterId } from "./library";
 import type { FeedPage, Range, Sort, Video } from "./types";
 
 export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** "coins" (not enough), "cooldown", "budget" or "unpaid", when the server says why. */
+    readonly code?: string,
+    /** The wallet balance the server reported with the error, if any. */
+    readonly balance?: number,
   ) {
     super(message);
   }
@@ -38,15 +43,72 @@ async function get<T>(url: string, signal?: AbortSignal): Promise<T> {
 export const fetchFeed = (p: Parameters<typeof feedURL>[0], signal?: AbortSignal) =>
   get<FeedPage>(feedURL(p), signal);
 
-export function searchVideos(
-  q: string,
-  signal?: AbortSignal,
-): Promise<{ query: string; videos: Video[] }> {
+/** POST to a coin action, as this browser's wallet (the same random id that votes use). */
+async function post<T>(action: string, body: unknown, signal?: AbortSignal): Promise<T> {
   const u = new URL(API_BASE);
-  u.searchParams.set("action", "search");
-  u.searchParams.set("q", q);
-  return get(u.toString(), signal);
+  u.searchParams.set("action", action);
+  const res = await fetch(u.toString(), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Twitpic-Device": voterId() },
+    body: JSON.stringify(body),
+    ...(signal ? { signal } : {}),
+  });
+  const data = (await res.json().catch(() => null)) as
+    (T & { error?: string; code?: string; balance?: number }) | null;
+  if (!res.ok || !data)
+    throw new ApiError(
+      data?.error ?? `Request failed (${res.status})`,
+      res.status,
+      data?.code,
+      data?.balance,
+    );
+  return data;
 }
+
+export type Pack = { id: string; coins: number; cents: number };
+export type Wallet = {
+  balance: number;
+  /** Free searches left today in the pool everyone shares; after that a search costs a coin. */
+  freeSearchesLeft: number;
+  costs: { search: number; refresh: number };
+  packs: Pack[];
+  refreshCooldownMin: number;
+  payments: boolean;
+};
+
+export async function fetchWallet(signal?: AbortSignal): Promise<Wallet> {
+  const u = new URL(API_BASE);
+  u.searchParams.set("action", "wallet");
+  const res = await fetch(u.toString(), {
+    headers: { "X-Twitpic-Device": voterId() },
+    ...(signal ? { signal } : {}),
+  });
+  const body = (await res.json().catch(() => null)) as (Wallet & { error?: string }) | null;
+  if (!res.ok || !body) throw new ApiError(body?.error ?? "Couldn't load coins", res.status);
+  return body;
+}
+
+/** Searches X for videos. Free while today's shared pool lasts, then 1 coin. */
+export const searchVideos = (q: string, signal?: AbortSignal) =>
+  post<{
+    query: string;
+    videos: Video[];
+    balance: number;
+    free: boolean;
+    freeSearchesLeft: number;
+  }>("search", { q }, signal);
+
+/** Pulls a fresh ranking from X for everyone. Costs 2 coins. */
+export const refreshRanking = (range: Range) =>
+  post<{ refreshedAt: string | null; balance: number }>("refresh", { range });
+
+/** Starts Stripe Checkout for a coin pack; returns the page to send the buyer to. */
+export const startCheckout = (pack: string) =>
+  post<{ url: string }>("checkout", { pack, platform: "web" });
+
+/** Adds the coins of a paid Checkout session to this browser's wallet (once). */
+export const claimCoins = (sessionId: string) =>
+  post<{ balance: number; added: number }>("claim", { sessionId });
 
 export async function fetchVideo(id: string, signal?: AbortSignal): Promise<Video> {
   const u = new URL(API_BASE);

@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  COSTS,
+  DAILY_CREDIT_CAP,
+  FREE_SEARCHES_PER_DAY,
+  PACKS,
+  RANGES,
+  creditsFor,
+  findPack,
+  isAllowedOrigin,
+  isCheckoutSessionId,
   bestVariant,
   cleanText,
   fromRow,
@@ -209,5 +218,40 @@ describe("twitpic backend parsing", () => {
     const v = toVideo(tweet()) as Video;
     expect(fromRow(toRow(v))).toEqual(v);
     expect(cleanText("hi https://t.co/x1")).toBe("hi");
+  });
+});
+
+describe("coins and credit guard", () => {
+  it("bills TwitterAPI.io credits per tweet with a minimum", () => {
+    expect(creditsFor(0)).toBe(15);
+    expect(creditsFor(3)).toBe(45);
+    expect(creditsFor(20)).toBe(300);
+    expect(DAILY_CREDIT_CAP).toBe(200_000);
+  });
+  it("refreshes every window once a day and prices actions in coins", () => {
+    for (const r of Object.values(RANGES)) expect(r.refreshMin).toBe(1440);
+    expect(COSTS).toEqual({ search: 1, refresh: 2 });
+    expect(FREE_SEARCHES_PER_DAY).toBe(100);
+    expect(PACKS.map((p) => [p.coins, p.cents])).toEqual([
+      [50, 99],
+      [300, 499],
+    ]);
+    expect(findPack("large")?.coins).toBe(300);
+    expect(findPack("free")).toBeNull();
+  });
+  it("only sends buyers back to known sites", () => {
+    expect(isAllowedOrigin("https://twitpic.lovable.app")).toBe(true);
+    expect(isAllowedOrigin("http://localhost:5173")).toBe(true);
+    expect(isAllowedOrigin("https://evil.com")).toBe(false);
+    expect(isAllowedOrigin("https://lovable.app.evil.com")).toBe(false);
+    expect(isAllowedOrigin("http://twitpic.lovable.app")).toBe(false);
+    expect(isAllowedOrigin("https://twitpic.com", ["https://twitpic.com"])).toBe(true);
+    expect(isAllowedOrigin(null)).toBe(false);
+  });
+  it("recognises Stripe Checkout session ids", () => {
+    expect(isCheckoutSessionId("cs_test_a1B2c3D4e5F6g7")).toBe(true);
+    expect(isCheckoutSessionId("cs_live_a1B2c3D4e5F6g7")).toBe(true);
+    expect(isCheckoutSessionId("cs_test_../../x")).toBe(false);
+    expect(isCheckoutSessionId(42)).toBe(false);
   });
 });
