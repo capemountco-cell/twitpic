@@ -42,20 +42,19 @@ struct SearchView: View {
                     } else if results.isEmpty {
                         StatusView(title: "No videos for “\(submitted)”", message: "Try a different word or a broader topic.", systemImage: "magnifyingglass")
                     } else {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("\(results.count) popular video\(results.count == 1 ? "" : "s") for “\(submitted)”")
-                                .font(.system(size: 14))
-                                .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 12) {
+                            resultsHeader
                             VideoGrid(videos: results) { player = PlayerTarget(videos: results, index: $0) }
                         }
                     }
                 }
                 .padding(16)
             }
-            .navigationTitle("Search")
             .toolbar {
+                ToolbarItem(placement: .principal) { BrandMark() }
                 ToolbarItem(placement: .topBarTrailing) { CoinBadge() }
             }
+            .navigationBarTitleDisplayMode(.inline)
             .scrollDismissesKeyboard(.immediately)
             .onChange(of: request) { _, r in if let r { run(r.text) } }
             .onChange(of: query) { _, q in
@@ -63,6 +62,31 @@ struct SearchView: View {
             }
             .environment(\.previewsPaused, tabHidden || player != nil)
             .fullScreenCover(item: $player) { PlayerScreen(videos: $0.videos, startIndex: $0.index) }
+        }
+    }
+
+    /// The search's words as the heading, its count under them, and a button that clears it.
+    private var resultsHeader: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(submitted)
+                    .font(.system(size: 24, weight: .heavy))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .accessibilityAddTraits(.isHeader)
+                Text("\(results.count) popular video\(results.count == 1 ? "" : "s")")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button { query = "" } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 15, weight: .bold))
+                    .frame(width: 44, height: 44)
+                    .background(Color(.secondarySystemBackground), in: Circle())
+            }
+            .foregroundStyle(.primary)
+            .accessibilityLabel("Clear search")
         }
     }
 
