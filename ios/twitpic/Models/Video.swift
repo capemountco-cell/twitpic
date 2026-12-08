@@ -95,6 +95,44 @@ struct Wallet: Codable, Sendable {
     let packs: [CoinPack]
     let refreshCooldownMin: Int
     let payments: Bool
+    var freeSearchesPerDay: Int?
+    var usage: CoinUsage?
+}
+
+/// This device's last 7 days of coin spending.
+struct CoinUsage: Codable, Sendable, Equatable {
+    var searches = 0
+    var refreshes = 0
+    var spent = 0
+    var perDay: Double = 0
+    var lastTopUp = 0
+}
+
+/// A coin pack with its label and saving against the smallest pack's price per coin.
+struct CoinOffer: Identifiable, Equatable {
+    let pack: CoinPack
+    /// What these coins would cost at the smallest pack's rate, in cents.
+    let fullCents: Int
+    /// Percent saved (0 under 5%).
+    let save: Int
+    let tag: String?
+    var id: String { pack.id }
+
+    static func offers(_ packs: [CoinPack]) -> [CoinOffer] {
+        guard let first = packs.first, first.coins > 0 else { return [] }
+        let base = Double(first.cents) / Double(first.coins)
+        return packs.enumerated().map { i, p in
+            let full = Int((base * Double(p.coins)).rounded())
+            let save = full > 0 ? Int(((1 - Double(p.cents) / Double(full)) * 100).rounded()) : 0
+            let tag: String? = packs.count > 2 && i == packs.count - 1 ? "Best value" : i == 1 ? "Most popular" : nil
+            return CoinOffer(pack: p, fullCents: full, save: save >= 5 ? save : 0, tag: tag)
+        }
+    }
+
+    /// Whole days the balance lasts at this pace, or nil without a pace.
+    static func daysLeft(_ balance: Int, perDay: Double) -> Int? {
+        perDay > 0 ? Int((Double(balance) / perDay).rounded(.down)) : nil
+    }
 }
 
 struct RefreshResult: Codable, Sendable {

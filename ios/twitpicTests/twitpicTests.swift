@@ -274,6 +274,26 @@ final class CoinTests: XCTestCase {
         XCTAssertTrue(CoinStore.canSearch(freeLeft: nil, balance: 0, cost: 1)) // unknown: let the server decide
     }
 
+    func testCoinOffers() {
+        let o = CoinOffer.offers([
+            CoinPack(id: "small", coins: 50, cents: 99), CoinPack(id: "large", coins: 300, cents: 499),
+            CoinPack(id: "xl", coins: 800, cents: 1199), CoinPack(id: "max", coins: 2000, cents: 2499),
+        ])
+        XCTAssertEqual(o.map(\.tag), [nil, "Most popular", nil, "Best value"])
+        XCTAssertEqual(o[1].fullCents, 594)
+        XCTAssertEqual(o[1].save, 16)
+        XCTAssertEqual(o[3].save, 37)
+        XCTAssertEqual(CoinOffer.daysLeft(74, perDay: 5), 14)
+        XCTAssertNil(CoinOffer.daysLeft(74, perDay: 0))
+    }
+
+    func testWalletDecodesUsage() throws {
+        let json = #"{"balance":74,"costs":{"search":1,"refresh":2},"packs":[],"refreshCooldownMin":5,"payments":true,"freeSearchesPerDay":100,"usage":{"searches":3,"refreshes":1,"spent":5,"perDay":2.5,"lastTopUp":300}}"#
+        let w = try JSONDecoder().decode(Wallet.self, from: Data(json.utf8))
+        XCTAssertEqual(w.usage?.perDay, 2.5)
+        XCTAssertEqual(w.freeSearchesPerDay, 100)
+    }
+
     func testShortlinkCode() {
         XCTAssertEqual(Shortlink.code(for: "1866392615822012801"), "2dS64DIYqS5")
         XCTAssertNil(Shortlink.code(for: "abc"))

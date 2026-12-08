@@ -11,10 +11,15 @@ final class CoinStore {
     private(set) var balance = 0
     /// Searches left today in the pool everyone shares before searches cost coins (nil until loaded).
     private(set) var freeSearchesLeft: Int?
-    private(set) var packs: [CoinPack] = [CoinPack(id: "small", coins: 50, cents: 99), CoinPack(id: "large", coins: 300, cents: 499)]
+    private(set) var packs: [CoinPack] = [
+        CoinPack(id: "small", coins: 50, cents: 99), CoinPack(id: "large", coins: 300, cents: 499),
+        CoinPack(id: "xl", coins: 800, cents: 1199), CoinPack(id: "max", coins: 2000, cents: 2499),
+    ]
     private(set) var costs = Wallet.Costs(search: 1, refresh: 2)
     private(set) var cooldownMin = 5
     private(set) var payments = true
+    private(set) var usage = CoinUsage()
+    private(set) var freeSearchesPerDay: Int?
     /// The pack whose checkout is open.
     private(set) var buying: String?
 
@@ -43,6 +48,8 @@ final class CoinStore {
             costs = w.costs
             cooldownMin = w.refreshCooldownMin
             payments = w.payments
+            usage = w.usage ?? CoinUsage()
+            freeSearchesPerDay = w.freeSearchesPerDay
         }
         await claimPending()
     }

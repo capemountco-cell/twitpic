@@ -117,120 +117,45 @@ struct StatsLine: View {
     }
 }
 
-/// Full-screen player for a list (ranking, search, library): swipe sideways between videos,
-/// pull down to close. Videos play edge to edge with nothing on top; one tap shows the controls,
-/// the post and its buttons.
+/// Full-screen player for a list (ranking, search, library), TikTok-style: swipe up for the next video,
+/// down for the previous one; tap to pause, double-tap to like. The close button sits top left.
 struct PlayerScreen: View {
     let videos: [Video]
-    @State private var index: Int
-    @State private var showChrome = false
-    /// How far the viewer has pulled the player down (and a little sideways).
-    @State private var pull: CGSize = .zero
-    /// Decided at the start of each drag: true for a downward pull, false for anything else.
-    @State private var pulling: Bool?
-    @State private var pastThreshold = false
+    @State private var position: Int?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
 
-    private static let closeDistance: CGFloat = 120
-    private static let closeProjection: CGFloat = 420
-
     init(videos: [Video], startIndex: Int) {
         self.videos = videos
-        _index = State(initialValue: startIndex)
+        _position = State(initialValue: startIndex)
     }
 
-    /// 0 at rest, 1 when pulled a long way down.
-    private var progress: CGFloat { min(max(pull.height / 500, 0), 1) }
-
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            Color.black
-                .opacity(1 - Double(progress) * 0.85)
-                .ignoresSafeArea()
-
-            GeometryReader { geo in
-                let insets = geo.safeAreaInsets
-                TabView(selection: $index) {
+        GeometryReader { geo in
+            let insets = geo.safeAreaInsets
+            ScrollView(.vertical) {
+                LazyVStack(spacing: 0) {
                     ForEach(Array(videos.enumerated()), id: \.element.id) { i, video in
-                        PlayerPage(video: video, isActive: i == index, insets: insets, showChrome: $showChrome)
-                            .tag(i)
+                        PlayerPage(video: video, isActive: i == position, insets: insets) { dismiss() }
+                            .containerRelativeFrame([.horizontal, .vertical])
+                            .id(i)
                     }
                 }
-                .tabViewStyle(.page(indexDisplayMode: .never))
-                .ignoresSafeArea()
+                .scrollTargetLayout()
             }
-            .mask {
-                RoundedRectangle(cornerRadius: min(progress * 240, 36), style: .continuous)
-                    .ignoresSafeArea()
-            }
-            .scaleEffect(1 - progress * 0.18)
-            .offset(pull)
-
-            if showChrome {
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                        .background(.black.opacity(0.45), in: Circle())
-                }
-                .padding(.trailing, 12)
-                .padding(.top, 4)
-                .accessibilityLabel("Close")
-                .opacity(1 - min(Double(progress) * 4, 1))
-                .transition(.opacity)
-            }
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: $position)
+            .scrollIndicators(.hidden)
+            .ignoresSafeArea()
         }
-        .presentationBackground(.clear)
+        .background(Color.black.ignoresSafeArea())
         .preferredColorScheme(.dark)
-        .statusBarHidden(!showChrome && pull == .zero)
-        .simultaneousGesture(pullToClose)
-        .onChange(of: index, initial: true) { _, i in
-            showChrome = false
-            if videos.indices.contains(i) {
+        .statusBarHidden()
+        .onChange(of: position, initial: true) { _, i in
+            if let i, videos.indices.contains(i) {
                 Library.recordWatch(videos[i], in: context)
                 APIClient.shared.recordView(videos[i].id)
             }
-        }
-    }
-
-    private var pullToClose: some Gesture {
-        DragGesture(minimumDistance: 12)
-            .onChanged { value in
-                let t = value.translation
-                if pulling == nil { pulling = t.height > 0 && abs(t.height) > abs(t.width) }
-                guard pulling == true else { return }
-                // Follows the finger downward; upward and sideways movement is damped like a rubber band.
-                pull = CGSize(width: t.width * 0.4, height: t.height > 0 ? t.height : t.height / 6)
-                let past = t.height > Self.closeDistance
-                if past != pastThreshold {
-                    pastThreshold = past
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                }
-            }
-            .onEnded { value in
-                defer { pulling = nil; pastThreshold = false }
-                guard pulling == true else { return }
-                let projected = value.predictedEndTranslation.height
-                if value.translation.height > Self.closeDistance || projected > Self.closeProjection {
-                    close(velocity: value.velocity.height)
-                } else {
-                    withAnimation(.spring(response: 0.38, dampingFraction: 0.68)) { pull = .zero }
-                }
-            }
-    }
-
-    /// Lets the player fly off the bottom at the speed it was thrown, then removes it without a second animation.
-    private func close(velocity: CGFloat) {
-        let remaining = max(1000 - pull.height, 200)
-        let duration = min(max(Double(remaining / max(velocity, 1)), 0.18), 0.32)
-        withAnimation(.easeOut(duration: duration)) {
-            pull = CGSize(width: pull.width, height: 1000)
-        } completion: {
-            var t = Transaction()
-            t.disablesAnimations = true
-            withTransaction(t) { dismiss() }
         }
     }
 }
@@ -278,7 +203,7 @@ private struct PlayerPage: View {
     let isActive: Bool
     /// The screen's safe area, read outside the edge-to-edge pager.
     let insets: EdgeInsets
-    @Binding var showChrome: Bool
+    let onClose: () -> Void
     @State private var looper: LoopingPlayer?
     @State private var tracker: WatchTracker?
     @StateObject private var clock = PlaybackClock()
@@ -286,15 +211,17 @@ private struct PlayerPage: View {
     @State private var rate: Float = 1
     @State private var captionExpanded = false
     @State private var burst = false
+    /// Paused by a tap (not by leaving the page).
+    @State private var paused = false
     @Query private var liked: [SavedVideo]
     @Environment(\.modelContext) private var context
     @Environment(\.openURL) private var openURL
 
-    init(video: Video, isActive: Bool, insets: EdgeInsets, showChrome: Binding<Bool>) {
+    init(video: Video, isActive: Bool, insets: EdgeInsets, onClose: @escaping () -> Void) {
         self.video = video
         self.isActive = isActive
         self.insets = insets
-        _showChrome = showChrome
+        self.onClose = onClose
         let id = video.id
         _liked = Query(filter: #Predicate<SavedVideo> { $0.videoID == id })
     }
@@ -313,20 +240,29 @@ private struct PlayerPage: View {
                 AsyncImage(url: video.video.poster) { $0.resizable().scaledToFit() } placeholder: { ProgressView().tint(.white) }
             }
 
-            // The whole screen is the tap target: one tap shows and hides everything else, two taps like.
+            // The whole screen is the tap target: one tap pauses or plays, two taps like.
             Color.clear
                 .contentShape(Rectangle())
                 .onTapGesture(count: 2) { doubleTapLike() }
-                .onTapGesture { withAnimation(.easeInOut(duration: 0.2)) { showChrome.toggle() } }
-                .accessibilityAction(named: liked.isEmpty ? "Like" : "Unlike") { Library.toggleLike(video, in: context) }
+                .onTapGesture { togglePlay() }
                 .accessibilityElement()
                 .accessibilityLabel("Video by \(video.author.name)")
-                .accessibilityHint(showChrome ? "Double-tap to hide the details" : "Double-tap to show the details and controls")
+                .accessibilityHint(paused ? "Double-tap to play" : "Double-tap to pause")
                 .accessibilityAddTraits(.isButton)
+                .accessibilityAction(named: liked.isEmpty ? "Like" : "Unlike") { Library.toggleLike(video, in: context) }
 
-            if showChrome {
-                chrome.transition(.opacity)
+            if paused {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 34))
+                    .foregroundStyle(.white)
+                    .frame(width: 80, height: 80)
+                    .background(.black.opacity(0.45), in: Circle())
+                    .allowsHitTesting(false)
+                    .transition(.scale(scale: 0.8).combined(with: .opacity))
+                    .accessibilityHidden(true)
             }
+
+            overlay
 
             Image(systemName: "heart.fill")
                 .font(.system(size: 96))
@@ -348,6 +284,7 @@ private struct PlayerPage: View {
                     looper = l
                     clock.attach(l.player)
                 }
+                paused = false
                 AudioSession.useSound()
                 looper?.play()
                 if tracker == nil, let p = looper?.player { tracker = WatchTracker(video: video, player: p) }
@@ -371,121 +308,87 @@ private struct PlayerPage: View {
         }
     }
 
-    private var chrome: some View {
+    /// Always on screen, kept light: close, speed and sound on top; like, share and X on the right;
+    /// the post bottom left; a thin seek bar at the very bottom.
+    private var overlay: some View {
         ZStack {
             VStack(spacing: 0) {
-                LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 140)
+                LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 120)
                 Spacer(minLength: 0)
-                LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 420)
+                LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 300)
             }
             .allowsHitTesting(false)
 
             VStack(spacing: 0) {
-                HStack {
-                    Button { soundOn.toggle() } label: {
-                        Image(systemName: soundOn ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                            .font(.system(size: 17))
-                            .foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
-                            .background(.black.opacity(0.45), in: Circle())
-                    }
-                    .accessibilityLabel(soundOn ? "Mute" : "Unmute")
+                HStack(spacing: 4) {
+                    roundButton("chevron.down", label: "Close", action: onClose)
                     Spacer()
+                    speedButton
+                    roundButton(soundOn ? "speaker.wave.2.fill" : "speaker.slash.fill", label: soundOn ? "Mute" : "Unmute") {
+                        soundOn.toggle()
+                    }
                 }
-                .padding(.horizontal, 12)
-                .padding(.top, insets.top + 4)
+                .padding(.horizontal, 8)
+                .padding(.top, insets.top + 2)
 
                 Spacer(minLength: 0)
-                transport
-                Spacer(minLength: 0)
 
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 10) {
-                        scrubBar
-                        speedButton
-                    }
-                    HStack(spacing: 12) {
+                HStack(alignment: .bottom, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 8) {
                         AuthorRow(video: video, dark: true)
-                        Spacer(minLength: 0)
-                        Button {
-                            Taste.track(.openX, video.id)
-                            openURL(video.url)
-                        } label: {
-                            Image(systemName: "arrow.up.right.square")
-                                .font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .frame(width: 44, height: 44)
-                                .background(.white.opacity(0.16), in: Circle())
+                        if !video.text.isEmpty {
+                            Button { withAnimation(.easeOut(duration: 0.2)) { captionExpanded.toggle() } } label: {
+                                Text(video.text)
+                                    .font(.system(size: 15))
+                                    .multilineTextAlignment(.leading)
+                                    .lineLimit(captionExpanded ? 10 : 2)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint(captionExpanded ? "Shows less" : "Shows the whole post")
                         }
-                        .accessibilityLabel("Open on X")
+                        StatsLine(video: video)
                     }
-                    if !video.text.isEmpty {
-                        Button { withAnimation(.easeOut(duration: 0.2)) { captionExpanded.toggle() } } label: {
-                            Text(video.text)
-                                .font(.system(size: 15))
-                                .multilineTextAlignment(.leading)
-                                .lineLimit(captionExpanded ? 10 : 2)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityHint(captionExpanded ? "Shows less" : "Shows the whole post")
-                    }
-                    StatsLine(video: video)
-                    PostActions(video: video)
+                    .shadow(color: .black.opacity(0.35), radius: 4)
+                    SideRail(video: video, openOnX: {
+                        Taste.track(.openX, video.id)
+                        openURL(video.url)
+                    })
                 }
                 .foregroundStyle(.white)
-                .padding(.horizontal, 16)
-                .padding(.bottom, insets.bottom + 8)
+                .padding(.leading, 16)
+                .padding(.trailing, 8)
+
+                SeekBar(
+                    current: scrubbing ?? clock.current,
+                    duration: clock.duration,
+                    showThumb: paused || scrubbing != nil,
+                    onScrub: { scrubbing = $0 },
+                    onEnd: { s in
+                        looper?.player.seek(to: CMTime(seconds: s, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                        scrubbing = nil
+                    }
+                )
+                .padding(.horizontal, 12)
+                .padding(.top, 10)
+                .padding(.bottom, max(insets.bottom, 8))
             }
         }
     }
 
-    private var transport: some View {
-        HStack(spacing: 48) {
-            Button { skip(-10) } label: {
-                Image(systemName: "gobackward.10").font(.system(size: 30, weight: .medium))
-            }
-            .accessibilityLabel("Back 10 seconds")
-            Button {
-                if clock.isPlaying { looper?.pause() } else { looper?.play() }
-            } label: {
-                Image(systemName: clock.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 34))
-                    .frame(width: 72, height: 72)
-                    .background(.black.opacity(0.4), in: Circle())
-            }
-            .accessibilityLabel(clock.isPlaying ? "Pause" : "Play")
-            Button { skip(10) } label: {
-                Image(systemName: "goforward.10").font(.system(size: 30, weight: .medium))
-            }
-            .accessibilityLabel("Forward 10 seconds")
+    private func roundButton(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.4), radius: 3)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
-        .foregroundStyle(.white)
-        .frame(minHeight: 72)
-    }
-
-    private var scrubBar: some View {
-        let length = max(clock.duration, 0.1)
-        let shown = min(scrubbing ?? clock.current, length)
-        return HStack(spacing: 10) {
-            Text(Self.time(shown)).frame(minWidth: 36, alignment: .leading)
-            Slider(
-                value: Binding(get: { shown }, set: { scrubbing = $0 }),
-                in: 0...length
-            ) { editing in
-                if !editing, let s = scrubbing {
-                    looper?.player.seek(to: CMTime(seconds: s, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-                    scrubbing = nil
-                }
-            }
-            .tint(.white)
-            .accessibilityLabel("Playback position")
-            Text("-" + Self.time(max(length - shown, 0))).frame(minWidth: 40, alignment: .trailing)
-        }
-        .font(.system(size: 13, weight: .medium).monospacedDigit())
-        .foregroundStyle(.white.opacity(0.85))
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 
     /// 1× → 1.5× → 2× → 0.5× → 1×.
@@ -498,15 +401,20 @@ private struct PlayerPage: View {
             if clock.isPlaying { p.rate = rate }
         } label: {
             Text(rate == 1.5 ? "1.5×" : rate == 0.5 ? "0.5×" : "\(Int(rate))×")
-                .font(.system(size: 13, weight: .bold).monospacedDigit())
+                .font(.system(size: 14, weight: .bold).monospacedDigit())
                 .foregroundStyle(.white)
-                .frame(minWidth: 44, minHeight: 32)
-                .background(.white.opacity(0.16), in: Capsule())
-                .frame(minHeight: 44)
+                .shadow(color: .black.opacity(0.4), radius: 3)
+                .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Playback speed \(rate == 1 ? "normal" : "\(rate) times")")
+    }
+
+    private func togglePlay() {
+        guard let p = looper else { return }
+        withAnimation(.easeOut(duration: 0.15)) { paused.toggle() }
+        if paused { p.pause() } else { p.play() }
     }
 
     /// Double-tap: likes the video (never unlikes it) and pops a heart.
@@ -519,13 +427,106 @@ private struct PlayerPage: View {
         }
     }
 
-    private func skip(_ seconds: Double) {
-        guard let p = looper?.player else { return }
-        let target = min(max(clock.current + seconds, 0), max(clock.duration - 0.5, 0))
-        p.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+    static func time(_ s: Double) -> String {
+        let total = Int(s.rounded(.down))
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
+/// Like (with X's count plus yours), share and open on X, stacked on the right like TikTok.
+private struct SideRail: View {
+    let video: Video
+    let openOnX: () -> Void
+    @Environment(\.modelContext) private var context
+    @Query private var liked: [SavedVideo]
+
+    init(video: Video, openOnX: @escaping () -> Void) {
+        self.video = video
+        self.openOnX = openOnX
+        let id = video.id
+        _liked = Query(filter: #Predicate<SavedVideo> { $0.videoID == id })
     }
 
-    static func time(_ s: Double) -> String {
+    var body: some View {
+        let isLiked = !liked.isEmpty
+        let likes = Format.compact(video.stats.likes + (isLiked ? 1 : 0))
+        VStack(spacing: 18) {
+            Button { Library.toggleLike(video, in: context) } label: {
+                item(isLiked ? "heart.fill" : "heart", likes, tint: isLiked ? Theme.like : .white)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isLiked ? "Liked, \(likes) likes" : "Like, \(likes) likes")
+            .accessibilityAddTraits(isLiked ? .isSelected : [])
+
+            ShareLink(item: Shortlink.url(for: video), subject: Text(video.author.name), message: Text(String(video.text.prefix(120)))) {
+                item("arrowshape.turn.up.right.fill", "Share", tint: .white)
+            }
+            .simultaneousGesture(TapGesture().onEnded { Taste.track(.share, video.id) })
+            .accessibilityLabel("Share")
+
+            Button(action: openOnX) { item("arrow.up.right.square", "On X", tint: .white) }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open on X")
+        }
+        .frame(width: 60)
+    }
+
+    private func item(_ icon: String, _ text: String, tint: Color) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.system(size: 30, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 48, height: 44)
+            Text(text)
+                .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                .foregroundStyle(.white)
+        }
+        .shadow(color: .black.opacity(0.4), radius: 3)
+        .contentShape(Rectangle())
+    }
+}
+
+/// A 3pt progress line; drag anywhere on it to seek. Shows a thumb while paused or dragging.
+private struct SeekBar: View {
+    let current: Double
+    let duration: Double
+    let showThumb: Bool
+    let onScrub: (Double) -> Void
+    let onEnd: (Double) -> Void
+
+    var body: some View {
+        let length = max(duration, 0.1)
+        let f = min(max(current / length, 0), 1)
+        GeometryReader { geo in
+            let w = geo.size.width
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.25)).frame(height: showThumb ? 5 : 3)
+                Capsule().fill(.white).frame(width: w * f, height: showThumb ? 5 : 3)
+                if showThumb {
+                    Circle().fill(.white).frame(width: 14, height: 14).offset(x: w * f - 7)
+                }
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { v in onScrub(min(max(v.location.x / w, 0), 1) * length) }
+                    .onEnded { v in onEnd(min(max(v.location.x / w, 0), 1) * length) }
+            )
+        }
+        .frame(height: 24)
+        .accessibilityElement()
+        .accessibilityLabel("Playback position")
+        .accessibilityValue("\(PlayerPageTime.format(current)) of \(PlayerPageTime.format(length))")
+        .accessibilityAdjustableAction { dir in
+            let step = length / 10
+            onEnd(min(max(current + (dir == .increment ? step : -step), 0), length))
+        }
+    }
+}
+
+private enum PlayerPageTime {
+    static func format(_ s: Double) -> String {
         let total = Int(s.rounded(.down))
         return String(format: "%d:%02d", total / 60, total % 60)
     }
