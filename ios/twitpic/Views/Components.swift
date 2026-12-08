@@ -384,3 +384,67 @@ struct StatsRow: View {
         .accessibilityLabel("\(Format.compact(n)) \(label)")
     }
 }
+
+/// The bottom bar's tab icons. All 26 pt with a 2 pt line: outline when idle, filled when selected.
+/// The flame and sparkles are drawn here so they match the web app; the heart is the SF Symbol.
+struct TabIcon: View {
+    enum Kind { case flame, sparkles, heart }
+    let kind: Kind
+    let filled: Bool
+
+    var body: some View {
+        Group {
+            switch kind {
+            case .flame: drawn(FlameShape())
+            case .sparkles: drawn(SparklesShape())
+            case .heart:
+                Image(systemName: filled ? "heart.fill" : "heart")
+                    .font(.system(size: 23, weight: .medium))
+            }
+        }
+        .frame(width: 26, height: 26)
+    }
+
+    @ViewBuilder private func drawn<S: Shape>(_ shape: S) -> some View {
+        let line = StrokeStyle(lineWidth: 2.1, lineCap: .round, lineJoin: .round)
+        if filled {
+            shape.fill().overlay(shape.stroke(style: line))
+        } else {
+            shape.stroke(style: line)
+        }
+    }
+}
+
+/// The web app's flame, from its 24-unit outline, scaled to fit.
+struct FlameShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: 12, y: 3))
+        p.addQuadCurve(to: CGPoint(x: 16, y: 9.5), control: CGPoint(x: 13, y: 7))
+        p.addQuadCurve(to: CGPoint(x: 19, y: 15), control: CGPoint(x: 19, y: 12))
+        p.addArc(center: CGPoint(x: 12, y: 15), radius: 7, startAngle: .degrees(0), endAngle: .degrees(180), clockwise: false)
+        p.addQuadCurve(to: CGPoint(x: 6, y: 12), control: CGPoint(x: 5.01, y: 13.34))
+        p.addArc(center: CGPoint(x: 8.5, y: 12), radius: 2.5, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: true)
+        p.addCurve(to: CGPoint(x: 9.5, y: 7), control1: CGPoint(x: 11, y: 10), control2: CGPoint(x: 9.5, y: 9))
+        p.addQuadCurve(to: CGPoint(x: 12, y: 3), control: CGPoint(x: 9.5, y: 5))
+        p.closeSubpath()
+        return p.applying(CGAffineTransform(translationX: rect.minX, y: rect.minY).scaledBy(x: rect.width / 24, y: rect.height / 24))
+    }
+}
+
+/// Three four-point stars, the same drawing as the web app's "For you" icon.
+struct SparklesShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        for (cx, cy, r) in [(14.0, 14.5, 8.0), (6.0, 6.5, 4.0), (18.5, 4.5, 3.0)] {
+            let k = r * 0.175
+            p.move(to: CGPoint(x: cx, y: cy - r))
+            p.addQuadCurve(to: CGPoint(x: cx + r, y: cy), control: CGPoint(x: cx + k, y: cy - k))
+            p.addQuadCurve(to: CGPoint(x: cx, y: cy + r), control: CGPoint(x: cx + k, y: cy + k))
+            p.addQuadCurve(to: CGPoint(x: cx - r, y: cy), control: CGPoint(x: cx - k, y: cy + k))
+            p.addQuadCurve(to: CGPoint(x: cx, y: cy - r), control: CGPoint(x: cx - k, y: cy - k))
+            p.closeSubpath()
+        }
+        return p.applying(CGAffineTransform(translationX: rect.minX, y: rect.minY).scaledBy(x: rect.width / 24, y: rect.height / 24))
+    }
+}

@@ -1,12 +1,12 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { Flame, Heart, Search, Sparkles } from "lucide-react";
+import { Flame, Heart, Search } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { CoinButton, CoinsDialog, useCheckoutReturn } from "./Coins";
 import { Logo } from "./icons";
 
 const TABS = [
   { to: "/", label: "Top", icon: Flame },
-  { to: "/feed", label: "For you", icon: Sparkles },
+  { to: "/feed", label: "For you", icon: SparklesIcon },
   { to: "/saved", label: "Like", icon: Heart },
 ] as const;
 
@@ -57,7 +57,7 @@ export function AppShell({
         </header>
       )}
       <main
-        className={bare ? "" : "pb-[calc(131px+max(0.5rem,env(safe-area-inset-bottom)))] md:pb-10"}
+        className={bare ? "" : "pb-[calc(117px+max(0px,env(safe-area-inset-bottom)-8px))] md:pb-10"}
       >
         {children}
       </main>
@@ -73,7 +73,7 @@ function MobileBar({ dark }: { dark: boolean }) {
   const [text, setText] = useState("");
   return (
     <div
-      className={`fixed inset-x-0 bottom-0 z-40 space-y-3.5 border-t px-4 pt-3.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:hidden ${
+      className={`fixed inset-x-0 bottom-0 z-40 space-y-2.5 border-t px-4 pt-3 pb-[max(0px,calc(env(safe-area-inset-bottom)-8px))] md:hidden ${
         dark ? "border-white/10 bg-black/90 text-white" : "bg-background/95 backdrop-blur"
       }`}
     >
@@ -110,18 +110,37 @@ function MobileBar({ dark }: { dark: boolean }) {
             to={to}
             activeOptions={{ exact: to === "/" }}
             aria-label={label}
-            className={`group flex min-h-[52px] items-center justify-center rounded-2xl ${
+            className={`group flex min-h-[44px] items-center justify-center rounded-2xl ${
               dark
                 ? "text-white/60 data-[status=active]:text-white"
                 : "text-muted-foreground data-[status=active]:text-primary"
             }`}
           >
             <span className="grid h-8 w-[60px] place-items-center">
-              <Icon className="size-6 group-data-[status=active]:fill-current" />
+              <Icon className="size-[26px] group-data-[status=active]:fill-current" />
             </span>
           </Link>
         ))}
       </nav>
     </div>
+  );
+}
+
+/** Three four-point stars, drawn like the iOS app's "For you" icon. Outline; the active tab fills it. */
+function SparklesIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden
+    >
+      <path d="M14 6.5Q15.4 13.1 22 14.5Q15.4 15.9 14 22.5Q12.6 15.9 6 14.5Q12.6 13.1 14 6.5Z" />
+      <path d="M6 2.5Q6.7 5.8 10 6.5Q6.7 7.2 6 10.5Q5.3 7.2 2 6.5Q5.3 5.8 6 2.5Z" />
+      <path d="M18.5 1.5Q19 4 21.5 4.5Q19 5 18.5 7.5Q18 5 15.5 4.5Q18 4 18.5 1.5Z" />
+    </svg>
   );
 }
