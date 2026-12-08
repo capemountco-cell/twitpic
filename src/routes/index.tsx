@@ -1,6 +1,7 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { Loader2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AppShell } from "@/components/twitpic/AppShell";
 import { Segmented } from "@/components/twitpic/Segmented";
 import { PaidRefresh } from "@/components/twitpic/Coins";
@@ -151,21 +152,56 @@ function Ranking() {
               ))}
             </ol>
             {q.hasNextPage && (
-              <div className="flex justify-center py-8">
-                <button
-                  type="button"
-                  className={pillButton}
-                  disabled={q.isFetchingNextPage}
-                  onClick={() => q.fetchNextPage()}
-                >
-                  {q.isFetchingNextPage ? "Loading…" : "Show more"}
-                </button>
-              </div>
+              <LoadMore
+                busy={q.isFetchingNextPage}
+                failed={q.isFetchNextPageError}
+                onMore={() => void q.fetchNextPage()}
+              />
             )}
           </>
         )}
       </section>
       <PlayerDialog videos={videos} index={open} onIndex={setOpen} />
     </AppShell>
+  );
+}
+
+/** Loads the next page as the viewer nears the bottom; a button only if loading failed. */
+function LoadMore({
+  busy,
+  failed,
+  onMore,
+}: {
+  busy: boolean;
+  failed: boolean;
+  onMore: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const more = useRef(onMore);
+  useEffect(() => {
+    more.current = onMore;
+  }, [onMore]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || busy || failed) return;
+    const io = new IntersectionObserver((e) => e[0]?.isIntersecting && more.current(), {
+      rootMargin: "1200px 0px",
+    });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [busy, failed]);
+  return (
+    <div ref={ref} className="flex min-h-24 items-center justify-center py-8">
+      {failed ? (
+        <button type="button" className={pillButton} onClick={onMore}>
+          Try again
+        </button>
+      ) : (
+        <Loader2
+          aria-label="Loading more videos"
+          className="size-6 animate-spin text-muted-foreground"
+        />
+      )}
+    </div>
   );
 }

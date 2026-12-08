@@ -46,6 +46,7 @@ import {
   searchKey,
   searchQuery,
   sortVideos,
+  capDiversity,
   dedupeVideos,
   interleave,
   toRow,
@@ -334,7 +335,7 @@ async function feed(p: URLSearchParams): Promise<Response> {
   const range = parseRange(p.get("range"));
   const sort = parseSort(p.get("sort"));
   const limit = Math.min(Math.max(Number(p.get("limit")) || 30, 1), 60);
-  const offset = Math.min(Math.max(Number(p.get("offset")) || 0, 0), 600);
+  const offset = Math.min(Math.max(Number(p.get("offset")) || 0, 0), 1200);
   const safety = parseSafety(p.get("safe"));
   const lim = await getLimits();
   const cfg = { ...RANGES[range], ...lim.ranges[range] };
@@ -363,8 +364,32 @@ async function feed(p: URLSearchParams): Promise<Response> {
       : sort === "views"
         ? "view_count.desc"
         : "like_count.desc";
+  const now = Date.now();
+  const uncapped = { ...lim.feed, maxPerAuthor: 0, maxPerTopic: 0 };
   const rows = await loadRows(`select=*&${filter}&order=${order}&limit=600`);
-  const sorted = sortVideos(rows, sort, Date.now(), lim.feed);
+  let sorted = sortVideos(rows, sort, now, uncapped);
+  if (ids.length) {
+    // After the window's ranking, keep going with other stored videos of the last week (ranked the
+    // same way), so the page never runs dry. These cost no TwitterAPI.io credits.
+    const taken = new Set(ids);
+    const week = new Date(now - EXTRA_DAYS * 86400_000).toISOString();
+    const more = (
+      await loadRows(
+        [
+          "select=*",
+          `tweeted_at=gte.${encodeURIComponent(week)}`,
+          safety === "safe" ? "sensitive=eq.false" : safety === "only" ? "sensitive=eq.true" : "",
+          `order=${order}`,
+          "limit=600",
+        ]
+          .filter(Boolean)
+          .join("&"),
+      )
+    ).filter((v) => !taken.has(v.id));
+    sorted = [...sorted, ...sortVideos(more, sort, now, uncapped)];
+    if (lim.feed.dedupe) sorted = dedupeVideos(sorted);
+  }
+  sorted = capDiversity(sorted, lim.feed);
   const page = sorted.slice(offset, offset + limit);
   // A spent daily budget isn't an outage: apps keep showing the last ranking.
   const failed = !!fresh?.error && !fresh.error.startsWith("budget");
@@ -383,6 +408,9 @@ async function feed(p: URLSearchParams): Promise<Response> {
     30,
   );
 }
+
+/** How far back the stored videos shown after a window's ranking may go. */
+const EXTRA_DAYS = 7;
 
 /** Refreshes a pull if it's stale (waiting only when there's nothing to show yet); returns its state. */
 async function ensureFresh(range: Range, sensitive: boolean, refreshMin: number) {
