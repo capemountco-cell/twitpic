@@ -26,6 +26,8 @@ export type Video = {
   createdAt: string; // ISO 8601
   /** Thumbs-up votes from xvideo viewers. */
   votes: number;
+  /** 64-bit difference hash of the poster, 16 hex digits; finds re-uploads of the same video. */
+  posterHash?: string;
 };
 
 export type Range = "live" | "24h" | "3d" | "7d";
@@ -596,12 +598,27 @@ export function mediaId(url: string): string | null {
 export function dedupeVideos(videos: Video[]): Video[] {
   const media = new Set<string>();
   const files = new Map<number, number[]>();
+  const looks: { hi: number; lo: number; ar: number | null }[] = [];
   const out: Video[] = [];
   for (const v of videos) {
     const m = mediaId(v.video.url);
     if (m && media.has(m)) continue;
     const d = v.video.durationMs;
     const ar = v.video.width && v.video.height ? v.video.width / v.video.height : null;
+    // Same poster picture (a re-upload or re-encode, which gets a new media id and length).
+    const h = v.posterHash && /^[0-9a-f]{16}$/.test(v.posterHash) ? v.posterHash : null;
+    if (h) {
+      const hi = parseInt(h.slice(0, 8), 16);
+      const lo = parseInt(h.slice(8), 16);
+      const sameShape = (x: number | null) => !ar || !x || Math.abs(x - ar) / x < 0.05;
+      if (
+        looks.some(
+          (l) => sameShape(l.ar) && popcount(l.hi ^ hi) + popcount(l.lo ^ lo) <= SAME_POSTER_BITS,
+        )
+      )
+        continue;
+      looks.push({ hi, lo, ar });
+    }
     // Very short clips collide by chance, so length only counts from 4 seconds.
     if (d && d >= 4000 && ar) {
       const seen = files.get(d) ?? [];
@@ -613,6 +630,60 @@ export function dedupeVideos(videos: Video[]): Video[] {
     out.push(v);
   }
   return out;
+}
+
+/** Posters this many bits apart or fewer count as the same picture (unrelated videos start near 10). */
+export const SAME_POSTER_BITS = 6;
+
+function popcount(x: number): number {
+  x = x - ((x >>> 1) & 0x55555555);
+  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+  return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+}
+
+/**
+ * Difference hash of a grayscale image (row-major, `w`×`h` luminance 0–255): shrinks it to 9×8 by
+ * averaging, then sets a bit wherever a cell is brighter than its right neighbour. Returns 16 hex
+ * digits, or "" for a near-flat picture (a black or white frame), whose hash would match anything flat.
+ */
+export function dHash(gray: ArrayLike<number>, w: number, h: number): string {
+  const cells: number[] = [];
+  for (let cy = 0; cy < 8; cy++) {
+    const y0 = Math.floor((cy * h) / 8);
+    const y1 = Math.max(y0 + 1, Math.floor(((cy + 1) * h) / 8));
+    for (let cx = 0; cx < 9; cx++) {
+      const x0 = Math.floor((cx * w) / 9);
+      const x1 = Math.max(x0 + 1, Math.floor(((cx + 1) * w) / 9));
+      let sum = 0;
+      let n = 0;
+      for (let y = y0; y < y1 && y < h; y++)
+        for (let x = x0; x < x1 && x < w; x++) {
+          sum += gray[y * w + x] ?? 0;
+          n++;
+        }
+      cells.push(n ? sum / n : 0);
+    }
+  }
+  const mean = cells.reduce((a, b) => a + b, 0) / cells.length;
+  const sd = Math.sqrt(cells.reduce((a, b) => a + (b - mean) ** 2, 0) / cells.length);
+  if (sd < 8) return "";
+  let hex = "";
+  for (let y = 0; y < 8; y++) {
+    let byte = 0;
+    for (let x = 0; x < 8; x++)
+      byte = (byte << 1) | (cells[y * 9 + x]! > cells[y * 9 + x + 1]! ? 1 : 0);
+    hex += byte.toString(16).padStart(2, "0");
+  }
+  return hex;
+}
+
+/** The smallest copy of an X poster (about 36×64) for hashing, or null for other hosts. */
+export function tinyPoster(url: string | null): string | null {
+  if (!url) return null;
+  const m = /^(https:\/\/pbs\.twimg\.com\/[^?#]+?)(?:\.(?:jpg|jpeg|png|webp))?(?:[?#].*)?$/.exec(
+    url,
+  );
+  return m ? `${m[1]}?format=jpg&name=tiny` : null;
 }
 
 export function hashtags(text: string): string[] {
@@ -762,6 +833,8 @@ export type Row = {
   updated_at?: string;
   /** Maintained by twitpic_vote(); toRow never writes it, so refreshes don't reset votes. */
   vote_count?: number;
+  /** Poster dHash ("" when the poster is flat); null until hashed. toRow never writes it. */
+  poster_hash?: string | null;
 };
 
 export function toRow(v: Video): Row {
@@ -819,6 +892,7 @@ export function fromRow(r: Row): Video {
     sensitive: r.sensitive === true,
     createdAt: new Date(r.tweeted_at).toISOString(),
     votes: Number(r.vote_count ?? 0),
+    ...(r.poster_hash ? { posterHash: r.poster_hash } : {}),
   };
 }
 
