@@ -129,6 +129,7 @@ struct SearchView: View {
         let q = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
         let key = q.lowercased() + "|\(filter.rawValue)"
+        Taste.track(.search, q: q)
         if let hit = cache[key] {
             submitted = q
             remember(q)

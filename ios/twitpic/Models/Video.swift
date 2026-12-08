@@ -45,6 +45,14 @@ struct Video: Codable, Identifiable, Hashable, Sendable {
     var votes: Int?
 }
 
+/// A "For you" page. `personalized` is false until the install has engaged with something.
+struct ForYouPage: Codable, Sendable {
+    let videos: [Video]
+    let personalized: Bool
+    let refreshedAt: Date?
+    let error: String?
+}
+
 struct FeedPage: Codable, Sendable {
     let range: String
     let sort: String

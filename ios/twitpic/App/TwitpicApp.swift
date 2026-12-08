@@ -41,6 +41,7 @@ struct RootView: View {
         .task { await coins.load() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await coins.load() } }
+            if phase == .background { Taste.flush() }
         }
         .onChange(of: fieldFocused) { _, focused in
             if focused { withAnimation(.easeOut(duration: 0.2)) { searching = true } }
@@ -103,7 +104,7 @@ struct RootView: View {
             if !searching {
                 HStack(spacing: 0) {
                     tabButton(.ranking, icon: "flame", label: "Top")
-                    tabButton(.live, icon: "play.tv", label: "Live")
+                    tabButton(.live, icon: "sparkles", label: "For you")
                     tabButton(.like, icon: "heart", label: "Like")
                 }
                 .transition(.opacity)

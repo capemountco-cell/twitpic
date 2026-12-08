@@ -96,6 +96,7 @@ struct PostActions: View {
                     .frame(width: 48, height: 48)
                     .background(.white.opacity(0.16), in: Circle())
             }
+            .simultaneousGesture(TapGesture().onEnded { Taste.track(.share, video.id) })
             .accessibilityLabel("Share")
         }
     }
@@ -279,6 +280,7 @@ private struct PlayerPage: View {
     let insets: EdgeInsets
     @Binding var showChrome: Bool
     @State private var looper: LoopingPlayer?
+    @State private var tracker: WatchTracker?
     @StateObject private var clock = PlaybackClock()
     @State private var scrubbing: Double?
     @State private var rate: Float = 1
@@ -348,7 +350,10 @@ private struct PlayerPage: View {
                 }
                 AudioSession.useSound()
                 looper?.play()
+                if tracker == nil, let p = looper?.player { tracker = WatchTracker(video: video, player: p) }
             } else {
+                tracker?.finish()
+                tracker = nil
                 looper?.pause()
                 clock.detach()
                 looper = nil
@@ -359,7 +364,11 @@ private struct PlayerPage: View {
             if on { AudioSession.useSound() }
             looper?.player.isMuted = !on
         }
-        .onDisappear { looper?.pause() }
+        .onDisappear {
+            tracker?.finish()
+            tracker = nil
+            looper?.pause()
+        }
     }
 
     private var chrome: some View {
@@ -400,7 +409,10 @@ private struct PlayerPage: View {
                     HStack(spacing: 12) {
                         AuthorRow(video: video, dark: true)
                         Spacer(minLength: 0)
-                        Button { openURL(video.url) } label: {
+                        Button {
+                            Taste.track(.openX, video.id)
+                            openURL(video.url)
+                        } label: {
                             Image(systemName: "arrow.up.right.square")
                                 .font(.system(size: 18, weight: .semibold))
                                 .foregroundStyle(.white)

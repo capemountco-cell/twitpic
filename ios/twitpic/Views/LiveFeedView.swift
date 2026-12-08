@@ -2,42 +2,56 @@ import AVFoundation
 import SwiftData
 import SwiftUI
 
+/// "For you": stored videos ranked for this install's taste, loaded in pages as the viewer swipes.
 @MainActor
 @Observable
 final class LiveFeedModel {
     private(set) var videos: [Video] = []
-    private(set) var newCount = 0
     private(set) var isLoading = false
     private(set) var sourceOffline = false
     private(set) var refreshedAt: Date?
     private(set) var error: String?
+    /// Bumped when the list starts over, so the view scrolls back to the top.
+    private(set) var generation = 0
+    private var busy = false
+    private var exhausted = false
     let api: APIClient
 
     init(api: APIClient = .shared) { self.api = api }
 
-    /// Live window first; tops up from the 24-hour ranking when the live window is thin.
-    func refresh(filter: ContentFilter) async {
+    /// Starts over with a fresh page (first load, pull to refresh, a paid refresh, a filter change).
+    func reload(filter: ContentFilter) async {
+        await load(filter: filter, reset: true)
+    }
+
+    /// Loads the next page once the viewer is five videos from the end.
+    func loadMoreIfNeeded(current id: String?, filter: ContentFilter) async {
+        guard !exhausted, let id, let i = videos.firstIndex(where: { $0.id == id }), i >= videos.count - 5 else { return }
+        await load(filter: filter, reset: false)
+    }
+
+    private func load(filter: ContentFilter, reset: Bool) async {
+        guard !busy else { return }
+        busy = true
         isLoading = videos.isEmpty
-        defer { isLoading = false }
+        defer { busy = false; isLoading = false }
         do {
-            let live = try await api.feed(range: .live, sort: .trending, limit: 60, filter: filter)
-            var incoming = live.videos
-            if incoming.count < 5 {
-                incoming += (try? await api.feed(range: .day, sort: .trending, limit: 60, filter: filter).videos) ?? []
+            let page = try await api.forYou(limit: 20, exclude: reset ? [] : videos.map(\.id), filter: filter)
+            sourceOffline = page.error != nil
+            refreshedAt = page.refreshedAt
+            exhausted = page.videos.isEmpty
+            if reset {
+                videos = page.videos
+                generation += 1
+            } else {
+                videos = FeedMerge.merge(videos, page.videos).list
             }
-            sourceOffline = live.error != nil
-            refreshedAt = live.refreshedAt
-            let merged = FeedMerge.merge(videos, incoming)
-            if !videos.isEmpty { newCount += merged.added }
-            videos = merged.list
             error = nil
         } catch is CancellationError {
         } catch {
             if videos.isEmpty { self.error = error.localizedDescription }
         }
     }
-
-    func clearNew() { newCount = 0 }
 }
 
 struct LiveFeedView: View {
@@ -58,19 +72,19 @@ struct LiveFeedView: View {
             if model.isLoading {
                 ProgressView().tint(.white).controlSize(.large).frame(maxHeight: .infinity)
             } else if let error = model.error {
-                StatusView(title: "Couldn't load the feed", message: error, actionTitle: "Try again") {
-                    Task { await model.refresh(filter: filter) }
+                StatusView(title: "Couldn't load your feed", message: error, actionTitle: "Try again") {
+                    Task { await model.reload(filter: filter) }
                 }
                 .foregroundStyle(.white)
             } else if model.videos.isEmpty {
                 StatusView(
-                    title: model.sourceOffline ? "The live source is offline" : "Nothing live yet",
+                    title: model.sourceOffline ? "The video source is offline" : "Nothing here yet",
                     message: model.sourceOffline
-                        ? "The feed fills in automatically as soon as X is reachable again."
+                        ? "Your feed fills in as soon as X is reachable again."
                         : "New videos appear here as they take off.",
-                    systemImage: "play.tv",
-                    actionTitle: "Check again"
-                ) { Task { await model.refresh(filter: filter) } }
+                    systemImage: "sparkles",
+                    actionTitle: "Try again"
+                ) { Task { await model.reload(filter: filter) } }
             } else {
                 feed
             }
@@ -80,19 +94,16 @@ struct LiveFeedView: View {
         .toolbarBackground(.black, for: .tabBar)
         .toolbarBackground(.visible, for: .tabBar)
         .task(id: filter.rawValue) {
-            await model.refresh(filter: filter)
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(120))
-                if Task.isCancelled { break }
-                await model.refresh(filter: filter)
-            }
+            await model.reload(filter: filter)
         }
         .onChange(of: current) { _, id in
             if let v = model.videos.first(where: { $0.id == id }) {
                 Library.recordWatch(v, in: context)
                 APIClient.shared.recordView(v.id)
             }
+            Task { await model.loadMoreIfNeeded(current: id, filter: filter) }
         }
+        .onChange(of: model.generation) { _, _ in current = model.videos.first?.id }
     }
 
     private var feed: some View {
@@ -113,23 +124,8 @@ struct LiveFeedView: View {
             .scrollPosition(id: $current)
             .scrollIndicators(.hidden)
             .ignoresSafeArea(edges: .top)
-            .overlay(alignment: .top) {
-                if model.newCount > 0 {
-                    Button {
-                        let target = model.videos[max(0, model.videos.count - model.newCount)].id
-                        withAnimation { proxy.scrollTo(target, anchor: .top) }
-                        model.clearNew()
-                    } label: {
-                        Text("\(model.newCount) new video\(model.newCount == 1 ? "" : "s")")
-                            .font(.system(size: 14, weight: .bold))
-                            .padding(.horizontal, 16)
-                            .frame(minHeight: 44)
-                            .background(Theme.accent, in: Capsule())
-                            .foregroundStyle(.white)
-                    }
-                    .padding(.top, 56)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                }
+            .onChange(of: model.generation) { _, _ in
+                if let first = model.videos.first?.id { proxy.scrollTo(first, anchor: .top) }
             }
         }
     }
@@ -149,7 +145,7 @@ struct LiveFeedView: View {
                 .accessibilityLabel(soundOn ? "Mute" : "Unmute")
                 Spacer()
                 PaidRefreshButton(range: .live, refreshedAt: model.refreshedAt, dark: true) {
-                    await model.refresh(filter: filter)
+                    await model.reload(filter: filter)
                 }
             }
         }
@@ -163,6 +159,7 @@ private struct FeedCell: View {
     let isNear: Bool
     @Binding var muted: Bool
     @State private var looper: LoopingPlayer?
+    @State private var tracker: WatchTracker?
     @State private var paused = false
 
     var body: some View {
@@ -197,6 +194,7 @@ private struct FeedCell: View {
             if near, looper == nil { looper = LoopingPlayer(url: video.video.url) }
             if !near { looper?.pause(); looper = nil }
         }
+        .onDisappear { tracker?.finish(); tracker = nil }
         .onChange(of: isActive, initial: true) { _, active in syncPlayback(active) }
         .onChange(of: looper == nil) { _, _ in syncPlayback(isActive) }
         .onChange(of: muted, initial: true) { _, m in
@@ -212,7 +210,10 @@ private struct FeedCell: View {
             if !muted { AudioSession.useSound() }
             paused = false
             looper.play()
+            if tracker == nil { tracker = WatchTracker(video: video, player: looper.player) }
         } else {
+            tracker?.finish()
+            tracker = nil
             looper.pause()
             looper.restart()
         }
@@ -264,7 +265,11 @@ private struct SideActions: View {
             }
             .accessibilityLabel(isLiked ? "Unlike" : "Like")
             ShareLink(item: video.url) { item("square.and.arrow.up", "Share") }
-            Button { openURL(video.url) } label: { item("arrow.up.right.square", "X") }
+                .simultaneousGesture(TapGesture().onEnded { Taste.track(.share, video.id) })
+            Button {
+                Taste.track(.openX, video.id)
+                openURL(video.url)
+            } label: { item("arrow.up.right.square", "X") }
                 .accessibilityLabel("Open on X")
         }
         .buttonStyle(.plain)

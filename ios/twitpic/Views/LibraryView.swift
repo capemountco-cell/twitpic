@@ -71,6 +71,9 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @State private var cleared = false
+    @State private var askReset = false
+    @State private var resetState: ResetState = .idle
+    private enum ResetState { case idle, busy, done, failed }
 
     var body: some View {
         NavigationStack {
@@ -102,7 +105,7 @@ struct SettingsView: View {
                     }
                 } footer: {
                     Text(showSensitive && sensitiveOnly
-                         ? "Rankings, Live and Search show only videos X marks as possibly sensitive."
+                         ? "Rankings, For you and Search show only videos X marks as possibly sensitive."
                          : "Sensitive videos are the ones X marks as possibly sensitive. They're hidden unless you turn this on.")
                 }
                 .alert("Are you 18 or older?", isPresented: $askAge) {
@@ -110,6 +113,20 @@ struct SettingsView: View {
                     Button("Cancel", role: .cancel) {}
                 } message: {
                     Text("Sensitive videos can include nudity, violence or other content X marks as possibly sensitive.")
+                }
+                Section {
+                    Button(resetLabel, role: .destructive) { askReset = true }
+                        .disabled(resetState == .busy || resetState == .done)
+                } header: {
+                    Text("For you")
+                } footer: {
+                    Text("For you learns from what you watch to the end, skip, like, share and search, on this device only.")
+                }
+                .confirmationDialog("Reset your recommendations?", isPresented: $askReset, titleVisibility: .visible) {
+                    Button("Reset recommendations", role: .destructive) { Task { await resetTaste() } }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("For you forgets what you watched, liked and searched, and starts over from what's popular. Your Like tab stays.")
                 }
                 Section {
                     Button(cleared ? "History cleared" : "Clear watch history", role: .destructive) {
@@ -127,9 +144,32 @@ struct SettingsView: View {
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
+            .alert("Couldn't reset", isPresented: Binding(get: { resetState == .failed }, set: { if !$0 { resetState = .idle } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Check your connection and try again.")
+            }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
+        }
+    }
+
+    private var resetLabel: String {
+        switch resetState {
+        case .busy: "Resetting…"
+        case .done: "Recommendations reset"
+        default: "Reset my recommendations"
+        }
+    }
+
+    private func resetTaste() async {
+        resetState = .busy
+        do {
+            try await APIClient.shared.resetTaste()
+            resetState = .done
+        } catch {
+            resetState = .failed
         }
     }
 }

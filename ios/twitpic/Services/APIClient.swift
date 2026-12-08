@@ -82,6 +82,33 @@ struct APIClient: Sendable {
         Task { _ = try? await post("view", ["id": id]) as OK }
     }
 
+    // MARK: For you
+
+    /// This install's "For you" page: stored videos it hasn't watched, ranked by what it engages with.
+    func forYou(limit: Int = 20, exclude: [String] = [], filter: ContentFilter = .safe) async throws -> ForYouPage {
+        var c = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+        var items = [
+            URLQueryItem(name: "action", value: "foryou"),
+            URLQueryItem(name: "limit", value: String(limit)),
+        ]
+        if !exclude.isEmpty { items.append(URLQueryItem(name: "exclude", value: exclude.suffix(300).joined(separator: ","))) }
+        if filter != .safe { items.append(URLQueryItem(name: "safe", value: filter.rawValue)) }
+        c.queryItems = items
+        return try await get(c.url!)
+    }
+
+    /// Sends engagement events. Never throws.
+    func sendEvents(_ events: [Taste.Event]) async {
+        struct OK: Decodable {}
+        _ = try? await post("events", ["events": events.map(\.json)]) as OK
+    }
+
+    /// Forgets what this install watched, liked and searched for "For you".
+    func resetTaste() async throws {
+        struct OK: Decodable {}
+        _ = try await post("taste_reset", [:]) as OK
+    }
+
     /// Credits a paid Checkout session to this device (safe to repeat).
     func claim(sessionID: String) async throws -> ClaimResult {
         try await post("claim", ["sessionId": sessionID])

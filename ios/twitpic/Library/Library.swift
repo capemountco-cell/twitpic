@@ -109,6 +109,7 @@ enum Library {
     static func toggleLike(_ video: Video, in context: ModelContext, api: APIClient = .shared) {
         let id = video.id
         let liked = toggleSave(video, in: context)
+        Taste.track(liked ? .like : .unlike, id)
         var d = FetchDescriptor<VotedVideo>(predicate: #Predicate { $0.videoID == id })
         d.fetchLimit = 1
         let voted = ((try? context.fetchCount(d)) ?? 0) > 0

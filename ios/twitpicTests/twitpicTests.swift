@@ -38,6 +38,21 @@ final class DecodingTests: XCTestCase {
         XCTAssertEqual(page.videos[1].video.aspectRatio, 9.0 / 16.0, accuracy: 0.0001)
     }
 
+    func testDecodesForYouPage() throws {
+        let json = #"{"videos":[],"personalized":true,"refreshedAt":"2026-12-08T14:04:16.569+00:00","error":null}"#
+        let page = try JSON.decoder.decode(ForYouPage.self, from: Data(json.utf8))
+        XCTAssertTrue(page.personalized)
+        XCTAssertNotNil(page.refreshedAt)
+    }
+
+    func testTasteEventJSON() {
+        let watch = Taste.Event(kind: .watch, id: "12", value: 1.5, q: nil).json
+        XCTAssertEqual(watch["kind"] as? String, "watch")
+        XCTAssertEqual(watch["value"] as? Double, 1.5)
+        XCTAssertNil(watch["q"])
+        XCTAssertEqual(Taste.Event(kind: .openX, id: "1", value: nil, q: nil).json["kind"] as? String, "open_x")
+    }
+
     func testOfflineSourcePage() throws {
         let json = #"{"range":"live","sort":"trending","total":0,"videos":[],"nextOffset":null,"refreshedAt":null,"error":"The live video source is unavailable right now."}"#
         let page = try JSON.decoder.decode(FeedPage.self, from: Data(json.utf8))
