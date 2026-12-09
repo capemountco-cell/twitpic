@@ -1,5 +1,5 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { Search } from "lucide-react";
+import { CircleX, Search } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { AgeGate } from "./AgeGate";
 import { CoinButton, CoinsDialog, useCheckoutReturn } from "./Coins";
@@ -147,18 +147,22 @@ function MobileBar({ dark, hidden = false }: { dark: boolean; hidden?: boolean }
               dark ? "placeholder:text-white/60" : "placeholder:text-muted-foreground"
             }`}
           />
+          {text && (
+            <button
+              type="button"
+              aria-label="Clear search"
+              // Before the input's blur, so focus stays in the field.
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => setText("")}
+              className="-mr-3 flex size-11 shrink-0 items-center justify-center"
+            >
+              <CircleX
+                className={`size-5 ${dark ? "fill-white/60 text-black" : "fill-muted-foreground text-background"}`}
+                aria-hidden
+              />
+            </button>
+          )}
         </form>
-        {typing && (
-          <button
-            type="button"
-            // Before the input's blur, so the tap isn't lost.
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => (document.activeElement as HTMLElement | null)?.blur()}
-            className="min-h-[44px] shrink-0 text-[16px] text-primary"
-          >
-            Cancel
-          </button>
-        )}
       </div>
       <nav aria-label="Tabs" hidden={typing} className="grid grid-cols-3 gap-2 pt-2">
         {TABS.map(({ to, label, icon: Icon }) => (

@@ -114,7 +114,7 @@ struct RootView: View {
     private var typing: Bool { fieldFocused && !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     /// The search field sits on top; the three tabs, icons only, sit under it. While typing, the
-    /// whole bar moves to the top: field and Cancel, then the suggestions dropping down.
+    /// whole bar moves to the top: the full-width field, then the suggestions dropping down.
     private var bottomBar: some View {
         VStack(spacing: 10) {
             HStack(spacing: 10) {
@@ -144,11 +144,6 @@ struct RootView: View {
                 .overlay(Capsule().strokeBorder(fieldFocused ? Theme.accent : onFeed ? Color.white.opacity(0.2) : Color(.separator)))
                 .contentShape(Capsule())
                 .onTapGesture { fieldFocused = true }
-                if typing {
-                    Button("Cancel") { fieldFocused = false }
-                        .frame(minHeight: 44)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
-                }
             }
             if typing, !suggestions.isEmpty {
                 // Where Recent was, as the same plain rows: no floating card.
