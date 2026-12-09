@@ -138,29 +138,8 @@ struct SearchView: View {
         .accessibilityLabel("Sort results")
     }
 
-        private var allowance: some View {
-        HStack(alignment: .top, spacing: 10) {
-            CoinIcon(size: 18)
-            Group {
-                if let free = coins.freeSearchesLeft, free > 0 {
-                    Text("**\(free) free search\(free == 1 ? "" : "es") left today** for everyone on xvideo. After that, each search costs \(coins.costs.search) coin.")
-                } else if coins.freeSearchesLeft != nil {
-                    Text("Today's free searches are used up. Each search costs **\(coins.costs.search) coin**. You have \(coins.balance).")
-                } else {
-                    Text("Searches are free until today's shared allowance runs out, then \(coins.costs.search) coin each.")
-                }
-            }
-            .font(.system(size: 14))
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(12)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-
     private var idle: some View {
         VStack(alignment: .leading, spacing: 20) {
-            allowance
             if !recent.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {

@@ -189,11 +189,6 @@ function SearchPage() {
 
         {!q ? (
           <div className="mt-6">
-            <p className="mb-5 text-[14px] text-muted-foreground">
-              {freeLeft > 0
-                ? `${freeLeft} free search${freeLeft === 1 ? "" : "es"} left today for everyone on xvideo. After that, each search costs ${cost} coin.`
-                : `Today's free searches are used up. Each search costs ${cost} coin until they reset at midnight UTC.`}
-            </p>
             {(trends.isPending || !!trends.data?.length) && (
               <h2 className="text-[17px] font-extrabold">Trending now</h2>
             )}
