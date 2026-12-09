@@ -89,7 +89,7 @@ struct PostActions: View {
             .accessibilityLabel(isLiked ? "Liked. \(Format.compact(video.stats.likes)) likes on X" : "Like. \(Format.compact(video.stats.likes)) likes on X")
             .accessibilityAddTraits(isLiked ? .isSelected : [])
 
-            ShareLink(item: Shortlink.url(for: video), subject: Text(video.author.name), message: Text(String(video.text.prefix(120)))) {
+            ShareLink(item: Shortlink.url(for: video)) {
                 Image(systemName: "square.and.arrow.up")
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(.white)
@@ -468,7 +468,7 @@ private struct SideRail: View {
             .accessibilityLabel(isLiked ? "Liked, \(likes) likes" : "Like, \(likes) likes")
             .accessibilityAddTraits(isLiked ? .isSelected : [])
 
-            ShareLink(item: Shortlink.url(for: video), subject: Text(video.author.name), message: Text(String(video.text.prefix(120)))) {
+            ShareLink(item: Shortlink.url(for: video)) {
                 item("arrowshape.turn.up.right.fill", "Share", tint: .white)
             }
             .simultaneousGesture(TapGesture().onEnded { Taste.track(.share, video.id) })
