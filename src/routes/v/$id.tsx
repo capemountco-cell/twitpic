@@ -11,15 +11,64 @@ import { canWatch, startPlayback, useSettings } from "@/lib/twitpic/settings";
 import { SoundOverlay } from "@/components/twitpic/TapForSound";
 import { showNotice } from "@/components/twitpic/TopNotice";
 
+const GENERIC = "Watch this trending video from X on xvideo.";
+
 export const Route = createFileRoute("/v/$id")({
-  head: () => ({
-    meta: [
-      { title: "Video — xvideo" },
-      { name: "description", content: "Watch this trending video from X on xvideo." },
-      { property: "og:title", content: "Video — xvideo" },
-      { property: "og:description", content: "Watch this trending video from X on xvideo." },
-    ],
-  }),
+  // On the server only: link previews (Messages, X, WhatsApp…) read this page's tags, so each
+  // shared link shows its own video's poster. In the browser the page loads the video itself.
+  loader: async ({ params }) => {
+    if (typeof window !== "undefined") return { video: null };
+    try {
+      return { video: await fetchVideo(params.id, AbortSignal.timeout(4000)) };
+    } catch {
+      return { video: null };
+    }
+  },
+  head: ({ loaderData }) => {
+    const v = loaderData?.video;
+    if (!v) {
+      return {
+        meta: [
+          { title: "Video — xvideo" },
+          { name: "description", content: GENERIC },
+          { property: "og:title", content: "Video — xvideo" },
+          { property: "og:description", content: GENERIC },
+        ],
+      };
+    }
+    const title = `${v.author.name} on xvideo`;
+    // One line, without the t.co link X adds to every post with media.
+    const plain = v.text
+      .replace(/https?:\/\/t\.co\/\S+/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    const text = plain ? plain.slice(0, 200) : GENERIC;
+    const poster = v.video.poster;
+    return {
+      meta: [
+        { title },
+        { name: "description", content: text },
+        { property: "og:title", content: title },
+        { property: "og:description", content: text },
+        { property: "og:type", content: "video.other" },
+        ...(poster
+          ? [
+              { property: "og:image", content: poster },
+              ...(v.video.width && v.video.height
+                ? [
+                    { property: "og:image:width", content: String(v.video.width) },
+                    { property: "og:image:height", content: String(v.video.height) },
+                  ]
+                : []),
+              { name: "twitter:image", content: poster },
+            ]
+          : []),
+        { name: "twitter:card", content: "summary_large_image" },
+        { name: "twitter:title", content: title },
+        { name: "twitter:description", content: text },
+      ],
+    };
+  },
   component: VideoPage,
 });
 
