@@ -105,7 +105,6 @@ struct LiveFeedView: View {
         }
         .onChange(of: current) { _, id in
             if let v = model.videos.first(where: { $0.id == id }) {
-                Library.recordWatch(v, in: context)
                 APIClient.shared.recordView(v.id)
             }
             Task { await model.loadMoreIfNeeded(current: id, filter: filter) }
@@ -170,6 +169,7 @@ struct LiveFeedView: View {
 
 private struct FeedCell: View {
     let video: Video
+    @Environment(\.modelContext) private var context
     let isActive: Bool
     let isNear: Bool
     @Binding var muted: Bool
@@ -236,7 +236,12 @@ private struct FeedCell: View {
             if !muted { AudioSession.useSound() }
             paused = false
             looper.play()
-            if tracker == nil { tracker = WatchTracker(video: video, player: looper.player) }
+            if tracker == nil {
+                // Watched lists only videos that really played for a while, not every one scrolled past.
+                tracker = WatchTracker(video: video, player: looper.player) { [video, context] in
+                    Library.recordWatch(video, in: context)
+                }
+            }
         } else {
             tracker?.finish()
             tracker = nil

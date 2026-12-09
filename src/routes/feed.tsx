@@ -8,7 +8,7 @@ import { StatusMessage, pillButton } from "@/components/twitpic/StatusMessage";
 import { shareVideo, useLike } from "@/components/twitpic/VideoActions";
 import { fetchForYou, recordView } from "@/lib/twitpic/api";
 import { compact } from "@/lib/twitpic/format";
-import { addHistory, updateLibrary } from "@/lib/twitpic/library";
+import { useWatchedHistory } from "@/lib/twitpic/watched";
 import { mergeFeed } from "@/lib/twitpic/merge";
 import { contentKey, readSettings, updateSettings, useSettings } from "@/lib/twitpic/settings";
 import { track, useWatchTracking } from "@/lib/twitpic/taste";
@@ -220,6 +220,7 @@ function FeedItem({
   const { liked, toggle: toggleLike } = useLike(video);
   const { showOnX } = useSettings();
   useWatchTracking(ref, video.id, active && near);
+  useWatchedHistory(ref, video, active && near);
   const [paused, setPaused] = useState(false);
   const soundBlocked = useRef(onSoundBlocked);
   soundBlocked.current = onSoundBlocked;
@@ -235,7 +236,6 @@ function FeedItem({
         soundBlocked.current();
         el.play().catch(() => setPaused(true));
       });
-      updateLibrary((l) => addHistory(l, video));
       recordView(video.id);
     } else {
       el.pause();
@@ -246,13 +246,10 @@ function FeedItem({
   const togglePause = () => {
     const el = ref.current;
     if (!el) return;
-    if (el.paused) {
-      void el.play();
-      setPaused(false);
-    } else {
-      el.pause();
-      setPaused(true);
-    }
+    // The button shows what the video is really doing: the element's play and pause events set it,
+    // so a play the browser refuses (Low Power Mode, no autoplay) leaves a single play button.
+    if (el.paused) el.play().catch(() => setPaused(true));
+    else el.pause();
   };
 
   const side = "flex flex-col items-center gap-1 text-[12px] font-semibold";
@@ -275,6 +272,7 @@ function FeedItem({
           preload={active ? "auto" : "metadata"}
           onClick={onToggleChrome}
           onPlay={() => setPaused(false)}
+          onPause={() => active && setPaused(true)}
         />
       ) : (
         video.video.poster && (

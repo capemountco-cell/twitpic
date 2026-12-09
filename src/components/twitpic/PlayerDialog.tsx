@@ -15,7 +15,7 @@ import {
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { compact, timeAgo } from "@/lib/twitpic/format";
 import { recordView } from "@/lib/twitpic/api";
-import { addHistory, updateLibrary } from "@/lib/twitpic/library";
+import { useWatchedHistory } from "@/lib/twitpic/watched";
 import { pausePreviews } from "@/lib/twitpic/preview";
 import { startPlayback, updateSettings, useSettings } from "@/lib/twitpic/settings";
 import { track, useWatchTracking } from "@/lib/twitpic/taste";
@@ -127,13 +127,13 @@ export function PlayerDialog({ videos, index, onIndex }: Props) {
   const ref = useRef<HTMLVideoElement>(null);
   const playback = usePlayback(ref, video?.id ?? "");
   useWatchTracking(ref, video?.id ?? "", !!video);
+  useWatchedHistory(ref, video, !!video);
   const [expanded, setExpanded] = useState(false);
   const [rate, setRate] = useState(1);
   const swipe = useRef<number | null>(null);
 
   useEffect(() => {
     if (video) {
-      updateLibrary((l) => addHistory(l, video));
       recordView(video.id);
     }
     setExpanded(false);

@@ -26,6 +26,8 @@ enum Taste {
 
     /// A quick skip is leaving within this many seconds.
     static let skipSeconds: Double = 2
+    /// Seconds a video must really play before it goes in Watched (scrolling past doesn't count).
+    static let watchedSeconds: Double = 6
 
     static func track(_ kind: Kind, _ id: String? = nil, value: Double? = nil, q: String? = nil) {
         let e = Event(kind: kind, id: id, value: value, q: q)
@@ -77,8 +79,12 @@ final class WatchTracker {
     private var played: Double = 0
     private var last: Double
     private var done = false
+    private let onWatched: (() -> Void)?
+    private var watchedFired = false
 
-    init(video: Video, player: AVPlayer) {
+    /// `onWatched` runs once, when the video has really played for `Taste.watchedSeconds`.
+    init(video: Video, player: AVPlayer, onWatched: (() -> Void)? = nil) {
+        self.onWatched = onWatched
         id = video.id
         duration = video.video.durationMs.map { Double($0) / 1000 }
         self.player = player
@@ -95,6 +101,10 @@ final class WatchTracker {
         let d = t - last
         if d > 0, d < 2 { played += d }
         last = t
+        if !watchedFired, played >= Taste.watchedSeconds {
+            watchedFired = true
+            onWatched?()
+        }
     }
 
     func finish() {

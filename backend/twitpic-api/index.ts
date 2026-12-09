@@ -202,7 +202,14 @@ async function searchTwitter(
     await addCredits(creditsFor(Array.isArray(body?.tweets) ? body.tweets.length : 0));
     const page = parseSearchPage(body);
     for (const v of page.videos) all.set(v.id, v);
-    for (const v of await enrich(page.missing, deadline)) all.set(v.id, v);
+    const enriched = await enrich(page.missing, deadline);
+    for (const v of enriched) all.set(v.id, v);
+    // One line per page, so a thin search can be traced to X, the video check or the clock.
+    console.log(
+      `search ${queryType} p${p + 1}: tweets=${Array.isArray(body?.tweets) ? body.tweets.length : 0} ` +
+        `videos=${page.videos.length} missing=${page.missing.length} enriched=${enriched.length} ` +
+        `next=${!!page.nextCursor} left=${deadline - Date.now()}ms q=${query.slice(0, 80)}`,
+    );
     if (!page.nextCursor || deadline - Date.now() < 5000) break;
     cursor = page.nextCursor;
   }
@@ -316,10 +323,11 @@ async function addCredits(n: number): Promise<void> {
 /** Looks up the MP4 for tweets whose search result had no media fields (free fxtwitter API), 6 at a time. */
 async function enrich(tweets: unknown[], deadline = Date.now() + 60_000): Promise<Video[]> {
   const out: Video[] = [];
-  for (let i = 0; i < tweets.length; i += 6) {
+  // Up to 20 lookups at once: one search page in a single round trip, so paging isn't held up.
+  for (let i = 0; i < tweets.length; i += 20) {
     const left = deadline - Date.now();
     if (left < 1500) break;
-    const batch = tweets.slice(i, i + 6);
+    const batch = tweets.slice(i, i + 20);
     const found = await Promise.all(
       batch.map(async (t) => {
         try {
@@ -1024,11 +1032,11 @@ async function search(req: Request): Promise<Response> {
   const safety: Safety = contentPlan(choice.safety, choice.adult).pull;
   const q = searchQuery(raw, lim.feed, safety);
   if (!q) return json({ error: "Type something to search" }, 400);
-  // The page count is part of the key: a deeper pull isn't served from a shallower one.
+  // The page count (and "l": Top plus Latest) is part of the key, so an older, thinner pull isn't reused.
   const key =
     searchKey(raw) +
     (safety === "safe" ? "" : `|${safety}`) +
-    (lim.searchPages > 1 ? `|p${lim.searchPages}` : "");
+    (lim.searchPages > 1 ? `|p${lim.searchPages}l` : "");
   const cost = lim.searchCost;
 
   const state = await getFetch(key);
@@ -1060,12 +1068,24 @@ async function search(req: Request): Promise<Response> {
   } else {
     try {
       let videos: Video[];
+      // X's Top tab stops after a page or two for most searches; its Latest tab lists every match,
+      // newest first, page after page. Both run, then relevance decides the order.
+      const latestPull = searchTwitter(
+        searchQuery(raw, lim.feed, safety === "safe" ? "safe" : "all")!,
+        "Latest",
+        lim.searchPages,
+        deadline,
+      ).catch((e) => {
+        console.error("latest search", e);
+        return [] as Video[];
+      });
       if (safety !== "safe") {
         // X's default search leaves posts it marks sensitive out, so both modes also run the sensitive-only
         // query. "Only" lists those first, then the default results: X marks few adult posts sensitive
         // one by one (most accounts are flagged as a whole instead), so "-filter:safe" alone often finds
-        // nothing for a search X itself answers with thousands of posts.
-        const [plain, sensitive] = await Promise.all([
+        // nothing for a search X itself answers with thousands of posts. Latest leaves sensitive posts
+        // out, so the sensitive query stays on Top.
+        const [plainTop, sensitive, latest] = await Promise.all([
           searchTwitter(searchQuery(raw, lim.feed, "all")!, "Top", lim.searchPages, deadline),
           searchTwitter(
             searchQuery(raw, lim.feed, "only")!,
@@ -1076,17 +1096,23 @@ async function search(req: Request): Promise<Response> {
             console.error("sensitive search", e);
             return [] as Video[];
           }),
+          latestPull,
         ]);
+        const plain = mergeUnique(plainTop, latest);
         await upsertVideos(plain, false);
         await upsertVideos(sensitive, true);
         if (safety === "only") {
           const taken = new Set(sensitive.map((v) => v.id));
           videos = [...sensitive, ...plain.filter((v) => !taken.has(v.id))];
         } else {
-          videos = interleave(plain, sensitive);
+          videos = mergeUnique(interleave(plainTop, sensitive), latest);
         }
       } else {
-        videos = await searchTwitter(q, "Top", lim.searchPages, deadline);
+        const [top, latest] = await Promise.all([
+          searchTwitter(q, "Top", lim.searchPages, deadline),
+          latestPull,
+        ]);
+        videos = mergeUnique(top, latest);
         await upsertVideos(videos, false);
       }
       ids = videos.map((v) => v.id);
@@ -1161,6 +1187,12 @@ async function search(req: Request): Promise<Response> {
   );
   const videos = lim.feed.dedupe ? dedupeVideos(ordered) : ordered;
   return json({ query: raw, videos, ...meta, ...(fallback ? { saved: true } : {}) });
+}
+
+/** `a`, then whatever of `b` isn't already in it. */
+function mergeUnique(a: Video[], b: Video[]): Video[] {
+  const seen = new Set(a.map((v) => v.id));
+  return [...a, ...b.filter((v) => !seen.has(v.id) && seen.add(v.id))];
 }
 
 /** How long a search may wait on X before answering from saved results (the app waits longer). */
