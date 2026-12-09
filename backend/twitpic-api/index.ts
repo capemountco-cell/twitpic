@@ -1060,6 +1060,42 @@ async function classifyPendingPeople(): Promise<void> {
 }
 
 /**
+ * Tags a slice of the videos still without a look, there and then (the maintenance backfill). It
+ * runs only for a caller that sends the token stored in the twitpic_fetches row "backfill:token",
+ * which only someone with database access can set; with none set, it refuses everyone.
+ */
+async function lookBackfill(req: Request, p: URLSearchParams): Promise<Response> {
+  const token = (await getFetch("backfill:token").catch(() => null))?.tweet_ids[0] ?? "";
+  if (token.length < 24 || req.headers.get("x-backfill-token") !== token) {
+    return json({ error: "Not allowed" }, 403);
+  }
+  const offset = Math.min(Math.max(Number(p.get("offset")) || 0, 0), 100_000);
+  const r = await db(
+    "twitpic_videos?select=tweet_id,poster_url&visual_tags=is.null&hidden=is.false&poster_url=not.is.null" +
+      `&order=tweeted_at.desc&limit=50&offset=${offset}`,
+  );
+  if (!r.ok) return json({ error: "db" }, 500);
+  const rows = (await r.json()) as { tweet_id: string; poster_url: string }[];
+  let next = 0;
+  let tagged = 0;
+  const worker = async () => {
+    while (next < rows.length && peopleReady()) {
+      const row = rows[next++]!;
+      const look = await lookOf(row.poster_url);
+      if (!look) continue;
+      await db(`twitpic_videos?tweet_id=eq.${row.tweet_id}`, {
+        method: "PATCH",
+        headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({ people: look.people, visual_tags: look.tags }),
+      });
+      tagged++;
+    }
+  };
+  await Promise.all(Array.from({ length: 10 }, worker));
+  return json({ rows: rows.length, tagged });
+}
+
+/**
  * Asks a small vision model (low detail, about $0.0001 a poster) who the poster mainly shows and
  * which VISUAL_TAGS describe it. Null if it couldn't answer.
  */
@@ -2825,6 +2861,8 @@ Deno.serve(async (req) => {
     switch (action) {
       case "feed":
         return await feed(req, p);
+      case "look_backfill":
+        return await lookBackfill(req, p);
       case "wallet":
         return await wallet(req);
       case "foryou":
