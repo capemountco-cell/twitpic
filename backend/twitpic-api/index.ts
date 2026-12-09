@@ -89,6 +89,11 @@ import {
   passwordProblem,
   pinProblem,
   parseEvents,
+  sensualIntent,
+  sensualQueries,
+  sensualTerms,
+  sensualFirst,
+  matchesSensual,
   tasteDeltas,
   videoFeatures,
   notRepeatsOf,
@@ -1222,12 +1227,16 @@ async function search(req: Request): Promise<Response> {
   const safety: Safety = contentPlan(choice.safety, choice.adult).pull;
   const q = searchQuery(raw, lim.feed, safety);
   if (!q) return json({ error: "Type something to search" }, 400);
+  // A sensual search by a viewer with 18+ on: X is also asked for the slang, hashtag and joined
+  // forms adult posts use, and 18+ videos come first (see sensualQueries).
+  const sensual = choice.adult !== "hide" && safety !== "safe" && sensualIntent(raw);
   // The page count (and "l": Top plus Latest) is part of the key, so an older, thinner pull isn't reused.
   const key =
     searchKey(raw) +
     (safety === "safe" ? "" : `|${safety}`) +
     (lim.searchPages > 1 ? `|p${lim.searchPages}l` : "") +
-    (safety === "safe" ? "" : "|c");
+    (safety === "safe" ? "" : "|c") +
+    (sensual ? "|x" : "");
   const cost = lim.searchCost;
 
   const state = await getFetch(key);
@@ -1290,7 +1299,20 @@ async function search(req: Request): Promise<Response> {
           console.error("creator search", e);
           return { videos: [] as Video[], handles: new Set<string>() };
         });
-        const [plainTop, sensitive, latest, fromCreators] = await Promise.all([
+        // The widened queries, on Top only and with fewer pages: they find what the plain words miss.
+        const widePages = Math.min(lim.searchPages, 5);
+        const widePull = sensual
+          ? Promise.all(
+              sensualQueries(raw).flatMap((wq) => [
+                searchTwitter(searchQuery(wq, lim.feed, "all", 300)!, "Top", widePages, deadline),
+                searchTwitter(searchQuery(wq, lim.feed, "only", 300)!, "Top", widePages, deadline),
+              ]),
+            ).catch((e) => {
+              console.error("sensual search", e);
+              return [] as Video[][];
+            })
+          : Promise.resolve([] as Video[][]);
+        const [plainTop, sensitive, latest, fromCreators, wide] = await Promise.all([
           searchTwitter(searchQuery(raw, lim.feed, "all")!, "Top", lim.searchPages, deadline),
           searchTwitter(
             searchQuery(raw, lim.feed, "only")!,
@@ -1303,18 +1325,28 @@ async function search(req: Request): Promise<Response> {
           }),
           latestPull,
           creatorPull,
+          widePull,
         ]);
         creators = fromCreators.handles;
-        const plain = mergeUnique(mergeUnique(plainTop, latest), fromCreators.videos);
+        // Odd pulls of the widened queries are the sensitive-only ones.
+        const wideSensitive = wide.filter((_, i) => i % 2 === 1).flat();
+        const widePlain = wide.filter((_, i) => i % 2 === 0).flat();
+        const plain = mergeUnique(
+          mergeUnique(mergeUnique(plainTop, latest), fromCreators.videos),
+          widePlain,
+        );
         await upsertVideos(plain, false);
-        await upsertVideos(sensitive, true);
+        await upsertVideos(mergeUnique(sensitive, wideSensitive), true);
         if (safety === "only") {
           const taken = new Set(sensitive.map((v) => v.id));
           videos = [...sensitive, ...plain.filter((v) => !taken.has(v.id))];
         } else {
           videos = mergeUnique(
-            mergeUnique(interleave(plainTop, sensitive), latest),
-            fromCreators.videos,
+            mergeUnique(
+              mergeUnique(interleave(plainTop, sensitive), latest),
+              fromCreators.videos,
+            ),
+            mergeUnique(wideSensitive, widePlain),
           );
         }
       } else {
@@ -1378,6 +1410,7 @@ async function search(req: Request): Promise<Response> {
   // Videos already stored that contain every word join in after X's: X hides many adult posts from
   // search, and the feeds have often saved them anyway. They cost nothing.
   ids = mergeIds(ids, await storedMatches(raw, safety));
+  if (sensual) ids = mergeIds(ids, await storedSensual(sensualTerms(raw)));
   if (!ids.length) return json({ query: raw, videos: [], ...meta });
   const idList = `tweet_id=in.(${ids.map((i) => `"${i}"`).join(",")})`;
   let rows = await loadRows(`select=*&${idList}${safety === "safe" ? "&sensitive=eq.false" : ""}`);
@@ -1403,10 +1436,19 @@ async function search(req: Request): Promise<Response> {
   // them by likes, views or date.
   const found = ids.map((i) => byId.get(i)).filter((v): v is Video => !!v);
   const matching = new Set(relevantOnly(found, raw).map((v) => v.id));
-  const ordered = rankByRelevance(
-    found.filter((v) => matching.has(v.id) || creators.has(v.author.handle.toLowerCase())),
+  // A sensual search also keeps 18+ and sensitive results that hold any form of its words (adult
+  // posts rarely spell out the search), and lists 18+ ones first.
+  const terms = sensual ? sensualTerms(raw) : [];
+  const relevant = rankByRelevance(
+    found.filter(
+      (v) =>
+        matching.has(v.id) ||
+        creators.has(v.author.handle.toLowerCase()) ||
+        (sensual && (v.adult === true || v.sensitive) && matchesSensual(v, terms)),
+    ),
     raw,
   );
+  const ordered = sensual ? sensualFirst(relevant) : relevant;
   const videos = lim.feed.dedupe ? dedupeVideos(ordered) : ordered;
   return json({ query: raw, videos, ...meta, ...(fallback ? { saved: true } : {}) });
 }
@@ -1432,6 +1474,21 @@ async function storedMatches(raw: string, safety: Safety): Promise<string[]> {
   if (!filter) return [];
   const r = await db(
     `twitpic_videos?select=tweet_id&${filter}&hidden=is.false${safety === "safe" ? "&sensitive=eq.false" : safety === "only" ? "&sensitive=eq.true" : ""}&order=tweeted_at.desc&limit=200`,
+  ).catch(() => null);
+  if (!r?.ok) return [];
+  return ((await r.json()) as { tweet_id: string }[]).map((x) => x.tweet_id);
+}
+
+/**
+ * Stored 18+ videos whose caption holds one of a sensual search's distinctive forms (5+ letters, so
+ * "head" or "wet" alone don't match everything), most liked first. They cost nothing.
+ */
+async function storedSensual(terms: string[]): Promise<string[]> {
+  const words = terms.filter((t) => /^[\p{L}\p{N}]{5,30}$/u.test(t)).slice(0, 12);
+  if (!words.length) return [];
+  const r = await db(
+    `twitpic_videos?select=tweet_id&adult=eq.true&hidden=is.false` +
+      `&or=(${words.map((w) => `text.ilike.*${w}*`).join(",")})&order=like_count.desc&limit=150`,
   ).catch(() => null);
   if (!r?.ok) return [];
   return ((await r.json()) as { tweet_id: string }[]).map((x) => x.tweet_id);
