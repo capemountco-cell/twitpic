@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 import { AppShell } from "@/components/twitpic/AppShell";
 import { AuthorRow, Stats } from "@/components/twitpic/PlayerDialog";
@@ -9,6 +9,7 @@ import { fetchVideo, recordView } from "@/lib/twitpic/api";
 import { addHistory, updateLibrary } from "@/lib/twitpic/library";
 import { canWatch, startPlayback, useSettings } from "@/lib/twitpic/settings";
 import { SoundOverlay } from "@/components/twitpic/TapForSound";
+import { showNotice } from "@/components/twitpic/TopNotice";
 
 export const Route = createFileRoute("/v/$id")({
   head: () => ({
@@ -33,6 +34,14 @@ function VideoPage() {
   const blocked = !!q.data && !canWatch(q.data, settings);
   const video = blocked ? undefined : q.data;
   const player = useRef<HTMLVideoElement | null>(null);
+  const navigate = useNavigate();
+  const gone = q.isError;
+  // A link to a video that can't be shown never dead-ends: back to the feed, with a short notice.
+  useEffect(() => {
+    if (!gone) return;
+    showNotice("This video was removed or is unavailable");
+    void navigate({ to: "/", replace: true });
+  }, [gone, navigate]);
   useEffect(() => {
     if (video) {
       updateLibrary((l) => addHistory(l, video));
@@ -57,16 +66,7 @@ function VideoPage() {
             This video is marked sensitive or 18+. Turn those videos on in Settings to watch it.
           </StatusMessage>
         ) : !video ? (
-          <StatusMessage
-            title="Video not found"
-            action={
-              <Link to="/" className={pillButton}>
-                See what's trending
-              </Link>
-            }
-          >
-            The post may have been deleted on X, or the link is incomplete.
-          </StatusMessage>
+          <div className="aspect-[9/12] w-full animate-pulse bg-secondary sm:rounded-2xl" />
         ) : (
           <article className="overflow-hidden sm:rounded-2xl sm:border">
             <div className="relative">

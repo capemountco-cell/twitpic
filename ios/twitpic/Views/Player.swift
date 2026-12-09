@@ -1,5 +1,6 @@
 import AVFoundation
 import AVKit
+import Combine
 import SwiftData
 import SwiftUI
 
@@ -138,7 +139,13 @@ struct PlayerScreen: View {
             ScrollView(.vertical) {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(videos.enumerated()), id: \.element.id) { i, video in
-                        PlayerPage(video: video, isActive: i == position, insets: insets) { dismiss() }
+                        PlayerPage(video: video, isActive: i == position, insets: insets) { dismiss() } onUnavailable: {
+                            // Removed on X or otherwise unplayable: back to the feed, with a notice.
+                            guard !closing else { return }
+                            closing = true
+                            dismiss()
+                            TopNotice.shared.show(TopNotice.unavailable)
+                        }
                             .containerRelativeFrame([.horizontal, .vertical])
                             .id(i)
                     }
@@ -213,6 +220,7 @@ private struct PlayerPage: View {
     /// The screen's safe area, read outside the edge-to-edge pager.
     let insets: EdgeInsets
     let onClose: () -> Void
+    let onUnavailable: () -> Void
     @State private var looper: LoopingPlayer?
     @State private var tracker: WatchTracker?
     @StateObject private var clock = PlaybackClock()
@@ -226,11 +234,12 @@ private struct PlayerPage: View {
     @Environment(\.modelContext) private var context
     @Environment(\.openURL) private var openURL
 
-    init(video: Video, isActive: Bool, insets: EdgeInsets, onClose: @escaping () -> Void) {
+    init(video: Video, isActive: Bool, insets: EdgeInsets, onClose: @escaping () -> Void, onUnavailable: @escaping () -> Void) {
         self.video = video
         self.isActive = isActive
         self.insets = insets
         self.onClose = onClose
+        self.onUnavailable = onUnavailable
         let id = video.id
         _liked = Query(filter: #Predicate<SavedVideo> { $0.videoID == id })
     }
@@ -283,6 +292,9 @@ private struct PlayerPage: View {
                 .accessibilityHidden(true)
         }
         .ignoresSafeArea()
+        .onReceive(looper?.$failed.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()) { failed in
+            if failed, isActive { onUnavailable() }
+        }
         .onChange(of: isActive, initial: true) { _, active in
             if active {
                 if looper == nil {

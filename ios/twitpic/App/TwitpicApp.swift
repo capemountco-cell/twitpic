@@ -24,6 +24,7 @@ struct RootView: View {
     enum Tab: Hashable { case ranking, live, like }
     @State private var tab: Tab = .ranking
     @State private var coins = CoinStore.shared
+    @State private var notice = TopNotice.shared
     @State private var query = ""
     @State private var request: SearchRequest?
     @State private var searching = false
@@ -48,6 +49,14 @@ struct RootView: View {
         .overlay(alignment: .bottom) {
             bottomBar
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
+        }
+        .overlay(alignment: .top) { TopNoticeView(notice: notice) }
+        // A video that can't be shown never dead-ends: back to the Top feed, with the notice.
+        .onChange(of: notice.serial) { _, _ in
+            if notice.text == TopNotice.unavailable {
+                if searching { endSearch() }
+                tab = .ranking
+            }
         }
         .sheet(isPresented: $coins.showSheet) { CoinsSheet() }
         .fullScreenCover(isPresented: Binding(get: { !ageGateAnswered }, set: { _ in })) {

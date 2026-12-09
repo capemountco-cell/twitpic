@@ -350,3 +350,18 @@ final class CoinTests: XCTestCase {
         XCTAssertNil(Shortlink.code(for: "abc"))
     }
 }
+
+@MainActor
+final class TopNoticeTests: XCTestCase {
+    func testShowAndHide() {
+        let notice = TopNotice()
+        XCTAssertNil(notice.text)
+        notice.show(TopNotice.unavailable)
+        XCTAssertEqual(notice.text, "This video was removed or is unavailable")
+        let first = notice.serial
+        notice.show(TopNotice.unavailable)
+        XCTAssertEqual(notice.serial, first + 1, "the same notice again restarts the timer")
+        notice.hide()
+        XCTAssertNil(notice.text)
+    }
+}
