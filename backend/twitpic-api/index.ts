@@ -161,6 +161,31 @@ const db = (path: string, init: RequestInit = {}) =>
     },
   });
 
+/** The database returns at most this many rows per request. */
+const DB_PAGE = 1000;
+
+/**
+ * Every row of a GET (up to `max`), read a page at a time: one request alone stops at 1000 rows,
+ * which silently cut off a device's history once it passed 1000 events. `path` must be ordered.
+ */
+async function dbAll<T>(path: string, max = 10_000): Promise<T[]> {
+  const out: T[] = [];
+  for (let offset = 0; offset < max; offset += DB_PAGE * 4) {
+    const pages = await Promise.all(
+      [0, 1, 2, 3]
+        .map((i) => offset + i * DB_PAGE)
+        .filter((o) => o < max)
+        .map(async (o) => {
+          const r = await db(`${path}&limit=${DB_PAGE}&offset=${o}`);
+          return r.ok ? ((await r.json()) as T[]) : [];
+        }),
+    );
+    for (const page of pages) out.push(...page);
+    if (pages.some((page) => page.length < DB_PAGE)) break;
+  }
+  return out;
+}
+
 // ---------- TwitterAPI.io ----------
 
 async function searchTwitter(
@@ -1731,13 +1756,13 @@ async function tasteOf(device: string): Promise<Map<string, number>> {
 /** The videos this device has had on screen in the last 30 days, with when it last saw each (ms). */
 async function seenBy(device: string): Promise<Map<string, number>> {
   const since = new Date(Date.now() - 30 * 86400_000).toISOString();
-  const r = await db(
+  const rows = await dbAll<{ tweet_id: string | null; created_at: string }>(
     `twitpic_events?select=tweet_id,created_at&device_id=eq.${device}&kind=in.(view,watch,skip)` +
-      `&created_at=gte.${encodeURIComponent(since)}&order=created_at.desc&limit=5000`,
+      `&created_at=gte.${encodeURIComponent(since)}&order=created_at.desc`,
+    20_000,
   );
   const seen = new Map<string, number>();
-  if (!r.ok) return seen;
-  for (const x of (await r.json()) as { tweet_id: string | null; created_at: string }[]) {
+  for (const x of rows) {
     if (x.tweet_id && !seen.has(x.tweet_id)) seen.set(x.tweet_id, Date.parse(x.created_at));
   }
   return seen;
@@ -1746,15 +1771,15 @@ async function seenBy(device: string): Promise<Map<string, number>> {
 /** Videos this device liked (and hasn't unliked since) and ones it watched, in the last 90 days. */
 async function actedOn(device: string): Promise<{ liked: Set<string>; watched: Set<string> }> {
   const since = new Date(Date.now() - 90 * 86400_000).toISOString();
-  const r = await db(
+  const rows = await dbAll<{ tweet_id: string | null; kind: string }>(
     `twitpic_events?select=tweet_id,kind&device_id=eq.${device}&kind=in.(like,unlike,watch)` +
-      `&created_at=gte.${encodeURIComponent(since)}&order=created_at.desc&limit=5000`,
+      `&created_at=gte.${encodeURIComponent(since)}&order=created_at.desc`,
+    20_000,
   );
   const liked = new Set<string>();
   const watched = new Set<string>();
-  if (!r.ok) return { liked, watched };
   const decided = new Set<string>();
-  for (const x of (await r.json()) as { tweet_id: string | null; kind: string }[]) {
+  for (const x of rows) {
     if (!x.tweet_id) continue;
     if (x.kind === "watch") watched.add(x.tweet_id);
     // Newest first: the latest like/unlike decides.
@@ -1916,6 +1941,17 @@ async function recentShown(
   });
 }
 
+/** Accounts this device likes most (by taste weight), for loading their stored videos. */
+const FAVOURITE_AUTHORS = 60;
+
+function favouriteAuthors(taste: Map<string, number>): string[] {
+  return [...taste.entries()]
+    .filter(([f, w]) => f.startsWith("a:") && w > 0.5 && /^a:[a-z0-9_]{1,15}$/.test(f))
+    .sort((x, y) => y[1] - x[1])
+    .slice(0, FAVOURITE_AUTHORS)
+    .map(([f]) => f.slice(2));
+}
+
 /** The device's "For you" page: stored videos it hasn't watched, ranked by its taste. */
 async function forYou(req: Request, p: URLSearchParams, retried = false): Promise<Response> {
   const device = deviceOf(req);
@@ -1956,8 +1992,19 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
     seenBy(device),
     actedOn(device),
   ]);
-  const rowIds = new Set(general.map((v) => v.id));
-  const rows = [...general, ...adultRows.filter((v) => !rowIds.has(v.id))];
+  // The most liked alone leave out what this device is most likely to want: videos from the accounts
+  // it engages with (top-ups bring in many with few likes) and the newest ones. Load those too.
+  const authors = favouriteAuthors(longTaste);
+  const [newest, byAuthors] = await Promise.all([
+    loadRows(`select=*&${filter}&order=tweeted_at.desc&limit=1000`).catch(() => [] as Video[]),
+    authors.length
+      ? loadRows(
+          `select=*&${filter}&author_handle=ilike(any).{${authors.join(",")}}` +
+            "&order=tweeted_at.desc&limit=1000",
+        ).catch(() => [] as Video[])
+      : Promise.resolve([] as Video[]),
+  ]);
+  const rows = mergeUnique(mergeUnique(mergeUnique(general, adultRows), byAuthors), newest);
   // The long-run taste plus what the device did in the last few minutes, counted double.
   const taste = new Map(longTaste);
   for (const [f, d] of await sessionTaste(device, new Map(rows.map((v) => [v.id, v])))) {
