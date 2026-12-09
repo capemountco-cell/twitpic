@@ -15,6 +15,8 @@ export type Limits = {
   refreshCost: number;
   /** One-time price of the Women / Men filter. Older servers leave it out. */
   peopleFilterCost?: number;
+  /** Pages of X results per search (about 20 posts each). Older servers leave it out. */
+  searchPages?: number;
   refreshCooldownMin: number;
   searchCacheMin: number;
   paused: boolean;

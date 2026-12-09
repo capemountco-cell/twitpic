@@ -147,6 +147,8 @@ export type Limits = {
   paused: boolean;
   /** One-time coins to unlock the Women / Men filter (0 = free for everyone). */
   peopleFilterCost: number;
+  /** Pages of X results a search pulls (about 20 posts each, each costing credits). */
+  searchPages: number;
   packs: Pack[];
   ranges: Record<Range, RangeLimits>;
   /** How rankings are curated: duplicates, diversity, scoring and blocked words. */
@@ -221,6 +223,7 @@ export const DEFAULT_LIMITS: Limits = {
   searchCacheMin: 20,
   paused: false,
   peopleFilterCost: 1000,
+  searchPages: 4,
   packs: [
     { id: "small", coins: 50, cents: 99 },
     { id: "large", coins: 300, cents: 499 },
@@ -346,6 +349,7 @@ export function parseLimits(raw: unknown): Limits {
     searchCacheMin: int(r["searchCacheMin"], d.searchCacheMin, 0, 1440),
     paused: typeof r["paused"] === "boolean" ? r["paused"] : d.paused,
     peopleFilterCost: int(r["peopleFilterCost"], d.peopleFilterCost, 0, 100_000),
+    searchPages: int(r["searchPages"], d.searchPages, 1, 10),
     packs,
     ranges,
     feed: parseFeed(r["feed"]),
@@ -429,7 +433,19 @@ export function searchQuery(
     .trim()
     .slice(0, 100);
   if (!cleaned) return null;
-  return `${cleaned} filter:native_video -filter:replies -filter:retweets${safetyFilter(safety)}${exclusions(feed)}`;
+  return `${exactWords(cleaned)} filter:native_video -filter:replies -filter:retweets${safetyFilter(safety)}${exclusions(feed)}`;
+}
+
+/**
+ * Plain words go to X in quotes, so it matches them as typed: X otherwise also matches look-alike
+ * words ("bussy" for "busty"). Operators, hashtags, mentions and quoted phrases pass as typed.
+ */
+export function exactWords(q: string): string {
+  if (/"/.test(q)) return q;
+  return q
+    .split(" ")
+    .map((w) => (/^[\p{L}\p{N}_'’-]+$/u.test(w) && !/^(OR|AND)$/.test(w) ? `"${w}"` : w))
+    .join(" ");
 }
 
 /** TwitterAPI.io /twitter/trends items → trend names in rank order, short, unique, no control characters. */
@@ -481,8 +497,16 @@ function relevanceWords(s: string): string[] {
  * the author's name or handle least; the whole phrase in order adds a bonus. 0 = no word matched.
  */
 export function relevanceScore(v: Searchable, q: string): number {
+  return relevanceMatch(v, q).score;
+}
+
+/** relevanceScore, with how many of the search's words matched and how many it has. */
+export function relevanceMatch(
+  v: Searchable,
+  q: string,
+): { score: number; matched: number; terms: number } {
   const terms = [...new Set(relevanceWords(q))].slice(0, 8);
-  if (!terms.length) return 0;
+  if (!terms.length) return { score: 0, matched: 0, terms: 0 };
   const words = relevanceWords(v.text);
   const text = ` ${words.join(" ")} `;
   const who = relevanceWords(`${v.author.name} ${v.author.handle}`).join(" ");
@@ -498,9 +522,21 @@ export function relevanceScore(v: Searchable, q: string): number {
   if (terms.length > 1 && text.includes(` ${terms.join(" ")} `)) score += 4;
   // Matching every word beats matching some of them strongly; a short post that is mostly the
   // search beats a long one that mentions it in passing.
-  return (
-    matched * 100 + score * 10 + (matched ? Math.max(0, 10 - Math.floor(words.length / 6)) : 0)
-  );
+  const total =
+    matched * 100 + score * 10 + (matched ? Math.max(0, 10 - Math.floor(words.length / 6)) : 0);
+  return { score: total, matched, terms: terms.length };
+}
+
+/**
+ * Drops results that don't contain the search: at least half its words, rounded up, must appear in
+ * the post, the author's name or handle. X also returns posts that only match through look-alike
+ * words, the quoted post or the account's bio. A search with no plain words keeps everything.
+ */
+export function relevantOnly<T extends Searchable>(videos: T[], q: string): T[] {
+  return videos.filter((v) => {
+    const m = relevanceMatch(v, q);
+    return m.terms === 0 || m.matched >= Math.ceil(m.terms / 2);
+  });
 }
 
 /** Videos in order of relevanceScore; equal scores keep the order they came in. */

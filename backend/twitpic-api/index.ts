@@ -58,6 +58,7 @@ import {
   searchKey,
   localSearchFilter,
   rankByRelevance,
+  relevantOnly,
   searchQuery,
   sortVideos,
   capDiversity,
@@ -264,7 +265,7 @@ async function suggest(p: URLSearchParams): Promise<Response> {
           .catch(() => [] as string[])
       : Promise.resolve([] as string[]),
     fetch(
-      `https://suggestqueries.google.com/complete/search?client=firefox&hl=en&ie=utf-8&oe=utf-8&q=${encodeURIComponent(q)}`,
+      `https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=en&ie=utf-8&oe=utf-8&q=${encodeURIComponent(q)}`,
       { headers: { "User-Agent": "twitpic-api/1.0" }, signal: AbortSignal.timeout(2500) },
     )
       .then(async (r) => (r.ok ? parseGoogleSuggest(JSON.parse(await r.text())) : []))
@@ -1023,7 +1024,11 @@ async function search(req: Request): Promise<Response> {
   const safety: Safety = contentPlan(choice.safety, choice.adult).pull;
   const q = searchQuery(raw, lim.feed, safety);
   if (!q) return json({ error: "Type something to search" }, 400);
-  const key = searchKey(raw) + (safety === "safe" ? "" : `|${safety}`);
+  // The page count is part of the key: a deeper pull isn't served from a shallower one.
+  const key =
+    searchKey(raw) +
+    (safety === "safe" ? "" : `|${safety}`) +
+    (lim.searchPages > 1 ? `|p${lim.searchPages}` : "");
   const cost = lim.searchCost;
 
   const state = await getFetch(key);
@@ -1061,8 +1066,13 @@ async function search(req: Request): Promise<Response> {
         // one by one (most accounts are flagged as a whole instead), so "-filter:safe" alone often finds
         // nothing for a search X itself answers with thousands of posts.
         const [plain, sensitive] = await Promise.all([
-          searchTwitter(searchQuery(raw, lim.feed, "all")!, "Top", 1, deadline),
-          searchTwitter(searchQuery(raw, lim.feed, "only")!, "Top", 1, deadline).catch((e) => {
+          searchTwitter(searchQuery(raw, lim.feed, "all")!, "Top", lim.searchPages, deadline),
+          searchTwitter(
+            searchQuery(raw, lim.feed, "only")!,
+            "Top",
+            lim.searchPages,
+            deadline,
+          ).catch((e) => {
             console.error("sensitive search", e);
             return [] as Video[];
           }),
@@ -1076,7 +1086,7 @@ async function search(req: Request): Promise<Response> {
           videos = interleave(plain, sensitive);
         }
       } else {
-        videos = await searchTwitter(q, "Top", 1, deadline);
+        videos = await searchTwitter(q, "Top", lim.searchPages, deadline);
         await upsertVideos(videos, false);
       }
       ids = videos.map((v) => v.id);
@@ -1143,7 +1153,10 @@ async function search(req: Request): Promise<Response> {
   // Search results go by how well they match the words, never by popularity; the apps can re-sort
   // them by likes, views or date.
   const ordered = rankByRelevance(
-    ids.map((i) => byId.get(i)).filter((v): v is Video => !!v),
+    relevantOnly(
+      ids.map((i) => byId.get(i)).filter((v): v is Video => !!v),
+      raw,
+    ),
     raw,
   );
   const videos = lim.feed.dedupe ? dedupeVideos(ordered) : ordered;
