@@ -216,6 +216,117 @@ async function searchTwitter(
   return [...all.values()];
 }
 
+// ---------- accounts that match a search (X hides their posts from search, not their profiles) ----------
+
+// deno-lint-ignore no-explicit-any
+type J = any;
+
+/** How many matching accounts a search reads; each costs one timeline page (up to 20 posts). */
+const CREATOR_ACCOUNTS = 6;
+
+/** One GET to TwitterAPI.io, retried briefly on 503/429, never past the deadline. Null on failure. */
+async function twitterGet(
+  path: string,
+  params: Record<string, string>,
+  deadline: number,
+): Promise<J | null> {
+  const u = new URL(`https://api.twitterapi.io${path}`);
+  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+  for (const wait of [0, 600, 1500]) {
+    if (deadline - Date.now() < wait + 1500) return null;
+    if (wait) await new Promise((r) => setTimeout(r, wait));
+    try {
+      const res = await fetch(u, {
+        headers: { "X-API-Key": API_KEY },
+        signal: AbortSignal.timeout(Math.min(10000, deadline - Date.now())),
+      });
+      if (res.ok) return (await res.json()) as J;
+      await res.body?.cancel();
+      if (res.status !== 503 && res.status !== 429) return null;
+    } catch (e) {
+      console.error("twitter get", path, String(e));
+    }
+  }
+  return null;
+}
+
+/**
+ * Videos from the accounts that match a search. X's search leaves out posts it treats as sensitive,
+ * and most adult accounts are flagged as a whole, so a search like "sloppy blowjob" finds almost
+ * nothing even though those accounts post it daily. Their profile timelines are not filtered: this
+ * finds accounts by name and bio (X's people search), adds the authors of stored 18+ videos that
+ * match, and reads one timeline page of each. Returns the videos and the accounts' handles.
+ */
+async function creatorVideos(
+  raw: string,
+  deadline: number,
+): Promise<{ videos: Video[]; handles: Set<string> }> {
+  const handles = new Set<string>();
+  const lim = await getLimits();
+  if (!API_KEY || lim.paused || (await creditsToday()) >= lim.dailyCreditCap) {
+    return { videos: [], handles };
+  }
+  const filter = localSearchFilter(raw);
+  const [people, stored] = await Promise.all([
+    twitterGet("/twitter/user/search", { query: raw.slice(0, 100), cursor: "" }, deadline),
+    filter
+      ? db(
+          `twitpic_videos?select=author_handle&${filter}&adult=is.true&hidden=is.false&order=likes.desc&limit=40`,
+        )
+          .then((r) => (r.ok ? (r.json() as Promise<{ author_handle: string }[]>) : []))
+          .catch(() => [])
+      : Promise.resolve([] as { author_handle: string }[]),
+  ]);
+  const users: J[] = Array.isArray(people?.users) ? people.users : [];
+  if (people) await addCredits(creditsFor(users.length));
+  const picks: { userId?: string; userName: string }[] = [];
+  const seen = new Set<string>();
+  const add = (pick: { userId?: string; userName: string }) => {
+    const h = pick.userName.toLowerCase();
+    if (!h || seen.has(h) || picks.length >= CREATOR_ACCOUNTS) return;
+    seen.add(h);
+    picks.push(pick);
+  };
+  // Stored adult authors first (known to post videos), then X's people matches by followers.
+  for (const r of stored) add({ userName: r.author_handle });
+  const ranked = users
+    .filter((u) => (u?.screen_name || u?.userName) && u?.id)
+    .sort((a, b) => (Number(b.followers_count) || 0) - (Number(a.followers_count) || 0));
+  for (const u of ranked)
+    add({ userId: String(u.id), userName: String(u.screen_name || u.userName) });
+
+  const pages = await Promise.all(
+    picks.map(async (pick) => {
+      const body = pick.userId
+        ? await twitterGet(
+            "/twitter/user/tweet_timeline",
+            { userId: pick.userId, cursor: "" },
+            deadline,
+          )
+        : await twitterGet(
+            "/twitter/user/last_tweets",
+            { userName: pick.userName, cursor: "" },
+            deadline,
+          );
+      const tweets: J[] = Array.isArray(body?.tweets)
+        ? body.tweets
+        : Array.isArray(body?.data?.tweets)
+          ? body.data.tweets
+          : [];
+      if (body) await addCredits(creditsFor(tweets.length));
+      const page = parseSearchPage({ tweets });
+      if (page.videos.length) handles.add(pick.userName.toLowerCase());
+      return page.videos;
+    }),
+  );
+  const videos = pages.flat();
+  console.log(
+    `creators q=${raw.slice(0, 60)} people=${users.length} stored=${stored.length} read=${picks.length} ` +
+      `videos=${videos.length} with=${[...handles].join(",").slice(0, 200)}`,
+  );
+  return { videos, handles };
+}
+
 // ---------- trending topics (search suggestions) ----------
 
 const TRENDS_KEY = "trends:worldwide";
@@ -1036,13 +1147,14 @@ async function search(req: Request): Promise<Response> {
   const key =
     searchKey(raw) +
     (safety === "safe" ? "" : `|${safety}`) +
-    (lim.searchPages > 1 ? `|p${lim.searchPages}l` : "");
+    (lim.searchPages > 1 ? `|p${lim.searchPages}l` : "") +
+    (safety === "safe" ? "" : "|c");
   const cost = lim.searchCost;
 
   const state = await getFetch(key);
   const cached =
     !!state &&
-    !state.error &&
+    (!state.error || state.error.startsWith("creators:")) &&
     // An empty result is never reused: X may simply have had a bad moment.
     state.tweet_ids.length > 0 &&
     Date.now() - Date.parse(state.fetched_at) < lim.searchCacheMin * 60_000;
@@ -1063,9 +1175,19 @@ async function search(req: Request): Promise<Response> {
   const deadline = started + SEARCH_BUDGET_MS;
   let ids: string[];
   let fallback = false;
-  if (cached) {
+  // Accounts whose videos count as matches though their posts don't spell out the search.
+  let creators = new Set<string>();
+  // The same search already running (a double tap, or the app and the site at once): wait for it
+  // instead of paying X twice.
+  const running = await waitForRunning(key, state, deadline);
+  if (running) {
+    ids = running.tweet_ids;
+    creators = new Set(running.creators);
+  } else if (cached) {
     ids = state.tweet_ids;
+    creators = new Set(creatorsOf(state));
   } else {
+    await markRunning(key, state);
     try {
       let videos: Video[];
       // X's Top tab stops after a page or two for most searches; its Latest tab lists every match,
@@ -1085,7 +1207,11 @@ async function search(req: Request): Promise<Response> {
         // one by one (most accounts are flagged as a whole instead), so "-filter:safe" alone often finds
         // nothing for a search X itself answers with thousands of posts. Latest leaves sensitive posts
         // out, so the sensitive query stays on Top.
-        const [plainTop, sensitive, latest] = await Promise.all([
+        const creatorPull = creatorVideos(raw, deadline).catch((e) => {
+          console.error("creator search", e);
+          return { videos: [] as Video[], handles: new Set<string>() };
+        });
+        const [plainTop, sensitive, latest, fromCreators] = await Promise.all([
           searchTwitter(searchQuery(raw, lim.feed, "all")!, "Top", lim.searchPages, deadline),
           searchTwitter(
             searchQuery(raw, lim.feed, "only")!,
@@ -1097,15 +1223,20 @@ async function search(req: Request): Promise<Response> {
             return [] as Video[];
           }),
           latestPull,
+          creatorPull,
         ]);
-        const plain = mergeUnique(plainTop, latest);
+        creators = fromCreators.handles;
+        const plain = mergeUnique(mergeUnique(plainTop, latest), fromCreators.videos);
         await upsertVideos(plain, false);
         await upsertVideos(sensitive, true);
         if (safety === "only") {
           const taken = new Set(sensitive.map((v) => v.id));
           videos = [...sensitive, ...plain.filter((v) => !taken.has(v.id))];
         } else {
-          videos = mergeUnique(interleave(plainTop, sensitive), latest);
+          videos = mergeUnique(
+            mergeUnique(interleave(plainTop, sensitive), latest),
+            fromCreators.videos,
+          );
         }
       } else {
         const [top, latest] = await Promise.all([
@@ -1123,11 +1254,21 @@ async function search(req: Request): Promise<Response> {
           fetch_key: key,
           tweet_ids: ids,
           fetched_at: new Date().toISOString(),
-          error: null,
+          // The matching accounts ride along, so a cached answer keeps their videos.
+          error: creators.size ? `creators:${[...creators].join(",")}`.slice(0, 2000) : null,
         }),
       });
     } catch (e) {
       console.error("search", e);
+      // Let the next request pull again at once, with the older result still there.
+      await db(`twitpic_fetches?fetch_key=eq.${encodeURIComponent(key)}&error=eq.${RUNNING}`, {
+        method: "PATCH",
+        headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({
+          error: state?.error ?? "failed",
+          fetched_at: state?.fetched_at ?? "1970-01-01T00:00:00Z",
+        }),
+      }).catch(() => null);
       if (e instanceof BudgetError) {
         if (!free) await refund(device, cost, "search failed");
         return budgetSpent();
@@ -1181,11 +1322,10 @@ async function search(req: Request): Promise<Response> {
   const byId = new Map(rows.map((v) => [v.id, v]));
   // Search results go by how well they match the words, never by popularity; the apps can re-sort
   // them by likes, views or date.
+  const found = ids.map((i) => byId.get(i)).filter((v): v is Video => !!v);
+  const matching = new Set(relevantOnly(found, raw).map((v) => v.id));
   const ordered = rankByRelevance(
-    relevantOnly(
-      ids.map((i) => byId.get(i)).filter((v): v is Video => !!v),
-      raw,
-    ),
+    found.filter((v) => matching.has(v.id) || creators.has(v.author.handle.toLowerCase())),
     raw,
   );
   const videos = lim.feed.dedupe ? dedupeVideos(ordered) : ordered;
@@ -1216,6 +1356,49 @@ async function storedMatches(raw: string, safety: Safety): Promise<string[]> {
   ).catch(() => null);
   if (!r?.ok) return [];
   return ((await r.json()) as { tweet_id: string }[]).map((x) => x.tweet_id);
+}
+
+/** The matching accounts a stored search result carries in its error column ("creators:a,b"). */
+function creatorsOf(state: Fetch | null): string[] {
+  return state?.error?.startsWith("creators:")
+    ? state.error.slice(9).split(",").filter(Boolean)
+    : [];
+}
+
+const RUNNING = "running";
+
+/** Marks a search as being pulled, keeping its older result for anyone who needs a fallback. */
+async function markRunning(key: string, state: Fetch | null): Promise<void> {
+  await db("twitpic_fetches?on_conflict=fetch_key", {
+    method: "POST",
+    headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+    body: JSON.stringify({
+      fetch_key: key,
+      tweet_ids: state?.tweet_ids ?? [],
+      fetched_at: new Date().toISOString(),
+      error: RUNNING,
+    }),
+  }).catch(() => null);
+}
+
+/**
+ * If another request started this same search in the last 30 seconds, waits (until the deadline)
+ * for its answer. Null when nothing is running or it didn't finish in time.
+ */
+async function waitForRunning(
+  key: string,
+  state: Fetch | null,
+  deadline: number,
+): Promise<{ tweet_ids: string[]; creators: string[] } | null> {
+  if (state?.error !== RUNNING || Date.now() - Date.parse(state.fetched_at) > 30_000) return null;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 1500));
+    const now = await getFetch(key);
+    if (!now || now.error === RUNNING) continue;
+    if (now.error && !now.error.startsWith("creators:")) return null;
+    return { tweet_ids: now.tweet_ids, creators: creatorsOf(now) };
+  }
+  return null;
 }
 
 /** `a`, then whatever of `b` isn't already in it. */
