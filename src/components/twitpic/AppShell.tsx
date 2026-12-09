@@ -1,5 +1,5 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { Flame, Heart, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { AgeGate } from "./AgeGate";
 import { CoinButton, CoinsDialog, useCheckoutReturn } from "./Coins";
@@ -7,9 +7,9 @@ import { Logo } from "./icons";
 import { SuggestionList, useSuggestions } from "./Suggestions";
 
 const TABS = [
-  { to: "/", label: "Top", icon: Flame },
+  { to: "/", label: "Top", icon: FlameIcon },
   { to: "/feed", label: "For you", icon: SparklesIcon },
-  { to: "/saved", label: "Like", icon: Heart },
+  { to: "/saved", label: "Like", icon: HeartIcon },
 ] as const;
 
 const DESKTOP_NAV = [...TABS, { to: "/search", label: "Search", icon: Search }] as const;
@@ -158,8 +158,9 @@ function MobileBar({ dark, hidden = false }: { dark: boolean; hidden?: boolean }
   );
 }
 
-/** Three four-point stars, drawn like the iOS app's "For you" icon. Outline; the active tab fills it. */
-function SparklesIcon({ className }: { className?: string }) {
+type IconProps = { className?: string | undefined };
+
+function Glyph({ className, children }: IconProps & { children: ReactNode }) {
   return (
     <svg
       viewBox="0 0 24 24"
@@ -167,12 +168,39 @@ function SparklesIcon({ className }: { className?: string }) {
       stroke="currentColor"
       strokeWidth={2}
       strokeLinejoin="round"
+      strokeLinecap="round"
       className={className}
       aria-hidden
     >
-      <path d="M14 6.5Q15.4 13.1 22 14.5Q15.4 15.9 14 22.5Q12.6 15.9 6 14.5Q12.6 13.1 14 6.5Z" />
-      <path d="M6 2.5Q6.7 5.8 10 6.5Q6.7 7.2 6 10.5Q5.3 7.2 2 6.5Q5.3 5.8 6 2.5Z" />
-      <path d="M18.5 1.5Q19 4 21.5 4.5Q19 5 18.5 7.5Q18 5 15.5 4.5Q18 4 18.5 1.5Z" />
+      {children}
     </svg>
+  );
+}
+
+/** "Top": a single flame. Outline; the active tab fills it. */
+function FlameIcon({ className }: IconProps) {
+  return (
+    <Glyph className={className}>
+      <path d="M12 3c1 4 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1.5-3.5 2-5 1 1 1.5 2 1.5 3 1-2 1.5-5 1.5-8z" />
+    </Glyph>
+  );
+}
+
+/** "For you": a large and a small four-point star. */
+function SparklesIcon({ className }: IconProps) {
+  return (
+    <Glyph className={className}>
+      <path d="M10 3l1.8 5.2L17 10l-5.2 1.8L10 17l-1.8-5.2L3 10l5.2-1.8z" />
+      <path d="M18 2l.9 2.1L21 5l-2.1.9L18 8l-.9-2.1L15 5l2.1-.9z" />
+    </Glyph>
+  );
+}
+
+/** "Like": a heart. */
+function HeartIcon({ className }: IconProps) {
+  return (
+    <Glyph className={className}>
+      <path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" />
+    </Glyph>
   );
 }

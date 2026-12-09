@@ -390,7 +390,7 @@ struct StatsRow: View {
 }
 
 /// The bottom bar's tab icons. All 26 pt with a 2 pt line: outline when idle, filled when selected.
-/// The flame and sparkles are drawn here so they match the web app; the heart is the SF Symbol.
+/// All three are drawn here from the same 24-unit paths as the web app.
 struct TabIcon: View {
     enum Kind { case flame, sparkles, heart }
     let kind: Kind
@@ -401,16 +401,14 @@ struct TabIcon: View {
             switch kind {
             case .flame: drawn(FlameShape())
             case .sparkles: drawn(SparklesShape())
-            case .heart:
-                Image(systemName: filled ? "heart.fill" : "heart")
-                    .font(.system(size: 23, weight: .medium))
+            case .heart: drawn(HeartShape())
             }
         }
         .frame(width: 26, height: 26)
     }
 
     @ViewBuilder private func drawn<S: Shape>(_ shape: S) -> some View {
-        let line = StrokeStyle(lineWidth: 2.1, lineCap: .round, lineJoin: .round)
+        let line = StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
         if filled {
             shape.fill().overlay(shape.stroke(style: line))
         } else {
@@ -419,36 +417,49 @@ struct TabIcon: View {
     }
 }
 
-/// The web app's flame, from its 24-unit outline, scaled to fit.
+private extension Path {
+    func scaled24(to rect: CGRect) -> Path {
+        applying(CGAffineTransform(translationX: rect.minX, y: rect.minY).scaledBy(x: rect.width / 24, y: rect.height / 24))
+    }
+}
+
+/// "Top": the web app's flame (24-unit drawing, scaled to fit).
 struct FlameShape: Shape {
     func path(in rect: CGRect) -> Path {
         var p = Path()
         p.move(to: CGPoint(x: 12, y: 3))
-        p.addQuadCurve(to: CGPoint(x: 16, y: 9.5), control: CGPoint(x: 13, y: 7))
-        p.addQuadCurve(to: CGPoint(x: 19, y: 15), control: CGPoint(x: 19, y: 12))
-        p.addArc(center: CGPoint(x: 12, y: 15), radius: 7, startAngle: .degrees(0), endAngle: .degrees(180), clockwise: false)
-        p.addQuadCurve(to: CGPoint(x: 6, y: 12), control: CGPoint(x: 5.01, y: 13.34))
-        p.addArc(center: CGPoint(x: 8.5, y: 12), radius: 2.5, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: true)
-        p.addCurve(to: CGPoint(x: 9.5, y: 7), control1: CGPoint(x: 11, y: 10), control2: CGPoint(x: 9.5, y: 9))
-        p.addQuadCurve(to: CGPoint(x: 12, y: 3), control: CGPoint(x: 9.5, y: 5))
+        p.addCurve(to: CGPoint(x: 17, y: 13), control1: CGPoint(x: 13, y: 7), control2: CGPoint(x: 17, y: 8.5))
+        p.addArc(center: CGPoint(x: 12, y: 13), radius: 5, startAngle: .degrees(0), endAngle: .degrees(180), clockwise: false)
+        p.addCurve(to: CGPoint(x: 9, y: 8), control1: CGPoint(x: 7, y: 10.5), control2: CGPoint(x: 8.5, y: 9.5))
+        p.addCurve(to: CGPoint(x: 10.5, y: 11), control1: CGPoint(x: 10, y: 9), control2: CGPoint(x: 10.5, y: 10))
+        p.addCurve(to: CGPoint(x: 12, y: 3), control1: CGPoint(x: 11.5, y: 9), control2: CGPoint(x: 12, y: 6))
         p.closeSubpath()
-        return p.applying(CGAffineTransform(translationX: rect.minX, y: rect.minY).scaledBy(x: rect.width / 24, y: rect.height / 24))
+        return p.scaled24(to: rect)
     }
 }
 
-/// Three four-point stars, the same drawing as the web app's "For you" icon.
+/// "For you": a large and a small four-point star, as on the web.
 struct SparklesShape: Shape {
     func path(in rect: CGRect) -> Path {
         var p = Path()
-        for (cx, cy, r) in [(14.0, 14.5, 8.0), (6.0, 6.5, 4.0), (18.5, 4.5, 3.0)] {
-            let k = r * 0.175
-            p.move(to: CGPoint(x: cx, y: cy - r))
-            p.addQuadCurve(to: CGPoint(x: cx + r, y: cy), control: CGPoint(x: cx + k, y: cy - k))
-            p.addQuadCurve(to: CGPoint(x: cx, y: cy + r), control: CGPoint(x: cx + k, y: cy + k))
-            p.addQuadCurve(to: CGPoint(x: cx - r, y: cy), control: CGPoint(x: cx - k, y: cy + k))
-            p.addQuadCurve(to: CGPoint(x: cx, y: cy - r), control: CGPoint(x: cx - k, y: cy - k))
-            p.closeSubpath()
-        }
-        return p.applying(CGAffineTransform(translationX: rect.minX, y: rect.minY).scaledBy(x: rect.width / 24, y: rect.height / 24))
+        p.addLines([(10, 3), (11.8, 8.2), (17, 10), (11.8, 11.8), (10, 17), (8.2, 11.8), (3, 10), (8.2, 8.2)].map { CGPoint(x: $0.0, y: $0.1) })
+        p.closeSubpath()
+        p.addLines([(18, 2), (18.9, 4.1), (21, 5), (18.9, 5.9), (18, 8), (17.1, 5.9), (15, 5), (17.1, 4.1)].map { CGPoint(x: $0.0, y: $0.1) })
+        p.closeSubpath()
+        return p.scaled24(to: rect)
+    }
+}
+
+/// "Like": the web app's heart.
+struct HeartShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: 12, y: 20))
+        p.addCurve(to: CGPoint(x: 5, y: 10), control1: CGPoint(x: 12, y: 20), control2: CGPoint(x: 5, y: 15.6))
+        p.addCurve(to: CGPoint(x: 12, y: 7.4), control1: CGPoint(x: 5, y: 6.4), control2: CGPoint(x: 9.6, y: 4.6))
+        p.addCurve(to: CGPoint(x: 19, y: 10), control1: CGPoint(x: 14.4, y: 4.6), control2: CGPoint(x: 19, y: 6.4))
+        p.addCurve(to: CGPoint(x: 12, y: 20), control1: CGPoint(x: 19, y: 15.6), control2: CGPoint(x: 12, y: 20))
+        p.closeSubpath()
+        return p.scaled24(to: rect)
     }
 }
