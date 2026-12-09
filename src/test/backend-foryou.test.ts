@@ -7,6 +7,7 @@ import {
   parseLookAnswer,
   parseEvents,
   queryFeatures,
+  kindAffinity,
   rankForYou,
   relatedCount,
   spacedOutAuthors,
@@ -276,5 +277,48 @@ describe("coin usage", () => {
   });
   it("offers four packs by default", () => {
     expect(DEFAULT_LIMITS.packs.map((p) => p.coins)).toEqual([50, 300, 800, 2000]);
+  });
+});
+
+describe("kind affinity", () => {
+  it("boosts the kind a viewer engages with by rate, even when taste weights are maxed out", () => {
+    const k = kindAffinity({
+      adult: { shown: 117, engaged: 63 },
+      general: { shown: 1700, engaged: 120 },
+    });
+    expect(k.adult).toBeGreaterThan(3);
+    expect(k.general).toBeLessThan(1);
+    expect(kindAffinity({ adult: { shown: 5, engaged: 5 } }).adult).toBe(1);
+  });
+
+  it("ranks the preferred kind first when both kinds match the taste", () => {
+    const adult = (id: string, h: string) => ({
+      ...vid(id, h, "caption " + id, 100),
+      sensitive: true,
+      adult: true,
+    });
+    const general = (id: string, h: string) => ({
+      ...vid(id, h, "news " + id, 90000),
+      sensitive: false,
+    });
+    const vids = [general("1", "a"), general("2", "b"), adult("3", "c"), adult("4", "d")];
+    const taste = new Map([
+      ["c:adult", 50],
+      ["c:general", 50],
+    ]);
+    const out = rankForYou(vids, taste, {
+      nowMs: NOW,
+      limit: 4,
+      random: () => 1,
+      kindBoost: { adult: 3.5, general: 0.4 },
+    });
+    expect(
+      out
+        .slice(0, 2)
+        .map((v) => v.id)
+        .sort(),
+    ).toEqual(["3", "4"]);
+    // The other kind still fills the page when nothing else is left, instead of repeats.
+    expect(out).toHaveLength(4);
   });
 });

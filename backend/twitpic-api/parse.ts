@@ -1496,7 +1496,50 @@ export type ForYouOptions = {
   random?: () => number;
   weights?: Weights;
   gravity?: number;
+  /** How much more (or less) this viewer engages with each kind of video; see `kindAffinity`. */
+  kindBoost?: Partial<Record<Kind, number>>;
 };
+
+/** The kind of a video for the viewer's mix: 18+, suggestive, other sensitive, or general. */
+export type Kind = "adult" | "suggestive" | "sensitive" | "general";
+
+export function kindOf(v: Video): Kind {
+  if (v.adult === true) return "adult";
+  if (v.suggestive) return "suggestive";
+  if (v.sensitive === true) return "sensitive";
+  return "general";
+}
+
+/** Below this many videos shown, the mix stays neutral. */
+export const KIND_MIN_SHOWN = 30;
+
+/**
+ * How strongly a viewer prefers each kind, from what they actually did with each: the kind's
+ * engagement rate (likes count 1, watches 0.5, per video shown) against their overall rate, kept
+ * between 0.2 and 4. Unlike the taste weights, this can't saturate: someone who likes half the 18+
+ * videos they see and a few percent of the rest gets 18+ boosted and the rest pushed down.
+ */
+export function kindAffinity(
+  stats: Partial<Record<Kind, { shown: number; engaged: number }>>,
+): Record<Kind, number> {
+  const kinds: Kind[] = ["adult", "suggestive", "sensitive", "general"];
+  const neutral = { adult: 1, suggestive: 1, sensitive: 1, general: 1 };
+  let shown = 0;
+  let engaged = 0;
+  for (const k of kinds) {
+    shown += stats[k]?.shown ?? 0;
+    engaged += stats[k]?.engaged ?? 0;
+  }
+  if (shown < KIND_MIN_SHOWN) return neutral;
+  const overall = (engaged + 1) / (shown + 5);
+  const out = { ...neutral };
+  for (const k of kinds) {
+    const st = stats[k] ?? { shown: 0, engaged: 0 };
+    const rate = (st.engaged + 1) / (st.shown + 5);
+    out[k] = Math.min(4, Math.max(0.2, rate / overall));
+  }
+  return out;
+}
 
 /** How well a video matches a taste: 1 is neutral, up to 3 for a strong match, down to 0.25. */
 export function matchScore(features: string[], taste: Map<string, number>): number {
@@ -1544,8 +1587,16 @@ export function rankForYou(
       const pop = 0.15 + 0.85 * ((pops[i] ?? 0) / top);
       const hours = Math.max(0, (o.nowMs - Date.parse(v.createdAt)) / 3_600_000);
       const novelty = 0.5 + 0.5 * Math.exp(-hours / 72);
-      const match = matchScore(videoFeatures(v), taste);
-      return { v, handle: v.author.handle.toLowerCase(), pop, match, score: pop * match * novelty };
+      const raw = matchScore(videoFeatures(v), taste);
+      const match = raw * (o.kindBoost?.[kindOf(v)] ?? 1);
+      return {
+        v,
+        handle: v.author.handle.toLowerCase(),
+        pop,
+        raw,
+        match,
+        score: pop * match * novelty,
+      };
     })
     .filter((s) => !blocked.has(s.handle));
   const strong = tasteStrength(taste) >= TASTE_ESTABLISHED;
@@ -1570,9 +1621,13 @@ export function rankForYou(
     }
     return false;
   };
+  // Last resort, so the feed never ends while anything unseen is left: the rest the taste itself
+  // doesn't dislike (a kind the viewer engages with less still counts), best first.
+  const rest = strong ? scored.filter((s) => s.raw >= 0.95).sort(byScore) : [];
   while (out.length < o.limit) {
     const exploring = strong && random() < explore;
     if (take(exploring ? neutral : related) || take(exploring ? related : neutral)) continue;
+    if (take(rest)) continue;
     break;
   }
   return out;
