@@ -193,24 +193,54 @@ async function dbAll<T>(path: string, max = 10_000): Promise<T[]> {
 
 // ---------- TwitterAPI.io ----------
 
+/** A search may read this many times its page setting when it has to dig back in time. */
+const DIG_FACTOR = 3;
+/** How many times one search starts again further back. */
+const MAX_RESTARTS = 8;
+/** How far back each restart of a Top search moves (30 days). */
+const TOP_STEP_S = 30 * 86_400;
+
+/** The second just before the oldest post found so far (unix time), or null if none has a date. */
+function oldestSecond(tweets: J[], found: Map<string, Video>): number | null {
+  let min = Infinity;
+  for (const t of tweets) {
+    const ms = Date.parse(t?.createdAt ?? "");
+    if (ms < min) min = ms;
+  }
+  for (const v of found.values()) {
+    const ms = Date.parse(v.createdAt);
+    if (ms < min) min = ms;
+  }
+  return Number.isFinite(min) ? Math.floor(min / 1000) - 1 : null;
+}
+
 async function searchTwitter(
   query: string,
   queryType: "Top" | "Latest",
   pages: number,
   /** When to give up (ms since epoch). Searches pass one so the app gets an answer in time. */
   deadline = Date.now() + 60_000,
+  /** Searches dig back in time when X runs out of pages; the feed's dated windows don't. */
+  dig = false,
 ): Promise<Video[]> {
   if (!API_KEY) throw new Error("TWITTERAPI_IO_KEY is not set");
   const all = new Map<string, Video>();
   let cursor = "";
-  for (let p = 0; p < pages; p++) {
+  // X hands out only a few pages per search (often one or two), then says there are no more though
+  // there are. When it stops, the same search starts again before the oldest post found so far
+  // (until_time:), and so on back in time, until the pages or the clock run out.
+  let ask = query;
+  let restarts = 0;
+  let until: number | null = null;
+  const limit = dig ? pages * DIG_FACTOR : pages;
+  for (let p = 0; p < limit; p++) {
     const lim = await getLimits();
     if (lim.paused || (await creditsToday()) >= lim.dailyCreditCap) {
       if (p === 0) throw new BudgetError();
       break;
     }
     const u = new URL(API);
-    u.searchParams.set("query", query);
+    u.searchParams.set("query", ask);
     u.searchParams.set("queryType", queryType);
     u.searchParams.set("cursor", cursor);
     let res: Response | null = null;
@@ -242,17 +272,38 @@ async function searchTwitter(
     const body = await res.json();
     await addCredits(creditsFor(Array.isArray(body?.tweets) ? body.tweets.length : 0));
     const page = parseSearchPage(body);
+    const before = all.size;
     for (const v of page.videos) all.set(v.id, v);
     const enriched = await enrich(page.missing, deadline);
     for (const v of enriched) all.set(v.id, v);
+    const tweets: J[] = Array.isArray(body?.tweets) ? body.tweets : [];
     // One line per page, so a thin search can be traced to X, the video check or the clock.
     console.log(
       `search ${queryType} p${p + 1}: tweets=${Array.isArray(body?.tweets) ? body.tweets.length : 0} ` +
         `videos=${page.videos.length} missing=${page.missing.length} enriched=${enriched.length} ` +
-        `next=${!!page.nextCursor} left=${deadline - Date.now()}ms q=${query.slice(0, 80)}`,
+        `next=${!!page.nextCursor} left=${deadline - Date.now()}ms q=${ask.slice(0, 100)}`,
     );
-    if (!page.nextCursor || deadline - Date.now() < 5000) break;
-    cursor = page.nextCursor;
+    if (deadline - Date.now() < 5000) break;
+    if (page.nextCursor && tweets.length) {
+      cursor = page.nextCursor;
+      continue;
+    }
+    // Out of pages: dig further back. A search whose first pull found nothing stops; so does a Latest
+    // restart that found nothing new (there is nothing older). A month of Top can be empty though
+    // older months aren't, so Top keeps stepping.
+    // Latest is newest first, so the next start is just before the oldest post found. Top is by
+    // popularity across all time, so it steps back a month at a time instead.
+    const next: number | null =
+      queryType === "Latest"
+        ? oldestSecond(tweets, all)
+        : (until ?? Math.floor(Date.now() / 1000)) - TOP_STEP_S;
+    const nothingNew = cursor === "" && all.size === before;
+    if (!dig || next === null || restarts >= MAX_RESTARTS) break;
+    if (nothingNew && (restarts === 0 || queryType === "Latest")) break;
+    restarts++;
+    until = next;
+    ask = `${query} until_time:${until}`;
+    cursor = "";
   }
   return [...all.values()];
 }
@@ -1236,7 +1287,9 @@ async function search(req: Request): Promise<Response> {
     (safety === "safe" ? "" : `|${safety}`) +
     (lim.searchPages > 1 ? `|p${lim.searchPages}l` : "") +
     (safety === "safe" ? "" : "|c") +
-    (sensual ? "|x" : "");
+    (sensual ? "|x" : "") +
+    // "d": pulled with digging back in time, so a thinner pull from before isn't reused.
+    "|d";
   const cost = lim.searchCost;
 
   const state = await getFetch(key);
@@ -1285,6 +1338,7 @@ async function search(req: Request): Promise<Response> {
         "Latest",
         lim.searchPages,
         deadline,
+        true,
       ).catch((e) => {
         console.error("latest search", e);
         return [] as Video[];
@@ -1304,8 +1358,20 @@ async function search(req: Request): Promise<Response> {
         const widePull = sensual
           ? Promise.all(
               sensualQueries(raw).flatMap((wq) => [
-                searchTwitter(searchQuery(wq, lim.feed, "all", 300)!, "Top", widePages, deadline),
-                searchTwitter(searchQuery(wq, lim.feed, "only", 300)!, "Top", widePages, deadline),
+                searchTwitter(
+                  searchQuery(wq, lim.feed, "all", 300)!,
+                  "Top",
+                  widePages,
+                  deadline,
+                  true,
+                ),
+                searchTwitter(
+                  searchQuery(wq, lim.feed, "only", 300)!,
+                  "Top",
+                  widePages,
+                  deadline,
+                  true,
+                ),
               ]),
             ).catch((e) => {
               console.error("sensual search", e);
@@ -1313,12 +1379,13 @@ async function search(req: Request): Promise<Response> {
             })
           : Promise.resolve([] as Video[][]);
         const [plainTop, sensitive, latest, fromCreators, wide] = await Promise.all([
-          searchTwitter(searchQuery(raw, lim.feed, "all")!, "Top", lim.searchPages, deadline),
+          searchTwitter(searchQuery(raw, lim.feed, "all")!, "Top", lim.searchPages, deadline, true),
           searchTwitter(
             searchQuery(raw, lim.feed, "only")!,
             "Top",
             lim.searchPages,
             deadline,
+            true,
           ).catch((e) => {
             console.error("sensitive search", e);
             return [] as Video[];
@@ -1348,7 +1415,7 @@ async function search(req: Request): Promise<Response> {
         }
       } else {
         const [top, latest] = await Promise.all([
-          searchTwitter(q, "Top", lim.searchPages, deadline),
+          searchTwitter(q, "Top", lim.searchPages, deadline, true),
           latestPull,
         ]);
         videos = mergeUnique(top, latest);
