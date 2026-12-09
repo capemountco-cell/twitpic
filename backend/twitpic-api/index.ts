@@ -202,7 +202,14 @@ async function searchTwitter(
     await addCredits(creditsFor(Array.isArray(body?.tweets) ? body.tweets.length : 0));
     const page = parseSearchPage(body);
     for (const v of page.videos) all.set(v.id, v);
-    for (const v of await enrich(page.missing, deadline)) all.set(v.id, v);
+    const enriched = await enrich(page.missing, deadline);
+    for (const v of enriched) all.set(v.id, v);
+    // One line per page, so a thin search can be traced to X, the video check or the clock.
+    console.log(
+      `search ${queryType} p${p + 1}: tweets=${Array.isArray(body?.tweets) ? body.tweets.length : 0} ` +
+        `videos=${page.videos.length} missing=${page.missing.length} enriched=${enriched.length} ` +
+        `next=${!!page.nextCursor} left=${deadline - Date.now()}ms q=${query.slice(0, 80)}`,
+    );
     if (!page.nextCursor || deadline - Date.now() < 5000) break;
     cursor = page.nextCursor;
   }
@@ -316,10 +323,11 @@ async function addCredits(n: number): Promise<void> {
 /** Looks up the MP4 for tweets whose search result had no media fields (free fxtwitter API), 6 at a time. */
 async function enrich(tweets: unknown[], deadline = Date.now() + 60_000): Promise<Video[]> {
   const out: Video[] = [];
-  for (let i = 0; i < tweets.length; i += 6) {
+  // Up to 20 lookups at once: one search page in a single round trip, so paging isn't held up.
+  for (let i = 0; i < tweets.length; i += 20) {
     const left = deadline - Date.now();
     if (left < 1500) break;
-    const batch = tweets.slice(i, i + 6);
+    const batch = tweets.slice(i, i + 20);
     const found = await Promise.all(
       batch.map(async (t) => {
         try {
