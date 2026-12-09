@@ -1343,10 +1343,14 @@ export function tasteDeltas(
 export type ForYouOptions = {
   nowMs: number;
   limit: number;
-  /** Share of slots given to popular videos outside the viewer's taste. */
+  /** Share of slots given to popular videos outside the viewer's taste, once it has one. */
   explore?: number;
-  /** At most this many videos by one author in a row. */
-  maxRun?: number;
+  /** At most this many videos by one author on a page. */
+  maxPerAuthor?: number;
+  /** Authors kept off this page entirely (shown too recently; see `spacedOutAuthors`). */
+  blocked?: Set<string>;
+  /** A video counts as related to the taste from this match score up (1 is neutral). */
+  related?: number;
   random?: () => number;
   weights?: Weights;
   gravity?: number;
@@ -1359,10 +1363,22 @@ export function matchScore(features: string[], taste: Map<string, number>): numb
   return Math.max(0.25, 1 + 2 * Math.tanh(s / 6));
 }
 
+/** A taste this strong (sum of its positive weights) is enough to keep unrelated videos out. */
+export const TASTE_ESTABLISHED = 6;
+/** Match score from which a video counts as related to the viewer's taste. */
+export const RELATED_MATCH = 1.15;
+
+export function tasteStrength(taste: Map<string, number>): number {
+  let s = 0;
+  for (const w of taste.values()) if (w > 0) s += w;
+  return s;
+}
+
 /**
- * Ranks unseen videos by popularity × taste match × novelty, gives about one slot in five to popular
- * videos the taste doesn't favour yet (so new interests can surface), and keeps any one author to
- * `maxRun` videos in a row.
+ * Ranks unseen videos by popularity × taste match × novelty. Once the viewer has a taste, the page is
+ * made of related videos (match ≥ `related`); only about one slot in twenty, or slots left when no
+ * related video remains, go to popular videos the taste is neutral on, and never to ones it dislikes.
+ * Each author gets at most `maxPerAuthor` videos on the page, and `blocked` authors none.
  */
 export function rankForYou(
   candidates: Video[],
@@ -1370,45 +1386,83 @@ export function rankForYou(
   o: ForYouOptions,
 ): Video[] {
   const random = o.random ?? Math.random;
-  const explore = o.explore ?? 0.2;
-  const maxRun = o.maxRun ?? 2;
+  const explore = o.explore ?? 0.05;
+  const perAuthor = o.maxPerAuthor ?? 1;
+  const blocked = o.blocked ?? new Set<string>();
+  const minMatch = o.related ?? RELATED_MATCH;
   const pops = candidates.map((v) => Math.log10(1 + trendScore(v, o.nowMs, o.weights, o.gravity)));
   const top = Math.max(1e-9, ...pops);
-  const scored = candidates.map((v, i) => {
-    const pop = 0.15 + 0.85 * ((pops[i] ?? 0) / top);
-    const hours = Math.max(0, (o.nowMs - Date.parse(v.createdAt)) / 3_600_000);
-    const novelty = 0.5 + 0.5 * Math.exp(-hours / 72);
-    const match = matchScore(videoFeatures(v), taste);
-    return { v, pop, match, score: pop * match * novelty };
-  });
-  const main = [...scored].sort((a, b) => b.score - a.score);
-  // Exploration: popular videos with no positive taste match, in popularity order.
-  const discover = scored.filter((s) => s.match <= 1.05).sort((a, b) => b.pop - a.pop);
+  const scored = candidates
+    .map((v, i) => {
+      const pop = 0.15 + 0.85 * ((pops[i] ?? 0) / top);
+      const hours = Math.max(0, (o.nowMs - Date.parse(v.createdAt)) / 3_600_000);
+      const novelty = 0.5 + 0.5 * Math.exp(-hours / 72);
+      const match = matchScore(videoFeatures(v), taste);
+      return { v, handle: v.author.handle.toLowerCase(), pop, match, score: pop * match * novelty };
+    })
+    .filter((s) => !blocked.has(s.handle));
+  const strong = tasteStrength(taste) >= TASTE_ESTABLISHED;
+  const byScore = (a: { score: number }, b: { score: number }) => b.score - a.score;
+  const related = strong
+    ? scored.filter((s) => s.match >= minMatch).sort(byScore)
+    : [...scored].sort(byScore);
+  // Popular videos the taste is neutral on (not disliked): a little discovery, and the fallback.
+  const neutral = strong
+    ? scored.filter((s) => s.match < minMatch && s.match >= 0.95).sort((a, b) => b.pop - a.pop)
+    : [];
   const used = new Set<string>();
+  const perPage = new Map<string, number>();
   const out: Video[] = [];
-  const runOk = (handle: string) => {
-    if (out.length < maxRun) return true;
-    return out.slice(-maxRun).some((v) => v.author.handle.toLowerCase() !== handle);
-  };
   const take = (pool: typeof scored) => {
     for (const s of pool) {
-      if (used.has(s.v.id) || !runOk(s.v.author.handle.toLowerCase())) continue;
+      if (used.has(s.v.id) || (perPage.get(s.handle) ?? 0) >= perAuthor) continue;
       used.add(s.v.id);
+      perPage.set(s.handle, (perPage.get(s.handle) ?? 0) + 1);
       out.push(s.v);
       return true;
     }
     return false;
   };
-  while (out.length < Math.min(o.limit, candidates.length)) {
-    const exploring = taste.size > 0 && random() < explore;
-    if (take(exploring ? discover : main) || take(exploring ? main : discover)) continue;
-    // Only one author left: relax the run limit rather than stop short.
-    const rest = main.find((s) => !used.has(s.v.id));
-    if (!rest) break;
-    used.add(rest.v.id);
-    out.push(rest.v);
+  while (out.length < o.limit) {
+    const exploring = strong && random() < explore;
+    if (take(exploring ? neutral : related) || take(exploring ? related : neutral)) continue;
+    break;
   }
   return out;
+}
+
+/**
+ * Authors this viewer has been shown too recently to show again now: `max` times in the last
+ * `windowMin` minutes, or once in the last `gapMin` minutes. `recent` is when each video was on screen.
+ */
+export function spacedOutAuthors(
+  recent: { handle: string; atMs: number }[],
+  nowMs: number,
+  o: { windowMin?: number; max?: number; gapMin?: number } = {},
+): Set<string> {
+  const windowMs = (o.windowMin ?? 30) * 60_000;
+  const gapMs = (o.gapMin ?? 8) * 60_000;
+  const max = o.max ?? 3;
+  const count = new Map<string, number>();
+  const blocked = new Set<string>();
+  for (const r of recent) {
+    const h = r.handle.toLowerCase();
+    const age = nowMs - r.atMs;
+    if (age > windowMs) continue;
+    const n = (count.get(h) ?? 0) + 1;
+    count.set(h, n);
+    if (n >= max || age < gapMs) blocked.add(h);
+  }
+  return blocked;
+}
+
+/** The candidates that aren't another copy (re-post or re-upload) of a video already seen. */
+export function notRepeatsOf(candidates: Video[], seen: Video[]): Video[] {
+  const seenIds = new Set(seen.map((v) => v.id));
+  const kept = new Set(
+    dedupeVideos([...seen, ...candidates.filter((v) => !seenIds.has(v.id))]).map((v) => v.id),
+  );
+  return candidates.filter((v) => !seenIds.has(v.id) && kept.has(v.id));
 }
 
 // ---- coin usage (the Coins sheet) ----

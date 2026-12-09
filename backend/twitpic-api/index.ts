@@ -86,7 +86,9 @@ import {
   parseEvents,
   tasteDeltas,
   videoFeatures,
+  notRepeatsOf,
   rankForYou,
+  spacedOutAuthors,
   type Limits,
   type Range,
   type Safety,
@@ -1702,7 +1704,7 @@ const FORYOU_LOW_WATER = 120;
 const TOPUP_EVERY_MIN = 10;
 const TOPUP_AUTHOR_EVERY_H = 6;
 /** Accounts read per pull (one timeline page of up to 20 posts each). */
-const TOPUP_AUTHORS = 6;
+const TOPUP_AUTHORS = 10;
 
 /**
  * Fresh videos for a device that has seen nearly everything stored: one timeline page from each of
@@ -1767,6 +1769,33 @@ async function topUpFromTaste(device: string): Promise<void> {
 }
 
 const FORYOU_DAYS = 45;
+/** Per-account spacing in For you: at most SPACING_MAX videos per window, SPACING_GAP_MIN apart. */
+const SPACING_WINDOW_MIN = 30;
+const SPACING_MAX = 3;
+const SPACING_GAP_MIN = 8;
+
+/** Who posted each of these videos and when it was on screen, from the pool or the database. */
+async function recentShown(
+  pool: Video[],
+  ids: string[],
+  at: (id: string) => number,
+): Promise<{ handle: string; atMs: number }[]> {
+  const author = new Map(pool.map((v) => [v.id, v.author.handle]));
+  const missing = ids.filter((id) => !author.has(id)).slice(0, 200);
+  if (missing.length) {
+    const r = await db(
+      `twitpic_videos?select=tweet_id,author_handle&tweet_id=in.(${missing.map((i) => `"${i}"`).join(",")})`,
+    );
+    if (r.ok) {
+      for (const x of (await r.json()) as { tweet_id: string; author_handle: string }[])
+        author.set(x.tweet_id, x.author_handle);
+    }
+  }
+  return ids.flatMap((id) => {
+    const handle = author.get(id);
+    return handle ? [{ handle, atMs: at(id) }] : [];
+  });
+}
 
 /** The device's "For you" page: stored videos it hasn't watched, ranked by its taste. */
 async function forYou(req: Request, p: URLSearchParams): Promise<Response> {
@@ -1807,30 +1836,50 @@ async function forYou(req: Request, p: URLSearchParams): Promise<Response> {
     maxPerAuthor: 0,
     maxPerTopic: 0,
   }).filter((v) => !exclude.has(v.id));
+  const now = Date.now();
+  // Never a re-post or re-upload of a video already seen (it has a new id, the same picture).
+  const seenVideos = rows.filter((v) => seen.has(v.id));
+  const unseen = notRepeatsOf(
+    pool.filter((v) => !seen.has(v.id)),
+    seenVideos,
+  );
+  // Spread each account out: at most 3 of its videos per 30 minutes, at least 8 minutes apart.
+  // Videos already sent but not yet viewed (the client's list) count as shown now.
+  const recentIds = [...seen.entries()]
+    .filter(([, at]) => at >= now - SPACING_WINDOW_MIN * 60_000)
+    .map(([id]) => id);
+  const pending = [...exclude].filter((id) => !seen.has(id));
+  const blocked = spacedOutAuthors(
+    await recentShown(rows, [...recentIds, ...pending], (id) => seen.get(id) ?? now),
+    now,
+    { windowMin: SPACING_WINDOW_MIN, max: SPACING_MAX, gapMin: SPACING_GAP_MIN },
+  );
   const opts = {
-    nowMs: Date.now(),
+    nowMs: now,
     limit,
+    blocked,
     weights: lim.feed.weights,
     gravity: lim.feed.gravity,
   };
-  const unseen = pool.filter((v) => !seen.has(v.id));
-  if (unseen.length < FORYOU_LOW_WATER) {
+  let videos = rankForYou(unseen, taste, opts);
+  if (videos.length < limit) {
+    // Watched everything new: top up only with related videos not seen for a day, the longest ago
+    // first, under the same per-account spacing, so the same few never loop.
+    const cutoff = now - FORYOU_REPEAT_AFTER_H * 3600_000;
+    const onPage = new Set(videos.map((v) => v.author.handle.toLowerCase()));
+    const again = rankForYou(
+      pool.filter((v) => seen.has(v.id) && (seen.get(v.id) ?? 0) < cutoff),
+      taste,
+      { ...opts, limit: limit - videos.length, blocked: new Set([...blocked, ...onPage]) },
+    ).sort((x, y) => (seen.get(x.id) ?? 0) - (seen.get(y.id) ?? 0));
+    videos = [...videos, ...again];
+  }
+  if (unseen.length < FORYOU_LOW_WATER || videos.length < limit) {
     // Running out: pull more from the accounts this device likes, for the next pages.
     const job = topUpFromTaste(device).catch((e) => console.error("topup", String(e)));
     const rt = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } })
       .EdgeRuntime;
     if (rt) rt.waitUntil(job);
-  }
-  let videos = rankForYou(unseen, taste, opts);
-  if (videos.length < limit) {
-    // Watched everything new: top up only with videos not seen for a day, the longest ago first,
-    // so the same few never loop.
-    const cutoff = Date.now() - FORYOU_REPEAT_AFTER_H * 3600_000;
-    const again = pool
-      .filter((v) => (seen.get(v.id) ?? 0) < cutoff && seen.has(v.id))
-      .sort((x, y) => (seen.get(x.id) ?? 0) - (seen.get(y.id) ?? 0))
-      .slice(0, limit - videos.length);
-    videos = [...videos, ...again];
   }
   return json({
     videos,
