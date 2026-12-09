@@ -86,6 +86,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { title: "xvideo" },
       { name: "description", content: "Trending videos on X, ranked and refreshed live." },
       { name: "theme-color", content: "#000000" },
+      // X's video server refuses any request whose Referer is another site (403), and <video> has no
+      // per-element referrer setting, so the whole page sends none. API calls still send Origin.
+      { name: "referrer", content: "no-referrer" },
       { property: "og:title", content: "xvideo" },
       { property: "og:description", content: "Trending videos on X, ranked and refreshed live." },
       { property: "og:type", content: "website" },
