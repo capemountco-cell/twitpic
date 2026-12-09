@@ -913,6 +913,13 @@ function LimitsForm({
             suffix="minutes"
             help="Repeat searches within this time reuse results and cost no credits."
           />
+          <NumberField
+            label="Search depth"
+            value={form.searchPages ?? 10}
+            onChange={(n) => set("searchPages", n)}
+            suffix="pages"
+            help="Pages of X results per search, about 20 posts each. More pages find more videos but use more credits."
+          />
         </div>
         <p className="mt-3 text-[13px] text-muted-foreground">
           Scheduled ranking pulls use about {compact(Math.round(scheduled))} credits a day (

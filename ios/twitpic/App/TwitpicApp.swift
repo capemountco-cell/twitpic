@@ -31,6 +31,9 @@ struct RootView: View {
     @State private var suggestions: [String] = []
     /// Height of the search field and tabs, so scrolling screens can end above them.
     @State private var barHeight: CGFloat = 140
+    /// For you shows only the video until a tap brings the logo, buttons, caption and bars back.
+    @State private var feedChrome = false
+    private var immersive: Bool { tab == .live && !searching && !feedChrome }
     @FocusState private var fieldFocused: Bool
     @AppStorage(Settings.ageGateKey) private var ageGateAnswered = false
     @Environment(\.scenePhase) private var scenePhase
@@ -39,8 +42,7 @@ struct RootView: View {
     var body: some View {
         ZStack {
             page(RankingView(), shown: tab == .ranking && !searching)
-            page(LiveFeedView(isActive: tab == .live && !searching), shown: tab == .live && !searching)
-                .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: barHeight) }
+            page(LiveFeedView(isActive: tab == .live && !searching, chrome: $feedChrome), shown: tab == .live && !searching)
             page(LibraryView(), shown: tab == .like && !searching)
             page(SearchView(query: $query, request: request), shown: searching)
         }
@@ -50,7 +52,12 @@ struct RootView: View {
         .overlay(alignment: .bottom) {
             bottomBar
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
+                .opacity(immersive ? 0 : 1)
+                .allowsHitTesting(!immersive)
+                .accessibilityHidden(immersive)
         }
+        .statusBarHidden(immersive)
+        .animation(.easeInOut(duration: 0.2), value: immersive)
         .overlay(alignment: .top) { TopNoticeView(notice: notice) }
         // A video that can't be shown never dead-ends: back to the Top feed, with the notice.
         .onChange(of: notice.serial) { _, _ in

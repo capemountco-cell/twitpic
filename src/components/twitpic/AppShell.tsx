@@ -17,10 +17,13 @@ const DESKTOP_NAV = [...TABS, { to: "/search", label: "Search", icon: Search }] 
 export function AppShell({
   children,
   bare = false,
+  hideBar = false,
   headerLeft,
 }: {
   children: ReactNode;
   bare?: boolean;
+  /** Hides the phone's bottom bar (search and tabs), as the full-screen For you feed does. */
+  hideBar?: boolean;
   /** A control for the header's left side on phones (desktop shows it by the coins instead). */
   headerLeft?: ReactNode;
 }) {
@@ -65,13 +68,13 @@ export function AppShell({
       </main>
       <CoinsDialog />
       <AgeGate />
-      <MobileBar dark={bare} />
+      <MobileBar dark={bare} hidden={hideBar} />
     </div>
   );
 }
 
 /** Phones: the search field on top, the three tabs (icons only, no labels) under it. */
-function MobileBar({ dark }: { dark: boolean }) {
+function MobileBar({ dark, hidden = false }: { dark: boolean; hidden?: boolean }) {
   const navigate = useNavigate();
   const [text, setText] = useState("");
   const [focused, setFocused] = useState(false);
@@ -84,9 +87,11 @@ function MobileBar({ dark }: { dark: boolean }) {
   };
   return (
     <div
-      className={`fixed inset-x-0 bottom-0 z-40 space-y-2.5 border-t px-4 pt-3 pb-[max(0px,calc(env(safe-area-inset-bottom)-8px))] md:hidden ${
+      inert={hidden}
+      aria-hidden={hidden || undefined}
+      className={`fixed inset-x-0 bottom-0 z-40 space-y-2.5 border-t px-4 pt-3 pb-[max(0px,calc(env(safe-area-inset-bottom)-8px))] transition-opacity duration-200 md:hidden ${
         dark ? "border-white/10 bg-black/90 text-white" : "bg-background/95 backdrop-blur"
-      }`}
+      } ${hidden ? "pointer-events-none opacity-0" : ""}`}
     >
       <form
         role="search"

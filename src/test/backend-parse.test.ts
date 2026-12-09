@@ -19,7 +19,9 @@ import {
   cleanText,
   fromRow,
   fxStatusToVideo,
+  exactWords,
   rankByRelevance,
+  relevantOnly,
   relevanceScore,
   parsePeopleAnswer,
   parsePeopleFilter,
@@ -200,10 +202,10 @@ describe("twitpic backend parsing", () => {
       "filter:native_video min_faves:1500 -filter:replies -filter:retweets since_time:1699913600 filter:safe",
     );
     expect(searchQuery("  cats \n dogs ")).toBe(
-      "cats dogs filter:native_video -filter:replies -filter:retweets filter:safe",
+      '"cats" "dogs" filter:native_video -filter:replies -filter:retweets filter:safe',
     );
     expect(searchQuery("   ")).toBeNull();
-    expect(searchQuery("x".repeat(300))!.startsWith("x".repeat(100) + " ")).toBe(true);
+    expect(searchQuery("x".repeat(300))!.startsWith(`"${"x".repeat(100)}" `)).toBe(true);
     expect(searchKey(" Cats  Dogs")).toBe("search:cats dogs");
   });
 
@@ -742,5 +744,36 @@ describe("search result sorting", () => {
     expect(sortSearchResults(list, "views").map((v) => v.id)).toEqual(["a", "c", "b"]);
     expect(sortSearchResults(list, "newest").map((v) => v.id)).toEqual(["b", "c", "a"]);
     expect(list.map((v) => v.id)).toEqual(["a", "b", "c"]);
+  });
+});
+
+describe("exact search words", () => {
+  it("quotes plain words and leaves operators alone", () => {
+    expect(exactWords("busty")).toBe('"busty"');
+    expect(exactWords("sloppy kiss")).toBe('"sloppy" "kiss"');
+    expect(exactWords("#cats from:nasa")).toBe("#cats from:nasa");
+    expect(exactWords("cats OR dogs")).toBe('"cats" OR "dogs"');
+    expect(exactWords('"two words" cats')).toBe('"two words" cats');
+  });
+  it("drops results that don't contain the search", () => {
+    const vid = (text: string, handle = "someone") => ({ text, author: { name: "A", handle } });
+    const out = relevantOnly(
+      [
+        vid("busty edit"),
+        vid("whole bussy into it"),
+        vid("lucia was killin that"),
+        vid("hi", "BustyTheAmazon"),
+      ],
+      "busty",
+    ).map((v) => v.text);
+    expect(out).toEqual(["busty edit", "hi"]);
+    expect(relevantOnly([vid("sloppy kiss")], "sloppy blowjob")).toHaveLength(1);
+    expect(relevantOnly([vid("random")], "sloppy blowjob")).toHaveLength(0);
+    expect(relevantOnly([vid("random")], "🔥")).toHaveLength(1);
+  });
+  it("defaults to ten pages, admin-editable from 1 to 10", () => {
+    expect(parseLimits({}).searchPages).toBe(10);
+    expect(parseLimits({ searchPages: 4 }).searchPages).toBe(4);
+    expect(parseLimits({ searchPages: 50 }).searchPages).toBe(10);
   });
 });
