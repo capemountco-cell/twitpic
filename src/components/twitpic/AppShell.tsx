@@ -1,6 +1,7 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Flame, Heart, Search } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { AgeGate } from "./AgeGate";
 import { CoinButton, CoinsDialog, useCheckoutReturn } from "./Coins";
 import { Logo } from "./icons";
 
@@ -62,6 +63,7 @@ export function AppShell({
         {children}
       </main>
       <CoinsDialog />
+      <AgeGate />
       <MobileBar dark={bare} />
     </div>
   );

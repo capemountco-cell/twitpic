@@ -10,13 +10,26 @@ export type Settings = {
   tallOnly: boolean;
   /** The player shows an "On X" button that opens the post on x.com. Off by default. */
   showOnX: boolean;
+  /** Videos X marks sensitive (violence, shocking footage, nudity): hidden, shown, or the only ones. */
+  sensitive: ContentLevel;
+  /** 18+ adult videos (a part of the sensitive ones): hidden, shown, or the only ones. */
+  adult: ContentLevel;
+  /** The first-visit age question: not answered yet, 18 or older, or under 18. */
+  age: AgeAnswer;
 };
+
+export type ContentLevel = "hide" | "show" | "only";
+export type AgeAnswer = "unasked" | "adult" | "minor";
+export const CONTENT_LEVELS: ContentLevel[] = ["hide", "show", "only"];
 
 export const DEFAULT_SETTINGS: Settings = {
   autoplayPreviews: true,
   soundOnOpen: false,
   tallOnly: false,
   showOnX: false,
+  sensitive: "hide",
+  adult: "hide",
+  age: "unasked",
 };
 const KEY = "twitpic.settings.v1";
 
@@ -33,10 +46,81 @@ export function parseSettings(raw: string | null): Settings {
         typeof v.soundOnOpen === "boolean" ? v.soundOnOpen : DEFAULT_SETTINGS.soundOnOpen,
       tallOnly: typeof v.tallOnly === "boolean" ? v.tallOnly : DEFAULT_SETTINGS.tallOnly,
       showOnX: typeof v.showOnX === "boolean" ? v.showOnX : DEFAULT_SETTINGS.showOnX,
+      sensitive: level(v.sensitive),
+      adult: level(v.adult),
+      age: v.age === "adult" || v.age === "minor" ? v.age : "unasked",
     };
   } catch {
     return DEFAULT_SETTINGS;
   }
+}
+
+function level(v: unknown): ContentLevel {
+  return v === "show" || v === "only" ? v : "hide";
+}
+
+/** What the age gate's two buttons set: everything on for adults, safe videos only otherwise. */
+export function ageChoice(age: "adult" | "minor"): Partial<Settings> {
+  return age === "adult"
+    ? { age, sensitive: "show", adult: "show" }
+    : { age, sensitive: "hide", adult: "hide" };
+}
+
+/** One row's new choice. Only one row can be on Only: the other drops to Show (as in the iOS app). */
+export function chooseContent(
+  row: "sensitive" | "adult",
+  v: ContentLevel,
+  cur: Pick<Settings, "sensitive" | "adult">,
+): Pick<Settings, "sensitive" | "adult"> {
+  const next = { sensitive: cur.sensitive, adult: cur.adult, [row]: v };
+  const other = row === "sensitive" ? "adult" : "sensitive";
+  if (v === "only" && next[other] === "only") next[other] = "show";
+  return next;
+}
+
+/** The content choice as API parameters (the same ones the iOS app sends). */
+export function contentParams(s: Pick<Settings, "sensitive" | "adult">): {
+  safe?: "0" | "only";
+  adult?: "show" | "only";
+} {
+  return {
+    ...(s.sensitive === "show" ? { safe: "0" } : s.sensitive === "only" ? { safe: "only" } : {}),
+    ...(s.adult === "hide" ? {} : { adult: s.adult }),
+  } as { safe?: "0" | "only"; adult?: "show" | "only" };
+}
+
+/** A short key for caches that differ by content choice ("hide-hide" for safe videos only). */
+export const contentKey = (s: Pick<Settings, "sensitive" | "adult">) => `${s.sensitive}-${s.adult}`;
+
+/** The note under the Content settings, saying what the current choice shows. */
+export function contentFooter(s: Pick<Settings, "sensitive" | "adult">): string {
+  if (s.adult === "only") return "Only 18+ adult videos show.";
+  if (s.sensitive === "only")
+    return s.adult === "show"
+      ? "Only sensitive videos show, 18+ ones included."
+      : "Only sensitive videos show, without 18+ ones.";
+  if (s.sensitive === "show")
+    return s.adult === "show"
+      ? "Everything shows, sensitive and 18+ videos included."
+      : "Sensitive videos show alongside the rest; 18+ ones stay hidden.";
+  return s.adult === "show"
+    ? "18+ videos show; other sensitive videos stay hidden."
+    : "Safe videos only: sensitive and 18+ videos are filtered out.";
+}
+
+/**
+ * Whether a video opened by link may play under this content choice. Shared links skip the "Only"
+ * filters (a safe video still opens), but never show what the viewer hides.
+ */
+export function canWatch(
+  v: { sensitive: boolean; adult?: boolean },
+  s: Pick<Settings, "sensitive" | "adult">,
+): boolean {
+  if (!v.sensitive) return true;
+  if (v.adult === true) return s.adult !== "hide";
+  // Not yet checked for 18+: counts as adult while 18+ is hidden.
+  if (v.adult === undefined && s.adult === "hide") return false;
+  return s.sensitive !== "hide" || s.adult === "only";
 }
 
 const listeners = new Set<() => void>();

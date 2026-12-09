@@ -30,6 +30,7 @@ struct RootView: View {
     /// Height of the search field and tabs, so scrolling screens can end above them.
     @State private var barHeight: CGFloat = 140
     @FocusState private var fieldFocused: Bool
+    @AppStorage(Settings.ageGateKey) private var ageGateAnswered = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
 
@@ -49,6 +50,9 @@ struct RootView: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
         }
         .sheet(isPresented: $coins.showSheet) { CoinsSheet() }
+        .fullScreenCover(isPresented: Binding(get: { !ageGateAnswered }, set: { _ in })) {
+            AgeGateView { adult in Settings.answerAgeGate(adult: adult) }
+        }
         .task { await coins.load() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await coins.load() } }

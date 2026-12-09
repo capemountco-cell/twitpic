@@ -10,7 +10,7 @@ import { StatusMessage, pillButton } from "@/components/twitpic/StatusMessage";
 import { TileSkeleton, VideoTile } from "@/components/twitpic/VideoTile";
 import { fetchFeed } from "@/lib/twitpic/api";
 import { SortMenu } from "@/components/twitpic/SortMenu";
-import { updateSettings, useSettings } from "@/lib/twitpic/settings";
+import { contentKey, updateSettings, useSettings } from "@/lib/twitpic/settings";
 import { RANGE_OPTIONS, isTall, type Range, type Sort } from "@/lib/twitpic/types";
 import { parseRange, parseSort } from "../../backend/twitpic-api/parse.ts";
 
@@ -44,10 +44,12 @@ function Ranking() {
   const navigate = useNavigate({ from: "/" });
   const [open, setOpen] = useState<number | null>(null);
 
+  const { tallOnly, sensitive, adult } = useSettings();
+  const content = { sensitive, adult };
   const q = useInfiniteQuery({
-    queryKey: ["feed", range, sort],
+    queryKey: ["feed", range, sort, contentKey(content)],
     queryFn: ({ pageParam, signal }) =>
-      fetchFeed({ range, sort, offset: pageParam, limit: 30 }, signal),
+      fetchFeed({ range, sort, offset: pageParam, limit: 30, content }, signal),
     initialPageParam: 0,
     getNextPageParam: (last) => last.nextOffset ?? undefined,
     // Rankings change daily or when someone pays to refresh; polling only reads the cache.
@@ -55,7 +57,6 @@ function Ranking() {
     staleTime: 30_000,
   });
 
-  const { tallOnly } = useSettings();
   const all = useMemo(() => q.data?.pages.flatMap((p) => p.videos) ?? [], [q.data]);
   // "Tall videos only": just the vertical ones.
   const videos = useMemo(() => (tallOnly ? all.filter((v) => isTall(v)) : all), [all, tallOnly]);

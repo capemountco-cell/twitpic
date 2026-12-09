@@ -11,14 +11,17 @@ import { pillButton } from "@/components/twitpic/StatusMessage";
 import { ApiError, fetchTopics, searchVideos } from "@/lib/twitpic/api";
 import { useQueryClient } from "@tanstack/react-query";
 import { openCoins, setSearchResult, useWallet } from "@/lib/twitpic/coins";
+import { contentKey, readSettings, useSettings } from "@/lib/twitpic/settings";
 import type { Video } from "@/lib/twitpic/types";
 
 // Paid results are kept for this browser session, so going back or reloading doesn't charge again.
 const CACHE = "twitpic.searches.v1";
+/** Results are cached per query and content choice, so a safe search never shows 18+ results. */
+const cacheKey = (q: string) => `${q.toLowerCase()}|${contentKey(readSettings())}`;
 function readCache(q: string): Video[] | null {
   try {
     const all = JSON.parse(sessionStorage.getItem(CACHE) ?? "{}") as Record<string, Video[]>;
-    return all[q.toLowerCase()] ?? null;
+    return all[cacheKey(q)] ?? null;
   } catch {
     return null;
   }
@@ -26,7 +29,7 @@ function readCache(q: string): Video[] | null {
 function writeCache(q: string, videos: Video[]) {
   try {
     const all = JSON.parse(sessionStorage.getItem(CACHE) ?? "{}") as Record<string, Video[]>;
-    all[q.toLowerCase()] = videos;
+    all[cacheKey(q)] = videos;
     const keys = Object.keys(all);
     if (keys.length > 30) delete all[keys[0]!];
     sessionStorage.setItem(CACHE, JSON.stringify(all));
@@ -60,6 +63,8 @@ function SearchPage() {
   // Only searches the user asked for in this session spend a coin; a shared ?q= link waits for a tap.
   const [requested, setRequested] = useState<string | null>(null);
   const wallet = useWallet();
+  const { sensitive, adult } = useSettings();
+  const content = { sensitive, adult };
   const qc = useQueryClient();
   // What's trending on X right now; the server pulls it hourly, so this costs no search.
   const trends = useQuery({
@@ -71,7 +76,7 @@ function SearchPage() {
   const freeLeft = wallet.data?.freeSearchesLeft ?? 0;
   const cached = q ? readCache(q) : null;
   const res = useQuery({
-    queryKey: ["search", q.toLowerCase()],
+    queryKey: ["search", q.toLowerCase(), contentKey(content)],
     queryFn: async ({ signal }) => {
       const hit = readCache(q);
       if (hit) return hit;

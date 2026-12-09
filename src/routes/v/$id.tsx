@@ -7,7 +7,7 @@ import { StatusMessage, pillButton } from "@/components/twitpic/StatusMessage";
 import { VideoActions } from "@/components/twitpic/VideoActions";
 import { fetchVideo, recordView } from "@/lib/twitpic/api";
 import { addHistory, updateLibrary } from "@/lib/twitpic/library";
-import { startPlayback } from "@/lib/twitpic/settings";
+import { canWatch, startPlayback, useSettings } from "@/lib/twitpic/settings";
 import { SoundOverlay } from "@/components/twitpic/TapForSound";
 
 export const Route = createFileRoute("/v/$id")({
@@ -29,7 +29,9 @@ function VideoPage() {
     queryFn: ({ signal }) => fetchVideo(id, signal),
     retry: false,
   });
-  const video = q.data;
+  const settings = useSettings();
+  const blocked = !!q.data && !canWatch(q.data, settings);
+  const video = blocked ? undefined : q.data;
   const player = useRef<HTMLVideoElement | null>(null);
   useEffect(() => {
     if (video) {
@@ -43,6 +45,17 @@ function VideoPage() {
       <section className="mx-auto max-w-[560px] px-0 pt-0 sm:px-4 sm:pt-5">
         {q.isPending ? (
           <div className="aspect-[9/12] w-full animate-pulse bg-secondary sm:rounded-2xl" />
+        ) : blocked ? (
+          <StatusMessage
+            title="Hidden by your settings"
+            action={
+              <Link to="/saved" className={pillButton}>
+                Open settings
+              </Link>
+            }
+          >
+            This video is marked sensitive or 18+. Turn those videos on in Settings to watch it.
+          </StatusMessage>
         ) : !video ? (
           <StatusMessage
             title="Video not found"

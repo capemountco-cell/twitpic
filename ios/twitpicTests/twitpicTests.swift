@@ -140,7 +140,24 @@ final class APIClientTests: XCTestCase {
         XCTAssertEqual(Settings.contentFilter(d), ContentFilter(sensitive: .only, adult: .hide))
         XCTAssertTrue(d.bool(forKey: Settings.ageConfirmedKey))
         XCTAssertNil(d.object(forKey: Settings.legacyShowSensitiveKey))
+        // Someone who already chose content settings isn't asked the age question.
+        XCTAssertTrue(d.bool(forKey: Settings.ageGateKey))
         d.removePersistentDomain(forName: "content-migration-test")
+    }
+
+    func testAgeGate() {
+        let d = UserDefaults(suiteName: "age-gate-test")!
+        d.removePersistentDomain(forName: "age-gate-test")
+        Settings.migrateContentSettings(d)
+        XCTAssertFalse(d.bool(forKey: Settings.ageGateKey)) // a new install is asked
+        Settings.answerAgeGate(adult: true, d)
+        XCTAssertEqual(Settings.contentFilter(d), ContentFilter(sensitive: .show, adult: .show))
+        XCTAssertTrue(d.bool(forKey: Settings.ageConfirmedKey))
+        XCTAssertTrue(d.bool(forKey: Settings.ageGateKey))
+        Settings.answerAgeGate(adult: false, d)
+        XCTAssertEqual(Settings.contentFilter(d), .safe)
+        XCTAssertFalse(d.bool(forKey: Settings.ageConfirmedKey))
+        d.removePersistentDomain(forName: "age-gate-test")
     }
 
     func testActionURL() {

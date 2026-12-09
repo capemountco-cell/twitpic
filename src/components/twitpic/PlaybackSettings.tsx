@@ -2,7 +2,88 @@ import { VolumeX } from "lucide-react";
 import { useId, useState } from "react";
 import { toast } from "sonner";
 import { resetTaste } from "@/lib/twitpic/api";
-import { updateSettings, useSettings, type Settings } from "@/lib/twitpic/settings";
+import { Segmented } from "@/components/twitpic/Segmented";
+import {
+  chooseContent,
+  contentFooter,
+  updateSettings,
+  useSettings,
+  type ContentLevel,
+  type Settings,
+} from "@/lib/twitpic/settings";
+
+const LEVELS: { value: ContentLevel; label: string }[] = [
+  { value: "hide", label: "Hide" },
+  { value: "show", label: "Show" },
+  { value: "only", label: "Only" },
+];
+
+/** Sensitive and 18+ videos: Hide, Show or Only each. Turning either on asks for 18+ first. */
+export function ContentSettings() {
+  const s = useSettings();
+  const pick = (row: "sensitive" | "adult", v: ContentLevel) => {
+    if (v !== "hide" && s.age !== "adult") {
+      if (
+        !window.confirm(
+          "Are you 18 or older? Sensitive and 18+ videos can show nudity, sexual content, violence and shocking footage.",
+        )
+      )
+        return;
+      updateSettings({ age: "adult", ...chooseContent(row, v, s) });
+      return;
+    }
+    updateSettings(chooseContent(row, v, s));
+  };
+  const rows = [
+    {
+      key: "sensitive" as const,
+      label: "Sensitive videos",
+      hint: "Violence, shocking footage and nudity X marks sensitive.",
+      disabled: s.adult === "only",
+    },
+    {
+      key: "adult" as const,
+      label: "18+ adult videos",
+      hint: "Sexual content. A part of the sensitive videos.",
+      disabled: false,
+    },
+  ];
+  return (
+    <section aria-labelledby="content-heading" className="mt-10 max-w-xl">
+      <h2
+        id="content-heading"
+        className="ml-1 text-[13px] font-bold uppercase tracking-wide text-muted-foreground"
+      >
+        Content
+      </h2>
+      <div className="mt-2 divide-y overflow-hidden rounded-xl border bg-card">
+        {rows.map((r) => (
+          <div
+            key={r.key}
+            className={`flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 ${r.disabled ? "opacity-50" : ""}`}
+          >
+            <div className="min-w-0 flex-1">
+              <div className="text-[16px] font-semibold">{r.label}</div>
+              <p className="mt-0.5 text-[13px] leading-[18px] text-muted-foreground">{r.hint}</p>
+            </div>
+            <fieldset disabled={r.disabled} className="contents">
+              <Segmented
+                compact
+                label={r.label}
+                options={LEVELS}
+                value={s[r.key]}
+                onChange={(v) => pick(r.key, v)}
+              />
+            </fieldset>
+          </div>
+        ))}
+      </div>
+      <p className="ml-1 mt-2 text-[13px] leading-[18px] text-muted-foreground">
+        {contentFooter(s)}
+      </p>
+    </section>
+  );
+}
 
 function Toggle({
   label,
@@ -56,7 +137,7 @@ export function PlaybackSettings() {
   const s = useSettings();
   const set = (patch: Partial<Settings>) => updateSettings(patch);
   return (
-    <section aria-labelledby="playback-heading" className="mt-10 max-w-xl">
+    <section aria-labelledby="playback-heading" className="mt-8 max-w-xl">
       <h2
         id="playback-heading"
         className="ml-1 text-[13px] font-bold uppercase tracking-wide text-muted-foreground"

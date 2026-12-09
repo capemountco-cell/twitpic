@@ -1,5 +1,6 @@
 import { API_BASE } from "./config";
 import { voterId } from "./library";
+import { contentParams, readSettings, type Settings } from "./settings";
 import type { FeedPage, Range, Sort, Video } from "./types";
 
 export class ApiError extends Error {
@@ -20,7 +21,8 @@ export function feedURL(p: {
   sort: Sort;
   offset?: number;
   limit?: number;
-  safe?: boolean;
+  /** The viewer's content choice; their settings when left out. */
+  content?: Content;
 }): string {
   const u = new URL(API_BASE);
   u.searchParams.set("action", "feed");
@@ -28,8 +30,25 @@ export function feedURL(p: {
   u.searchParams.set("sort", p.sort);
   u.searchParams.set("limit", String(p.limit ?? 30));
   u.searchParams.set("offset", String(p.offset ?? 0));
-  if (p.safe === false) u.searchParams.set("safe", "0");
+  withContent(u, p.content);
   return u.toString();
+}
+
+type Content = Pick<Settings, "sensitive" | "adult">;
+
+/** Adds the viewer's sensitive / 18+ choice to a GET URL (nothing for safe videos only). */
+function withContent(u: URL, content: Content = readSettings()) {
+  const c = contentParams(content);
+  if (c.safe) u.searchParams.set("safe", c.safe);
+  if (c.adult) u.searchParams.set("adult", c.adult);
+}
+
+/** The same choice in a POST body: safe true / false / "only", adult "hide" / "show" / "only". */
+function contentBody(content: Content = readSettings()) {
+  return {
+    safe: content.sensitive === "hide" ? true : content.sensitive === "show" ? false : "only",
+    adult: content.adult,
+  };
 }
 
 async function get<T>(url: string, signal?: AbortSignal): Promise<T> {
@@ -107,11 +126,11 @@ export const searchVideos = (q: string, signal?: AbortSignal) =>
     balance: number;
     free: boolean;
     freeSearchesLeft: number;
-  }>("search", { q }, signal);
+  }>("search", { q, ...contentBody() }, signal);
 
 /** Pulls a fresh ranking from X for everyone. Costs 2 coins. */
 export const refreshRanking = (range: Range) =>
-  post<{ refreshedAt: string | null; balance: number }>("refresh", { range });
+  post<{ refreshedAt: string | null; balance: number }>("refresh", { range, ...contentBody() });
 
 /** Starts Stripe Checkout for a coin pack; returns the page to send the buyer to. */
 export const startCheckout = (pack: string) =>
@@ -170,6 +189,7 @@ export async function fetchForYou(
   const u = new URL(API_BASE);
   u.searchParams.set("action", "foryou");
   u.searchParams.set("limit", String(p.limit ?? 20));
+  withContent(u);
   if (p.exclude?.length) u.searchParams.set("exclude", p.exclude.slice(-300).join(","));
   const res = await fetch(u.toString(), {
     headers: { "X-Twitpic-Device": voterId() },
