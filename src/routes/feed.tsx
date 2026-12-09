@@ -257,6 +257,11 @@ function FeedItem({
     else el.pause();
   };
 
+  // Vertical videos fill the screen (a sliver off the sides) so a swipe shows picture meeting
+  // picture; only wide ones, which would lose too much, sit in the middle on their glow.
+  const { width: w, height: h } = video.video;
+  const fit = (w && h ? w / h : 9 / 16) <= 0.62 ? "object-cover" : "object-contain";
+
   const side = "flex flex-col items-center gap-1 text-[12px] font-semibold";
   const sideBtn = "grid size-12 place-items-center rounded-full bg-white/10 backdrop-blur";
 
@@ -265,6 +270,11 @@ function FeedItem({
       data-index={index}
       className="relative h-dvh w-full snap-start snap-always overflow-hidden"
     >
+      {/* A 3-pixel line between one video and the next, the only gap a swipe shows. */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 z-[5] h-[3px] bg-black"
+      />
       {/* The bars around a wide or short video glow with its own colours instead of staying black,
           so a swipe never passes through an empty screen. Only nearby videos draw it (blur costs). */}
       {near && video.video.poster && (
@@ -280,7 +290,7 @@ function FeedItem({
           ref={ref}
           src={video.video.url}
           poster={video.video.poster ?? undefined}
-          className="feed-fade absolute inset-0 size-full object-contain"
+          className={`feed-fade absolute inset-0 size-full ${fit}`}
           muted={muted}
           loop
           playsInline
@@ -294,7 +304,7 @@ function FeedItem({
           <img
             src={video.video.poster}
             alt=""
-            className="absolute inset-0 size-full object-contain"
+            className={`absolute inset-0 size-full ${fit}`}
             onClick={onToggleChrome}
           />
         )

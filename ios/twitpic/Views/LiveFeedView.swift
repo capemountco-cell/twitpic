@@ -190,20 +190,29 @@ private struct FeedCell: View {
     @State private var tracker: WatchTracker?
     @State private var paused = false
 
+    /// Vertical videos fill the screen (a sliver off the sides) so a swipe shows picture meeting
+    /// picture; only wide ones, which would lose too much, sit in the middle on their glow.
+    private var fills: Bool { video.video.aspectRatio <= 0.62 }
+
     var body: some View {
         ZStack {
             Color.black
             AmbientBackdrop(url: video.video.poster)
             Group {
                 if let looper {
-                    PlayerLayerView(player: looper.player, background: .clear)
+                    PlayerLayerView(player: looper.player, gravity: fills ? .resizeAspectFill : .resizeAspect, background: .clear)
                 } else {
-                    AsyncImage(url: video.video.poster) { $0.resizable().scaledToFit() } placeholder: { Color.clear }
+                    Color.clear.overlay {
+                        AsyncImage(url: video.video.poster) { image in
+                            if fills { image.resizable().scaledToFill() } else { image.resizable().scaledToFit() }
+                        } placeholder: { Color.clear }
+                    }
                 }
             }
-            // As a swipe brings this video in it fades up; leaving, it dims a little.
+            .clipped()
+            // As a swipe brings this video in it fades up a little; leaving, it dims a little.
             .scrollTransition(.interactive, axis: .vertical) { content, phase in
-                content.opacity(1 - min(abs(phase.value), 1) * 0.5)
+                content.opacity(1 - min(abs(phase.value), 1) * 0.25)
             }
             .contentShape(Rectangle())
             .onTapGesture(perform: onTap)
@@ -229,6 +238,10 @@ private struct FeedCell: View {
                     .foregroundStyle(.white.opacity(0.85))
                     .allowsHitTesting(false)
             }
+        }
+        // A 3-point line between one video and the next, the only gap a swipe shows.
+        .overlay(alignment: .top) {
+            Color.black.frame(height: 3).allowsHitTesting(false).accessibilityHidden(true)
         }
         .onChange(of: isNear, initial: true) { _, near in
             if near, looper == nil { looper = LoopingPlayer(url: video.video.url) }
