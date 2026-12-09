@@ -166,6 +166,9 @@ describe("kind of video as taste", () => {
       people: "female",
     });
     expect(f).toContain("c:adult");
+    expect(
+      videoFeatures({ text: "x", author: { handle: "a" }, sensitive: false, suggestive: true }),
+    ).toEqual(expect.arrayContaining(["c:general", "c:suggestive"]));
     expect(f).toContain("p:female");
     expect(videoFeatures({ text: "x", author: { handle: "a" }, sensitive: false })).toContain(
       "c:general",

@@ -44,6 +44,7 @@ import {
   RANGES,
   isVoterId,
   fromRow,
+  SUGGESTIVE_SCORE,
   fxStatusToVideo,
   fxVideo,
   toVideo,
@@ -476,7 +477,8 @@ async function upsertVideos(videos: Video[], sensitive = false): Promise<void> {
     ),
   });
   if (!r.ok) console.error("upsert", r.status, await r.text());
-  else if (sensitive) checkAdultLater(videos.map((v) => v.id));
+  // Every new video gets the 18+ check: many adult teasers aren't marked sensitive by X.
+  else checkAdultLater(videos.map((v) => v.id));
 }
 
 type Fetch = { fetch_key: string; tweet_ids: string[]; fetched_at: string; error: string | null };
@@ -683,12 +685,12 @@ function checkAdultLater(ids: string[]): void {
   else void job;
 }
 
-/** Sensitive videos still waiting for their 18+ check get one, in the background. */
+/** Videos still waiting for their 18+ check get one, in the background. */
 async function checkPendingAdult(): Promise<void> {
   if (!adultReady()) return;
   const r = await db(
-    "twitpic_videos?select=tweet_id&sensitive=eq.true&adult=is.null&order=tweeted_at.desc&limit=" +
-      ADULT_BATCH,
+    // Every video, not only those X marks sensitive: many adult teasers aren't marked.
+    "twitpic_videos?select=tweet_id&adult=is.null&order=tweeted_at.desc&limit=" + ADULT_BATCH,
   );
   if (r.ok) checkAdultLater(((await r.json()) as { tweet_id: string }[]).map((x) => x.tweet_id));
 }
@@ -1653,7 +1655,7 @@ async function events(req: Request): Promise<Response> {
   const feats = new Map<string, string[]>();
   if (ids.length) {
     const r = await db(
-      `twitpic_videos?select=tweet_id,text,author_handle,sensitive,adult,people&tweet_id=in.(${ids.map((i) => `"${i}"`).join(",")})`,
+      `twitpic_videos?select=tweet_id,text,author_handle,sensitive,adult,adult_score,people&tweet_id=in.(${ids.map((i) => `"${i}"`).join(",")})`,
     );
     if (r.ok) {
       for (const row of (await r.json()) as {
@@ -1662,6 +1664,7 @@ async function events(req: Request): Promise<Response> {
         author_handle: string;
         sensitive: boolean | null;
         adult: boolean | null;
+        adult_score: number | null;
         people: People | null;
       }[]) {
         feats.set(
@@ -1671,6 +1674,7 @@ async function events(req: Request): Promise<Response> {
             author: { handle: row.author_handle },
             sensitive: row.sensitive ?? undefined,
             adult: row.adult ?? undefined,
+            suggestive: row.adult === true || (row.adult_score ?? 0) >= SUGGESTIVE_SCORE,
             people: row.people ?? undefined,
           }),
         );

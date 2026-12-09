@@ -28,8 +28,10 @@ export type Video = {
   votes: number;
   /** 64-bit difference hash of the poster, 16 hex digits; finds re-uploads of the same video. */
   posterHash?: string;
-  /** True once the 18+ check found nudity or sexual content (only sensitive videos are checked). */
+  /** True once the 18+ check found nudity or sexual content in the poster. */
   adult?: boolean;
+  /** The poster is at least somewhat sexual (a teaser), 18+ or not: a taste signal. */
+  suggestive?: boolean;
   /** Who the video mainly shows, for the paid Women / Men filter; absent until classified. */
   people?: People;
 };
@@ -1062,6 +1064,8 @@ export type Row = {
   /** Poster dHash ("" when the poster is flat); null until hashed. toRow never writes it. */
   poster_hash?: string | null;
   adult?: boolean | null;
+  /** The poster's "sexual" score from the 18+ check; toRow never writes it. */
+  adult_score?: number | null;
   /** Set by the people classifier; toRow never writes it. */
   people?: string | null;
 };
@@ -1123,11 +1127,15 @@ export function fromRow(r: Row): Video {
     votes: Number(r.vote_count ?? 0),
     ...(r.poster_hash ? { posterHash: r.poster_hash } : {}),
     ...(r.adult != null ? { adult: r.adult } : {}),
+    ...(r.adult === true || (r.adult_score ?? 0) >= SUGGESTIVE_SCORE ? { suggestive: true } : {}),
     ...(r.people === "female" || r.people === "male" || r.people === "mixed" || r.people === "none"
       ? { people: r.people }
       : {}),
   };
 }
+
+/** A poster scoring at least this for "sexual" makes a video suggestive (a teaser), 18+ or not. */
+export const SUGGESTIVE_SCORE = 0.08;
 
 /** Per-install voter id sent by the apps: a random UUID. */
 export function isVoterId(s: unknown): s is string {
@@ -1311,13 +1319,14 @@ export function keywords(text: string, max = 6): string[] {
  */
 export function videoFeatures(
   v: Pick<Video, "text"> & { author: { handle: string } } & Partial<
-      Pick<Video, "sensitive" | "adult" | "people">
+      Pick<Video, "sensitive" | "adult" | "suggestive" | "people">
     >,
 ): string[] {
   const f = [`a:${v.author.handle.toLowerCase()}`];
   if (v.adult === true) f.push("c:adult");
   else if (v.sensitive === true) f.push("c:sensitive");
   else if (v.sensitive === false) f.push("c:general");
+  if (v.suggestive) f.push("c:suggestive");
   if (v.people) f.push(`p:${v.people}`);
   for (const h of hashtags(v.text).slice(0, 6)) f.push(`h:${h}`);
   for (const k of keywords(v.text)) f.push(`k:${k}`);
