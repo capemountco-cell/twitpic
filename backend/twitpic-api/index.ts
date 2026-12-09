@@ -1418,7 +1418,8 @@ async function search(req: Request): Promise<Response> {
   if (safety !== "safe" && unchecked.length) {
     // The unfiltered query also returns posts of accounts X flags as a whole, which arrive unmarked,
     // so every result gets the 18+ check. When the viewer hides 18+ or wants only that, it runs now.
-    if (choice.adult === "show") checkAdultLater(unchecked);
+    // A sensual search ranks and keeps results by that check, so it waits for it too.
+    if (choice.adult === "show" && !sensual) checkAdultLater(unchecked);
     else {
       // Wait for the check only while there is time; what's still unchecked stays out of these
       // modes (allowedBy treats it as unknown) and is checked in the background.
