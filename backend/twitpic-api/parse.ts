@@ -223,7 +223,7 @@ export const DEFAULT_LIMITS: Limits = {
   searchCacheMin: 20,
   paused: false,
   peopleFilterCost: 1000,
-  searchPages: 4,
+  searchPages: 10,
   packs: [
     { id: "small", coins: 50, cents: 99 },
     { id: "large", coins: 300, cents: 499 },

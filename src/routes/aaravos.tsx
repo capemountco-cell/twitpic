@@ -915,7 +915,7 @@ function LimitsForm({
           />
           <NumberField
             label="Search depth"
-            value={form.searchPages ?? 4}
+            value={form.searchPages ?? 10}
             onChange={(n) => set("searchPages", n)}
             suffix="pages"
             help="Pages of X results per search, about 20 posts each. More pages find more videos but use more credits."

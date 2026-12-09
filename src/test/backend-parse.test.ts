@@ -771,8 +771,9 @@ describe("exact search words", () => {
     expect(relevantOnly([vid("random")], "sloppy blowjob")).toHaveLength(0);
     expect(relevantOnly([vid("random")], "🔥")).toHaveLength(1);
   });
-  it("defaults to four pages, admin-editable from 1 to 10", () => {
-    expect(parseLimits({}).searchPages).toBe(4);
+  it("defaults to ten pages, admin-editable from 1 to 10", () => {
+    expect(parseLimits({}).searchPages).toBe(10);
+    expect(parseLimits({ searchPages: 4 }).searchPages).toBe(4);
     expect(parseLimits({ searchPages: 50 }).searchPages).toBe(10);
   });
 });
