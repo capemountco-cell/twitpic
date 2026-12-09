@@ -11,7 +11,7 @@ import { compact } from "@/lib/twitpic/format";
 import { useWatchedHistory } from "@/lib/twitpic/watched";
 import { mergeFeed } from "@/lib/twitpic/merge";
 import { contentKey, readSettings, updateSettings, useSettings } from "@/lib/twitpic/settings";
-import { track, useWatchTracking } from "@/lib/twitpic/taste";
+import { flushEvents, track, useWatchTracking } from "@/lib/twitpic/taste";
 import type { Video } from "@/lib/twitpic/types";
 
 export const Route = createFileRoute("/feed")({
@@ -63,8 +63,11 @@ function Feed() {
     busy.current = true;
     const mine = reset ? ++gen.current : gen.current;
     try {
+      // The viewer's latest likes and skips first, so this page already follows them.
+      await flushEvents();
       const page = await fetchForYou({
-        limit: 10,
+        // Small pages: each one is ranked with what the viewer did on the one before.
+        limit: 6,
         exclude: reset ? [] : listRef.current.map((v) => v.id),
       });
       if (mine !== gen.current) return;
@@ -91,9 +94,9 @@ function Feed() {
   useEffect(() => {
     void load(true);
   }, [load, content]);
-  // Next page when the viewer is five videos from the end.
+  // Next page when the viewer is three videos from the end.
   useEffect(() => {
-    if (list.length && !meta.done && active >= list.length - 5) void load();
+    if (list.length && !meta.done && active >= list.length - 3) void load();
   }, [active, list.length, meta.done, load]);
   // An empty page means the server is fetching more: ask again a little later.
   useEffect(() => {

@@ -5,13 +5,20 @@ import { sendEvents, type TasteEvent } from "./api";
 const queue: TasteEvent[] = [];
 let timer: ReturnType<typeof setTimeout> | null = null;
 
-function flush(keepalive = false) {
+function flush(keepalive = false): Promise<void> {
   if (timer) clearTimeout(timer);
   timer = null;
-  if (!queue.length) return;
-  const batch = queue.splice(0, 50);
-  sendEvents(batch, keepalive).catch(() => {});
-  if (queue.length) flush(keepalive);
+  const sends: Promise<void>[] = [];
+  while (queue.length) sends.push(sendEvents(queue.splice(0, 50), keepalive).catch(() => {}));
+  return Promise.all(sends).then(() => {});
+}
+
+/**
+ * Sends what's queued and waits (at most a second) for it to land, so the next "For you" page is
+ * ranked with the viewer's latest likes and skips. Never throws.
+ */
+export function flushEvents(): Promise<void> {
+  return Promise.race([flush(), new Promise<void>((r) => setTimeout(r, 1000))]);
 }
 
 if (typeof document !== "undefined") {
