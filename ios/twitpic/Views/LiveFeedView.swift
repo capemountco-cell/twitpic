@@ -154,7 +154,8 @@ struct LiveFeedView: View {
                         .font(.system(size: 17))
                         .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
-                        .background(.black.opacity(0.35), in: Circle())
+                        .background(.ultraThinMaterial, in: Circle())
+                        .overlay(Circle().strokeBorder(.white.opacity(0.2)))
                 }
                 .accessibilityLabel(soundOn ? "Mute" : "Unmute")
                 Spacer()
@@ -164,6 +165,14 @@ struct LiveFeedView: View {
             }
         }
         .padding(.horizontal, 16)
+        // A soft shadow behind the header instead of a band, so the video runs to the top edge.
+        .background(alignment: .top) {
+            LinearGradient(colors: [.black.opacity(0.6), .black.opacity(0)], startPoint: .top, endPoint: .bottom)
+                .frame(height: 160)
+                .padding(.top, -60)
+                .ignoresSafeArea(edges: .top)
+                .allowsHitTesting(false)
+        }
     }
 }
 

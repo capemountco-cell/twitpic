@@ -90,7 +90,10 @@ function MobileBar({ dark, hidden = false }: { dark: boolean; hidden?: boolean }
       inert={hidden}
       aria-hidden={hidden || undefined}
       className={`fixed inset-x-0 bottom-0 z-40 space-y-2.5 border-t px-4 pt-3 pb-[max(0px,calc(env(safe-area-inset-bottom)-8px))] transition-opacity duration-200 md:hidden ${
-        dark ? "border-white/10 bg-black/90 text-white" : "bg-background/95 backdrop-blur"
+        // Over the feed the bar has no edge: a shadow fades up from the bottom so the video runs behind it.
+        dark
+          ? "border-transparent bg-gradient-to-t bg-origin-border from-black/85 via-black/55 to-transparent pt-8 text-white"
+          : "bg-background/95 backdrop-blur"
       } ${hidden ? "pointer-events-none opacity-0" : ""}`}
     >
       <form
@@ -100,7 +103,7 @@ function MobileBar({ dark, hidden = false }: { dark: boolean; hidden?: boolean }
           search(text);
         }}
         className={`relative flex h-[50px] items-center gap-3 rounded-full border px-[18px] focus-within:ring-2 focus-within:ring-primary ${
-          dark ? "border-white/15 bg-white/10" : "bg-secondary"
+          dark ? "border-white/20 bg-white/15 backdrop-blur-md" : "bg-secondary"
         }`}
       >
         <SuggestionList

@@ -118,6 +118,11 @@ function Feed() {
   return (
     <AppShell bare hideBar={!showChrome}>
       <div className="relative h-dvh bg-black text-white">
+        {/* A soft shadow behind the header instead of a band, so the video runs to the top edge. */}
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-x-0 top-0 z-10 h-40 bg-gradient-to-b from-black/60 to-transparent transition-opacity duration-200 ${hidden}`}
+        />
         <div
           inert={!showChrome}
           className={`absolute inset-x-3 top-[max(0.5rem,env(safe-area-inset-top))] z-20 grid grid-cols-[1fr_auto_1fr] items-center transition-opacity duration-200 ${hidden}`}
@@ -126,7 +131,7 @@ function Feed() {
             type="button"
             aria-label={muted ? "Unmute" : "Mute"}
             onClick={() => setSound(muted)}
-            className="grid size-11 place-items-center justify-self-start rounded-full bg-black/40"
+            className="grid size-11 place-items-center justify-self-start rounded-full border border-white/20 bg-white/15 backdrop-blur-md"
           >
             {muted ? <VolumeX className="size-5" /> : <Volume2 className="size-5" />}
           </button>

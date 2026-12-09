@@ -134,8 +134,8 @@ struct RootView: View {
                 }
                 .padding(.horizontal, 18)
                 .frame(height: 50)
-                .background(Color(.secondarySystemBackground), in: Capsule())
-                .overlay(Capsule().strokeBorder(fieldFocused ? Theme.accent : Color(.separator)))
+                .background(onFeed ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Color(.secondarySystemBackground)), in: Capsule())
+                .overlay(Capsule().strokeBorder(fieldFocused ? Theme.accent : onFeed ? Color.white.opacity(0.2) : Color(.separator)))
                 .contentShape(Capsule())
                 .onTapGesture { fieldFocused = true }
 
@@ -165,10 +165,28 @@ struct RootView: View {
         .padding(.top, 12)
         // Tucks the tab row a little into the home-indicator area so it sits closer to the edge.
         .padding(.bottom, searching ? 8 : -6)
-        .background(.bar)
-        .overlay(alignment: .top) { Divider() }
-        .environment(\.colorScheme, tab == .live && !searching ? .dark : colorScheme)
+        // Over For you the bar has no panel or edge: a shadow fades up from the bottom so the video
+        // runs behind it, and the field is frosted glass. Elsewhere it stays the usual bar.
+        .background {
+            if onFeed {
+                LinearGradient(
+                    stops: [.init(color: .black.opacity(0), location: 0),
+                            .init(color: .black.opacity(0.55), location: 0.45),
+                            .init(color: .black.opacity(0.85), location: 1)],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .padding(.top, -40)
+                .ignoresSafeArea(edges: .bottom)
+                .allowsHitTesting(false)
+            } else {
+                Rectangle().fill(.bar).ignoresSafeArea(edges: .bottom)
+            }
+        }
+        .overlay(alignment: .top) { if !onFeed { Divider() } }
+        .environment(\.colorScheme, onFeed ? .dark : colorScheme)
     }
+
+    private var onFeed: Bool { tab == .live && !searching }
 
     private func tabButton(_ t: Tab, icon: TabIcon.Kind, label: String) -> some View {
         let on = tab == t
