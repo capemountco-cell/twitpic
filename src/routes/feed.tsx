@@ -95,6 +95,12 @@ function Feed() {
   useEffect(() => {
     if (list.length && !meta.done && active >= list.length - 5) void load();
   }, [active, list.length, meta.done, load]);
+  // An empty page means the server is fetching more: ask again a little later.
+  useEffect(() => {
+    if (!meta.done) return;
+    const t = setTimeout(() => setMeta((m) => ({ ...m, done: false })), 20_000);
+    return () => clearTimeout(t);
+  }, [meta.done]);
 
   useEffect(() => {
     const root = scroller.current;
