@@ -6,12 +6,39 @@ struct SearchRequest: Equatable {
     let text: String
 }
 
+/// How search results are ordered. They arrive most relevant first; the others re-sort on the device
+/// (free, no new search).
+enum SearchSort: String, CaseIterable, Identifiable {
+    case relevant, likes, views, newest
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .relevant: "Relevant"
+        case .likes: "Most liked"
+        case .views: "Most viewed"
+        case .newest: "Newest"
+        }
+    }
+    var heading: String { self == .relevant ? "Most relevant" : label }
+
+    func sorted(_ videos: [Video]) -> [Video] {
+        switch self {
+        case .relevant: videos
+        case .likes: videos.sorted { $0.stats.likes > $1.stats.likes }
+        case .views: videos.sorted { $0.stats.views > $1.stats.views }
+        case .newest: videos.sorted { $0.createdAt > $1.createdAt }
+        }
+    }
+}
+
 /// Search results and suggestions. The search field itself lives in the bottom bar (RootView).
 struct SearchView: View {
     @Binding var query: String
     let request: SearchRequest?
     @State private var submitted = ""
     @State private var results: [Video] = []
+    @State private var sort: SearchSort = .relevant
+    private var shown: [Video] { sort.sorted(results) }
     @State private var isSearching = false
     @State private var error: String?
     @State private var player: PlayerTarget?
@@ -46,7 +73,8 @@ struct SearchView: View {
                     } else {
                         VStack(alignment: .leading, spacing: 12) {
                             resultsHeader
-                            VideoGrid(videos: results) { player = PlayerTarget(videos: results, index: $0) }
+                            sortChips
+                            VideoGrid(videos: shown) { player = PlayerTarget(videos: shown, index: $0) }
                         }
                     }
                 }
@@ -77,7 +105,7 @@ struct SearchView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .accessibilityAddTraits(.isHeader)
-                Text("\(results.count) popular video\(results.count == 1 ? "" : "s")")
+                Text("\(results.count) video\(results.count == 1 ? "" : "s") · \(sort.heading)")
                     .font(.system(size: 14))
                     .foregroundStyle(.secondary)
             }
@@ -93,7 +121,31 @@ struct SearchView: View {
         }
     }
 
-    private var allowance: some View {
+    /// Relevant (the default) / Most liked / Most viewed / Newest.
+    private var sortChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(SearchSort.allCases) { s in
+                    let on = sort == s
+                    Button { sort = s } label: {
+                        Text(s.label)
+                            .font(.system(size: 14, weight: .semibold))
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: 36)
+                            .foregroundStyle(on ? Color(.systemBackground) : .primary)
+                            .background(on ? Color.primary : .clear, in: Capsule())
+                            .overlay(Capsule().strokeBorder(on ? Color.primary : Color(.separator)))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+        }
+        .accessibilityLabel("Sort results")
+    }
+
+        private var allowance: some View {
         HStack(alignment: .top, spacing: 10) {
             CoinIcon(size: 18)
             Group {
@@ -170,6 +222,7 @@ struct SearchView: View {
         guard !q.isEmpty else { return }
         let key = q.lowercased() + "|\(filter.rawValue)"
         Taste.track(.search, q: q)
+        sort = .relevant
         if let hit = cache[key] {
             submitted = q
             remember(q)

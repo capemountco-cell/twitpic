@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { sortSearchResults } from "@/lib/twitpic/types";
 import {
   hashSecret,
   interleave,
@@ -18,6 +19,8 @@ import {
   cleanText,
   fromRow,
   fxStatusToVideo,
+  rankByRelevance,
+  relevanceScore,
   parsePeopleAnswer,
   parsePeopleFilter,
   mergeSuggestions,
@@ -693,5 +696,51 @@ describe("people filter", () => {
   it("prices the unlock in the limits, editable by the admin", () => {
     expect(parseLimits({}).peopleFilterCost).toBe(1000);
     expect(parseLimits({ peopleFilterCost: 2500 }).peopleFilterCost).toBe(2500);
+  });
+});
+
+describe("search relevance", () => {
+  const vid = (text: string, likes = 0, name = "Someone", handle = "someone") => ({
+    text,
+    author: { name, handle },
+    likes,
+  });
+  it("ranks by how well the words match, not by likes", () => {
+    const list = [
+      vid("random clip with lots of likes", 1_000_000),
+      vid("my cat does a backflip", 5),
+      vid("cat video", 10),
+      vid("a backflip", 50_000),
+    ];
+    const ranked = rankByRelevance(list, "cat backflip").map((v) => v.text);
+    expect(ranked[0]).toBe("my cat does a backflip");
+    expect(ranked.at(-1)).toBe("random clip with lots of likes");
+  });
+  it("prefers whole words, then the author, and keeps ties in order", () => {
+    expect(relevanceScore(vid("sexy back"), "sexy")).toBeGreaterThan(
+      relevanceScore(vid("sexyyy"), "sexy"),
+    );
+    expect(relevanceScore(vid("hello", 0, "Sexy Name"), "sexy")).toBeGreaterThan(0);
+    expect(relevanceScore(vid("nothing here"), "sexy")).toBe(0);
+    expect(relevanceScore(vid("see https://t.co/sexy"), "sexy")).toBe(0);
+    const ties = [vid("a"), vid("b")];
+    expect(rankByRelevance(ties, "zzz").map((v) => v.text)).toEqual(["a", "b"]);
+  });
+});
+
+describe("search result sorting", () => {
+  it("re-sorts a copy and keeps relevance order by default", () => {
+    const mk = (id: string, likes: number, views: number, createdAt: string) =>
+      ({ id, stats: { likes, views }, createdAt }) as unknown as Video;
+    const list = [
+      mk("a", 1, 30, "2026-01-01"),
+      mk("b", 9, 10, "2026-03-01"),
+      mk("c", 5, 20, "2026-02-01"),
+    ];
+    expect(sortSearchResults(list, "relevant")).toBe(list);
+    expect(sortSearchResults(list, "likes").map((v) => v.id)).toEqual(["b", "c", "a"]);
+    expect(sortSearchResults(list, "views").map((v) => v.id)).toEqual(["a", "c", "b"]);
+    expect(sortSearchResults(list, "newest").map((v) => v.id)).toEqual(["b", "c", "a"]);
+    expect(list.map((v) => v.id)).toEqual(["a", "b", "c"]);
   });
 });

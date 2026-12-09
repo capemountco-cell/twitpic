@@ -389,4 +389,15 @@ final class TopNoticeTests: XCTestCase {
         let r = try JSON.decoder.decode(UnlockResult.self, from: Data(#"{"balance":200,"unlocks":["people"]}"#.utf8))
         XCTAssertEqual(r.balance, 200)
     }
+
+    func testSearchSort() throws {
+        let page = try JSON.decoder.decode(FeedPage.self, from: Data(Self.feedJSON.utf8))
+        let v = page.videos
+        XCTAssertEqual(SearchSort.relevant.sorted(v).map(\.id), v.map(\.id), "relevant keeps the server's order")
+        let liked = SearchSort.likes.sorted(v)
+        XCTAssertEqual(liked.map(\.stats.likes), liked.map(\.stats.likes).sorted(by: >))
+        let newest = SearchSort.newest.sorted(v)
+        XCTAssertEqual(newest.map(\.createdAt), newest.map(\.createdAt).sorted(by: >))
+        XCTAssertEqual(SearchSort.relevant.heading, "Most relevant")
+    }
 }
