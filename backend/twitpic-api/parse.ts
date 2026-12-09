@@ -531,12 +531,14 @@ export function searchQuery(
   q: string,
   feed: FeedConfig = DEFAULT_FEED,
   safety: Safety = "safe",
+  /** Longer for the widened queries built here (sensualQueries), never for what a user typed. */
+  maxLen = 100,
 ): string | null {
   const cleaned = q
     .replace(/\p{Cc}/gu, " ")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, 100);
+    .slice(0, maxLen);
   if (!cleaned) return null;
   return `${cleaned} filter:videos -filter:replies -filter:retweets${safetyFilter(safety)}${exclusions(feed)}`;
 }
@@ -1764,4 +1766,155 @@ export function mergeSuggestions(typed: string, ours: string[], google: string[]
     if (out.length >= max) break;
   }
   return out;
+}
+
+// ---- sensual search intent ----
+//
+// X matches the literal words of a search, but adult posts are mostly tagged with slang, hashtags and
+// joined words ("#sloppyhead", "bj", "toppy"). For a search with sensual intent, and only when the
+// viewer has 18+ on, the search is widened with those forms and adult videos are ranked first.
+// Terms come from what people search most (Pornhub's 2024 and 2025 Year in Review: hentai, milf,
+// pinay, pov, facesitting, femboy, anal, lesbian, threesome …) and the slang X posts use.
+
+/**
+ * Words that make a search sensual, each with the forms X posts use for it. A word with no list
+ * stands for itself. Nothing that suggests a minor is here, and see MINOR_TERMS.
+ */
+const SENSUAL: Record<string, string[]> = {
+  blowjob: ["blowjob", "bj", "head", "toppy", "deepthroat", "sucking"],
+  blowjobs: ["blowjob", "bj", "head", "toppy", "deepthroat"],
+  bj: ["bj", "blowjob", "head", "toppy"],
+  toppy: ["toppy", "head", "blowjob", "bj"],
+  deepthroat: ["deepthroat", "blowjob", "throat"],
+  sloppy: ["sloppy", "messy", "wet"],
+  milf: ["milf", "mature", "cougar"],
+  milfs: ["milf", "mature", "cougar"],
+  cougar: ["cougar", "milf", "mature"],
+  pawg: ["pawg", "booty", "phat"],
+  booty: ["booty", "ass", "pawg", "phat"],
+  ass: ["ass", "booty", "pawg"],
+  twerk: ["twerk", "twerking", "booty"],
+  twerking: ["twerking", "twerk", "booty"],
+  tits: ["tits", "boobs", "titties", "busty"],
+  boobs: ["boobs", "tits", "titties", "busty"],
+  busty: ["busty", "boobs", "tits"],
+  nude: ["nude", "nudes", "naked"],
+  nudes: ["nudes", "nude", "naked"],
+  naked: ["naked", "nude", "nudes"],
+  nsfw: ["nsfw", "18+"],
+  porn: ["porn", "xxx", "nsfw"],
+  xxx: ["xxx", "porn", "nsfw"],
+  onlyfans: ["onlyfans", "of", "fansly"],
+  fansly: ["fansly", "onlyfans"],
+  sex: ["sex", "fucking", "fuck"],
+  fucking: ["fucking", "sex", "fuck"],
+  creampie: ["creampie"],
+  anal: ["anal"],
+  lesbian: ["lesbian", "lesbians", "girlongirl"],
+  threesome: ["threesome", "3some"],
+  facesitting: ["facesitting", "facesit"],
+  pov: ["pov"],
+  hentai: ["hentai", "rule34"],
+  femboy: ["femboy", "femboys"],
+  squirt: ["squirt", "squirting"],
+  squirting: ["squirting", "squirt"],
+  orgasm: ["orgasm", "cumming"],
+  cum: ["cum", "cumming", "cumshot"],
+  cumshot: ["cumshot", "cum", "facial"],
+  pussy: ["pussy", "wet"],
+  dick: ["dick", "cock", "bbc"],
+  cock: ["cock", "dick", "bbc"],
+  bbc: ["bbc", "cock"],
+  dildo: ["dildo", "toy"],
+  masturbation: ["masturbation", "masturbating", "solo"],
+  horny: ["horny", "nsfw"],
+  thot: ["thot", "baddie"],
+  stripper: ["stripper", "striptease", "strip"],
+  striptease: ["striptease", "stripper", "strip"],
+  lingerie: ["lingerie", "lace"],
+  sensual: ["sensual", "sexy"],
+  sexy: ["sexy", "hot"],
+  bikini: ["bikini"],
+  thick: ["thick", "curvy", "booty"],
+  ebony: ["ebony"],
+  latina: ["latina"],
+  pinay: ["pinay"],
+  stepmom: ["stepmom", "milf"],
+  stepsis: ["stepsis", "stepsister"],
+  gangbang: ["gangbang"],
+  bdsm: ["bdsm", "kink"],
+  feet: ["feet", "footfetish"],
+};
+
+/** Words that must never get the widening or the adult-first ranking. */
+const MINOR_TERMS =
+  /\b(teen|teens|teenage|young|younger|kid|kids|child|children|minor|minors|underage|schoolgirl|schoolgirls|school|loli|lolita|preteen|jailbait|barely ?legal|1[0-7] ?(yo|y\/o|year))\b/i;
+
+/** Lower-case words of a search, without punctuation (hashtags lose their "#"). */
+function sensualWords(q: string): string[] {
+  return q
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}+ ]+/gu, " ")
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 6);
+}
+
+/** True when a search asks for sensual content (and suggests no minor). */
+export function sensualIntent(q: string): boolean {
+  if (MINOR_TERMS.test(q)) return false;
+  const words = sensualWords(q);
+  const joined = words.join("");
+  return words.some((w) => w in SENSUAL) || joined === "sloppytoppy";
+}
+
+/**
+ * The widened X queries for a sensual search (each still needs searchQuery's filters): one where
+ * every word may appear in any of its forms, and one for the whole search as a joined hashtag or
+ * word ("#sloppyblowjob"). Empty when the search has no sensual intent.
+ */
+export function sensualQueries(q: string): string[] {
+  if (!sensualIntent(q)) return [];
+  const words = sensualWords(q);
+  const out: string[] = [];
+  const groups = words.map((w) => {
+    const forms = [...new Set([w, ...(SENSUAL[w] ?? [])])].slice(0, 6);
+    return forms.length > 1 ? `(${forms.join(" OR ")})` : forms[0]!;
+  });
+  if (groups.some((g) => g.startsWith("("))) out.push(groups.join(" "));
+  if (words.length > 1) {
+    const j = words.join("");
+    out.push(`(#${j} OR ${j})`);
+  }
+  return out;
+}
+
+/** Every form of every word of a sensual search, for telling which results match it. */
+export function sensualTerms(q: string): string[] {
+  if (!sensualIntent(q)) return [];
+  const words = sensualWords(q);
+  return [...new Set([...words, words.join(""), ...words.flatMap((w) => SENSUAL[w] ?? [])])];
+}
+
+/**
+ * Orders results of a sensual search for a viewer with 18+ on: 18+ videos first, then sensitive or
+ * suggestive ones, then the rest, each group keeping the order it came in (its relevance order).
+ */
+export function sensualFirst<T extends Pick<Video, "adult" | "sensitive" | "suggestive">>(
+  videos: T[],
+): T[] {
+  const tier = (v: T) => (v.adult === true ? 0 : v.sensitive || v.suggestive ? 1 : 2);
+  return videos
+    .map((v, i) => ({ v, i, t: tier(v) }))
+    .sort((a, b) => a.t - b.t || a.i - b.i)
+    .map((x) => x.v);
+}
+
+/** A result of a sensual search matches when its text holds any form of any of the search's words. */
+export function matchesSensual(v: { text: string; author: { handle: string } }, terms: string[]) {
+  const text = ` ${v.text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}+ ]+/gu, " ")
+    .replace(/\s+/g, " ")} ${v.author.handle.toLowerCase()} `;
+  return terms.some((t) => (t.length <= 3 ? text.includes(` ${t} `) : text.includes(t)));
 }
