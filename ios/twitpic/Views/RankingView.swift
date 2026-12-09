@@ -67,8 +67,9 @@ struct RankingView: View {
     @State private var showSettings = false
     @AppStorage(Settings.sensitiveKey) private var sensitiveLevel = ContentLevel.hide.rawValue
     @AppStorage(Settings.adultKey) private var adultLevel = ContentLevel.hide.rawValue
+    @AppStorage(Settings.peopleKey) private var peopleLevel = PeopleFilter.all.rawValue
     @AppStorage(Settings.tallOnlyKey) private var tallOnly = false
-    private var filter: ContentFilter { Settings.contentFilter(sensitive: sensitiveLevel, adult: adultLevel) }
+    private var filter: ContentFilter { Settings.contentFilter(sensitive: sensitiveLevel, adult: adultLevel, people: peopleLevel) }
 
     var body: some View {
         NavigationStack {

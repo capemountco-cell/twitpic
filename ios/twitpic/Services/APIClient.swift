@@ -90,6 +90,11 @@ struct APIClient: Sendable {
         try await post("refresh", ["range": range.rawValue, "safe": filter.searchValue, "adult": filter.adult.rawValue])
     }
 
+    /// Buys a one-time feature ("people": the Women / Men filter) with coins. Buying it again is free.
+    func unlock(_ feature: String) async throws -> UnlockResult {
+        try await post("unlock", ["feature": feature])
+    }
+
     /// Starts a Stripe Checkout for a coin pack; the page returns to twitpic://coins.
     func checkout(pack: String) async throws -> CheckoutStart {
         try await post("checkout", ["pack": pack, "platform": "ios"])

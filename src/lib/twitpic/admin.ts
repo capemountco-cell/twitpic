@@ -13,6 +13,8 @@ export type Limits = {
   freeSearchesPerDay: number;
   searchCost: number;
   refreshCost: number;
+  /** One-time price of the Women / Men filter. Older servers leave it out. */
+  peopleFilterCost?: number;
   refreshCooldownMin: number;
   searchCacheMin: number;
   paused: boolean;

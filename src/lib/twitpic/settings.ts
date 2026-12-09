@@ -16,7 +16,18 @@ export type Settings = {
   adult: ContentLevel;
   /** The first-visit age question: not answered yet, 18 or older, or under 18. */
   age: AgeAnswer;
+  /** Paid filter (one-time coin unlock): everyone, or only videos mainly showing women or men. */
+  people: PeopleFilter;
 };
+
+export type PeopleFilter = "all" | "female" | "male";
+export const PEOPLE_FILTERS: { value: PeopleFilter; label: string }[] = [
+  { value: "all", label: "Everyone" },
+  { value: "female", label: "Women" },
+  { value: "male", label: "Men" },
+];
+/** What a content choice includes: the sensitive / 18+ levels and, once unlocked, the people filter. */
+export type ContentChoice = Pick<Settings, "sensitive" | "adult"> & { people?: PeopleFilter };
 
 export type ContentLevel = "hide" | "show" | "only";
 export type AgeAnswer = "unasked" | "adult" | "minor";
@@ -30,6 +41,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sensitive: "hide",
   adult: "hide",
   age: "unasked",
+  people: "all",
 };
 const KEY = "twitpic.settings.v1";
 
@@ -49,6 +61,7 @@ export function parseSettings(raw: string | null): Settings {
       sensitive: level(v.sensitive),
       adult: level(v.adult),
       age: v.age === "adult" || v.age === "minor" ? v.age : "unasked",
+      people: v.people === "female" || v.people === "male" ? v.people : "all",
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -79,18 +92,21 @@ export function chooseContent(
 }
 
 /** The content choice as API parameters (the same ones the iOS app sends). */
-export function contentParams(s: Pick<Settings, "sensitive" | "adult">): {
+export function contentParams(s: ContentChoice): {
   safe?: "0" | "only";
   adult?: "show" | "only";
+  people?: "female" | "male";
 } {
   return {
     ...(s.sensitive === "show" ? { safe: "0" } : s.sensitive === "only" ? { safe: "only" } : {}),
     ...(s.adult === "hide" ? {} : { adult: s.adult }),
-  } as { safe?: "0" | "only"; adult?: "show" | "only" };
+    ...(s.people && s.people !== "all" ? { people: s.people } : {}),
+  } as { safe?: "0" | "only"; adult?: "show" | "only"; people?: "female" | "male" };
 }
 
 /** A short key for caches that differ by content choice ("hide-hide" for safe videos only). */
-export const contentKey = (s: Pick<Settings, "sensitive" | "adult">) => `${s.sensitive}-${s.adult}`;
+export const contentKey = (s: ContentChoice) =>
+  `${s.sensitive}-${s.adult}${s.people && s.people !== "all" ? `-${s.people}` : ""}`;
 
 /** The note under the Content settings, saying what the current choice shows. */
 export function contentFooter(s: Pick<Settings, "sensitive" | "adult">): string {

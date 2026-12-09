@@ -364,4 +364,29 @@ final class TopNoticeTests: XCTestCase {
         notice.hide()
         XCTAssertNil(notice.text)
     }
+
+    func testPeopleFilter() throws {
+        XCTAssertEqual(Settings.contentFilter(sensitive: "", adult: "", people: "female").people, .female)
+        XCTAssertEqual(Settings.contentFilter(sensitive: "", adult: "", people: "bogus"), .safe)
+        let women = APIClient().feedURL(range: .live, sort: .trending, filter: ContentFilter(people: .female))
+        XCTAssertTrue(women.absoluteString.contains("people=female"))
+        XCTAssertFalse(APIClient().feedURL(range: .live, sort: .trending).absoluteString.contains("people="))
+        XCTAssertEqual(ContentFilter(people: .male).rawValue, "hide-hide-male")
+        XCTAssertEqual(ContentFilter.safe.rawValue, "hide-hide")
+
+        let json = """
+        {"balance":1200,"costs":{"search":1,"refresh":2,"people":1000},"packs":[],"refreshCooldownMin":5,
+         "payments":true,"unlocks":["people"]}
+        """
+        let w = try JSON.decoder.decode(Wallet.self, from: Data(json.utf8))
+        XCTAssertEqual(w.costs.people, 1000)
+        XCTAssertEqual(w.unlocks, ["people"])
+        let old = try JSON.decoder.decode(Wallet.self, from: Data("""
+        {"balance":0,"costs":{"search":1,"refresh":2},"packs":[],"refreshCooldownMin":5,"payments":true}
+        """.utf8))
+        XCTAssertNil(old.costs.people)
+        XCTAssertNil(old.unlocks)
+        let r = try JSON.decoder.decode(UnlockResult.self, from: Data(#"{"balance":200,"unlocks":["people"]}"#.utf8))
+        XCTAssertEqual(r.balance, 200)
+    }
 }

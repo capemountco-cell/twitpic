@@ -63,7 +63,8 @@ struct LiveFeedView: View {
     private var muted: Binding<Bool> { Binding(get: { !soundOn }, set: { soundOn = !$0 }) }
     @AppStorage(Settings.sensitiveKey) private var sensitiveLevel = ContentLevel.hide.rawValue
     @AppStorage(Settings.adultKey) private var adultLevel = ContentLevel.hide.rawValue
-    private var filter: ContentFilter { Settings.contentFilter(sensitive: sensitiveLevel, adult: adultLevel) }
+    @AppStorage(Settings.peopleKey) private var peopleLevel = PeopleFilter.all.rawValue
+    private var filter: ContentFilter { Settings.contentFilter(sensitive: sensitiveLevel, adult: adultLevel, people: peopleLevel) }
     @Environment(\.modelContext) private var context
 
     var body: some View {

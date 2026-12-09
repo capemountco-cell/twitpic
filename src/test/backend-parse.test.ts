@@ -18,6 +18,8 @@ import {
   cleanText,
   fromRow,
   fxStatusToVideo,
+  parsePeopleAnswer,
+  parsePeopleFilter,
   mergeSuggestions,
   parseGoogleSuggest,
   searchesFromKeys,
@@ -671,5 +673,25 @@ describe("search autocomplete", () => {
     ]);
     expect(suggestInput("  hello   world ")).toBe("hello world");
     expect(suggestInput("   ")).toBeNull();
+  });
+});
+
+describe("people filter", () => {
+  it("reads the classifier's answer", () => {
+    expect(parsePeopleAnswer('{"people":"female"}')).toBe("female");
+    expect(parsePeopleAnswer('{"people":"Male"}')).toBe("male");
+    expect(parsePeopleAnswer("mixed")).toBe("mixed");
+    expect(parsePeopleAnswer('{"people":"cat"}')).toBeNull();
+    expect(parsePeopleAnswer(undefined)).toBeNull();
+  });
+  it("accepts only women or men as a filter", () => {
+    expect(parsePeopleFilter("female")).toBe("female");
+    expect(parsePeopleFilter("male")).toBe("male");
+    expect(parsePeopleFilter("mixed")).toBe("all");
+    expect(parsePeopleFilter(null)).toBe("all");
+  });
+  it("prices the unlock in the limits, editable by the admin", () => {
+    expect(parseLimits({}).peopleFilterCost).toBe(1000);
+    expect(parseLimits({ peopleFilterCost: 2500 }).peopleFilterCost).toBe(2500);
   });
 });

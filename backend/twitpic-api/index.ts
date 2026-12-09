@@ -20,6 +20,8 @@
 //   POST ?action=events    {"events": [{"kind", "id"?, "value"?, "q"?}]}  (engagement → taste profile)
 //   GET  ?action=foryou&limit=30&safe=…&adult=…&exclude=<ids>  (personalized ranking of stored videos)
 //   POST ?action=taste_reset                             (forgets this device's events and taste)
+//   POST ?action=unlock    {"feature": "people"}  (one-time coins) → {"balance", "unlocks"}
+//   feed / foryou take people=female|male once this device has unlocked "people".
 //   Admin center: one account, password + PIN; the first visitor creates it.
 //   POST ?action=admin_status → {"exists"} · admin_setup / admin_login {"password","pin"} → {"token"}
 //   With header X-Admin-Token: admin_stats {"days"} · admin_limits {"limits"} · admin_refresh {"range"}
@@ -63,6 +65,9 @@ import {
   tinyPoster,
   interleave,
   toRow,
+  parsePeopleAnswer,
+  parsePeopleFilter,
+  type PeopleFilter,
   mergeSuggestions,
   parseGoogleSuggest,
   searchesFromKeys,
@@ -649,14 +654,154 @@ async function isAdult(row: AdultRow, textOnly = false): Promise<AdultVerdict | 
   }
 }
 
+// ---------- who a video shows (paid Women / Men filter) ----------
+
+const PEOPLE_URL = "https://api.openai.com/v1/chat/completions";
+const PEOPLE_MODEL = "gpt-4o-mini";
+/** How many unclassified videos one request classifies in the background. */
+const PEOPLE_BATCH = 24;
+const classifyingPeople = new Set<string>();
+let peoplePausedUntil = 0;
+const peopleReady = () => !!adultKey() && Date.now() >= peoplePausedUntil;
+
+/** Classifies a batch of not-yet-classified videos after the response is sent. */
+async function classifyPendingPeople(): Promise<void> {
+  if (!peopleReady() || classifyingPeople.size >= PEOPLE_BATCH) return;
+  const r = await db(
+    "twitpic_videos?select=tweet_id,poster_url&people=is.null&hidden=is.false&poster_url=not.is.null" +
+      `&order=tweeted_at.desc&limit=${PEOPLE_BATCH}`,
+  );
+  if (!r.ok) return;
+  const rows = ((await r.json()) as { tweet_id: string; poster_url: string }[]).filter(
+    (x) => !classifyingPeople.has(x.tweet_id),
+  );
+  if (!rows.length) return;
+  for (const x of rows) classifyingPeople.add(x.tweet_id);
+  const job = (async () => {
+    let next = 0;
+    const worker = async () => {
+      while (next < rows.length && peopleReady()) {
+        const row = rows[next++]!;
+        const people = await whoIsShown(row.poster_url);
+        if (!people) continue;
+        await db(`twitpic_videos?tweet_id=eq.${row.tweet_id}`, {
+          method: "PATCH",
+          headers: { Prefer: "return=minimal" },
+          body: JSON.stringify({ people }),
+        });
+      }
+    };
+    await Promise.all(Array.from({ length: 6 }, worker));
+  })()
+    .catch((e) => console.error("people", String(e)))
+    .finally(() => rows.forEach((x) => classifyingPeople.delete(x.tweet_id)));
+  const rt = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime;
+  if (rt) rt.waitUntil(job);
+  else void job;
+}
+
+/** Asks a small vision model who the poster mainly shows. Null if it couldn't answer. */
+async function whoIsShown(poster: string): Promise<string | null> {
+  const img = sizedPoster(poster, "small");
+  if (!img) return "none";
+  try {
+    const res = await fetch(PEOPLE_URL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${adultKey()}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: PEOPLE_MODEL,
+        max_tokens: 20,
+        temperature: 0,
+        response_format: { type: "json_object" },
+        messages: [
+          {
+            role: "system",
+            content:
+              'You sort video thumbnails for a viewer\'s content filter. Answer JSON {"people": X}. ' +
+              'X is "female" if the people shown are women or girls, "male" if men or boys, ' +
+              '"mixed" if both clearly appear, "none" if no person is clearly visible.',
+          },
+          {
+            role: "user",
+            content: [{ type: "image_url", image_url: { url: img, detail: "low" } }],
+          },
+        ],
+      }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 429) {
+      peoplePausedUntil = Date.now() + (res.status === 429 ? 60_000 : 15 * 60_000);
+      throw new Error(`people ${res.status}: ${(await res.text()).slice(0, 160)}`);
+    }
+    // A poster OpenAI can't download: nobody to see.
+    if (res.status === 400) return "none";
+    if (!res.ok) throw new Error(`people ${res.status}: ${(await res.text()).slice(0, 160)}`);
+    const out = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+    return parsePeopleAnswer(out.choices?.[0]?.message?.content);
+  } catch (e) {
+    console.error("people", String(e));
+    return null;
+  }
+}
+
+/** Features this device has bought with coins, e.g. ["people"]. */
+async function unlocksOf(device: string): Promise<string[]> {
+  const r = await db(`twitpic_unlocks?device_id=eq.${device}&select=feature`);
+  return r.ok ? ((await r.json()) as { feature: string }[]).map((x) => x.feature) : [];
+}
+
+/** The Women / Men filter a request asked for, if its device has unlocked it; else "all". */
+async function peopleFilterFor(req: Request, p: URLSearchParams): Promise<PeopleFilter> {
+  const want = parsePeopleFilter(p.get("people"));
+  if (want === "all") return "all";
+  const device = deviceOf(req);
+  if (!device) return "all";
+  if ((await getLimits()).peopleFilterCost === 0) return want;
+  return (await unlocksOf(device)).includes("people") ? want : "all";
+}
+
+const UNLOCKABLE = new Set(["people"]);
+
+/** Buys a one-time feature with coins (only once per device, even if tapped twice at once). */
+async function unlock(req: Request): Promise<Response> {
+  const device = deviceOf(req);
+  if (!device) return noDevice();
+  const feature = String((await readBody(req))["feature"] ?? "");
+  if (!UNLOCKABLE.has(feature)) return json({ error: "Unknown feature" }, 400);
+  const cost = (await getLimits()).peopleFilterCost;
+  // Claim the unlock first: a second request at the same moment finds the row and pays nothing.
+  const claimed = await db("twitpic_unlocks?on_conflict=device_id,feature", {
+    method: "POST",
+    headers: { Prefer: "resolution=ignore-duplicates,return=representation" },
+    body: JSON.stringify({ device_id: device, feature, coins: cost }),
+  });
+  if (!claimed.ok) return json({ error: "Couldn't unlock right now. Try again." }, 500);
+  const fresh = ((await claimed.json()) as unknown[]).length > 0;
+  if (fresh && cost > 0) {
+    const balance = await spend(device, cost, `unlock: ${feature}`);
+    if (balance === null) {
+      await db(`twitpic_unlocks?device_id=eq.${device}&feature=eq.${feature}`, {
+        method: "DELETE",
+      });
+      return notEnough(await balanceOf(device), cost);
+    }
+  }
+  return json({ balance: await balanceOf(device), unlocks: await unlocksOf(device) });
+}
+
 // ---------- handlers ----------
 
-async function feed(p: URLSearchParams): Promise<Response> {
+async function feed(req: Request, p: URLSearchParams): Promise<Response> {
   const range = parseRange(p.get("range"));
   const sort = parseSort(p.get("sort"));
   const limit = Math.min(Math.max(Number(p.get("limit")) || 30, 1), 60);
   const offset = Math.min(Math.max(Number(p.get("offset")) || 0, 0), 1200);
   const plan = contentPlan(parseSafety(p.get("safe")), parseAdult(p.get("adult")));
+  const people = await peopleFilterFor(req, p);
+  const where = [plan.where, people === "all" ? "" : `people=eq.${people}`]
+    .filter(Boolean)
+    .join("&");
+  void classifyPendingPeople();
   const lim = await getLimits();
   const cfg = { ...RANGES[range], ...lim.ranges[range] };
   // "safe" uses the safe pull, "only" the sensitive pull, "all" both. Each pull only runs (and costs
@@ -674,7 +819,7 @@ async function feed(p: URLSearchParams): Promise<Response> {
     ids.length
       ? `tweet_id=in.(${ids.map((i) => `"${i}"`).join(",")})`
       : `tweeted_at=gte.${encodeURIComponent(since)}`,
-    plan.where,
+    where,
   ]
     .filter(Boolean)
     .join("&");
@@ -699,7 +844,7 @@ async function feed(p: URLSearchParams): Promise<Response> {
         [
           "select=*",
           `tweeted_at=gte.${encodeURIComponent(week)}`,
-          plan.where,
+          where,
           `order=${order}`,
           "limit=600",
         ]
@@ -726,7 +871,8 @@ async function feed(p: URLSearchParams): Promise<Response> {
       error: failed && !page.length ? "The live video source is unavailable right now." : null,
     },
     200,
-    30,
+    // A filtered page depends on the device's unlock, so shared caches must not keep it.
+    people === "all" ? 30 : 0,
   );
 }
 
@@ -832,7 +978,8 @@ async function wallet(req: Request): Promise<Response> {
   return json({
     balance: await balanceOf(device),
     freeSearchesLeft: await freeSearchesLeft(),
-    costs: { search: lim.searchCost, refresh: lim.refreshCost },
+    costs: { search: lim.searchCost, refresh: lim.refreshCost, people: lim.peopleFilterCost },
+    unlocks: await unlocksOf(device),
     packs: lim.packs,
     refreshCooldownMin: lim.refreshCooldownMin,
     payments: !!STRIPE_KEY,
@@ -1304,6 +1451,8 @@ async function forYou(req: Request, p: URLSearchParams): Promise<Response> {
   if (!device) return noDevice();
   const limit = Math.min(Math.max(Number(p.get("limit")) || 30, 1), 60);
   const plan = contentPlan(parseSafety(p.get("safe")), parseAdult(p.get("adult")));
+  const people = await peopleFilterFor(req, p);
+  void classifyPendingPeople();
   const exclude = new Set(
     (p.get("exclude") ?? "")
       .split(",")
@@ -1317,7 +1466,11 @@ async function forYou(req: Request, p: URLSearchParams): Promise<Response> {
   if (plan.pull !== "safe") await checkPendingAdult();
   const states = await Promise.all(pulls.map((s) => ensureFresh("live", s, cfg.refreshMin)));
   const since = new Date(Date.now() - FORYOU_DAYS * 86400_000).toISOString();
-  const filter = [`tweeted_at=gte.${encodeURIComponent(since)}`, plan.where]
+  const filter = [
+    `tweeted_at=gte.${encodeURIComponent(since)}`,
+    plan.where,
+    people === "all" ? "" : `people=eq.${people}`,
+  ]
     .filter(Boolean)
     .join("&");
   const [rows, taste, seen] = await Promise.all([
@@ -1663,6 +1816,8 @@ Deno.serve(async (req) => {
           return await search(req);
         case "refresh":
           return await paidRefresh(req);
+        case "unlock":
+          return await unlock(req);
         case "checkout":
           return await checkout(req);
         case "claim":
@@ -1696,7 +1851,7 @@ Deno.serve(async (req) => {
   try {
     switch (action) {
       case "feed":
-        return await feed(p);
+        return await feed(req, p);
       case "wallet":
         return await wallet(req);
       case "foryou":
