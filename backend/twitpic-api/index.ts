@@ -1060,7 +1060,7 @@ async function classifyPendingPeople(): Promise<void> {
 }
 
 /**
- * Tags a slice of the videos still without a look, there and then (the maintenance backfill). It
+ * Tags a slice (up to 500) of the videos still without a look, there and then (the maintenance backfill). It
  * runs only for a caller that sends the token stored in the twitpic_fetches row "backfill:token",
  * which only someone with database access can set; with none set, it refuses everyone.
  */
@@ -1070,29 +1070,33 @@ async function lookBackfill(req: Request, p: URLSearchParams): Promise<Response>
     return json({ error: "Not allowed" }, 403);
   }
   const offset = Math.min(Math.max(Number(p.get("offset")) || 0, 0), 100_000);
+  const limit = Math.min(Math.max(Number(p.get("limit")) || 50, 1), 500);
   const r = await db(
     "twitpic_videos?select=tweet_id,poster_url&visual_tags=is.null&hidden=is.false&poster_url=not.is.null" +
-      `&order=tweeted_at.desc&limit=50&offset=${offset}`,
+      `&order=tweeted_at.desc&limit=${limit}&offset=${offset}`,
   );
   if (!r.ok) return json({ error: "db" }, 500);
   const rows = (await r.json()) as { tweet_id: string; poster_url: string }[];
   let next = 0;
   let tagged = 0;
-  const worker = async () => {
-    while (next < rows.length && peopleReady()) {
-      const row = rows[next++]!;
-      const look = await lookOf(row.poster_url);
-      if (!look) continue;
-      await db(`twitpic_videos?tweet_id=eq.${row.tweet_id}`, {
-        method: "PATCH",
-        headers: { Prefer: "return=minimal" },
-        body: JSON.stringify({ people: look.people, visual_tags: look.tags }),
-      });
-      tagged++;
-    }
+  const step = async () => {
+    const row = rows[next++]!;
+    const look = await lookOf(row.poster_url);
+    if (!look) return;
+    await db(`twitpic_videos?tweet_id=eq.${row.tweet_id}`, {
+      method: "PATCH",
+      headers: { Prefer: "return=minimal" },
+      body: JSON.stringify({ people: look.people, visual_tags: look.tags }),
+    });
+    tagged++;
   };
-  await Promise.all(Array.from({ length: 10 }, worker));
-  return json({ rows: rows.length, tagged });
+  // Stops short of the server's time limit; what's left is there for the next call.
+  const stopAt = Date.now() + 50_000;
+  const timed = async () => {
+    while (next < rows.length && peopleReady() && Date.now() < stopAt) await step();
+  };
+  await Promise.all(Array.from({ length: 12 }, timed));
+  return json({ rows: rows.length, tagged, paused: !peopleReady() });
 }
 
 /**
