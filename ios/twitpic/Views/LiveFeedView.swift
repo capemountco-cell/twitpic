@@ -56,6 +56,9 @@ final class LiveFeedModel {
 
 struct LiveFeedView: View {
     let isActive: Bool
+    /// Off: only the video shows. A tap on the video turns the logo, buttons, caption and bars on or off.
+    @Binding var chrome: Bool
+    @Environment(\.bottomBarHeight) private var barHeight
     @State private var model = LiveFeedModel()
     @State private var current: String?
     /// The "Sound on when opening a video" setting: off until the viewer taps for sound, which is remembered.
@@ -90,6 +93,9 @@ struct LiveFeedView: View {
                 feed
             }
             topBar
+                .opacity(chrome ? 1 : 0)
+                .allowsHitTesting(chrome)
+                .accessibilityHidden(!chrome)
         }
         .preferredColorScheme(.dark)
         .toolbarBackground(.black, for: .tabBar)
@@ -105,6 +111,10 @@ struct LiveFeedView: View {
             Task { await model.loadMoreIfNeeded(current: id, filter: filter) }
         }
         .onChange(of: model.generation) { _, _ in current = model.videos.first?.id }
+        // Loading, an error or an empty feed keep the bars, so the viewer can always get elsewhere.
+        // Once videos arrive, only the video shows.
+        .onChange(of: model.videos.isEmpty, initial: true) { _, empty in chrome = empty }
+        .onChange(of: model.error != nil) { _, failed in if failed { chrome = true } }
     }
 
     private var feed: some View {
@@ -114,7 +124,10 @@ struct LiveFeedView: View {
                     ForEach(Array(model.videos.enumerated()), id: \.element.id) { i, video in
                         let active = isActive && video.id == (current ?? model.videos.first?.id)
                         let currentIndex = model.videos.firstIndex { $0.id == (current ?? model.videos.first?.id) } ?? 0
-                        FeedCell(video: video, isActive: active, isNear: abs(i - currentIndex) <= 1, muted: muted)
+                        FeedCell(video: video, isActive: active, isNear: abs(i - currentIndex) <= 1, muted: muted,
+                                 chrome: chrome, bottomInset: barHeight) {
+                            withAnimation(.easeInOut(duration: 0.2)) { chrome.toggle() }
+                        }
                             .containerRelativeFrame([.horizontal, .vertical])
                             .id(video.id)
                     }
@@ -124,7 +137,8 @@ struct LiveFeedView: View {
             .scrollTargetBehavior(.paging)
             .scrollPosition(id: $current)
             .scrollIndicators(.hidden)
-            .ignoresSafeArea(edges: .top)
+            // Full screen, under the hidden bars, so nothing moves when they come and go.
+            .ignoresSafeArea()
             .onChange(of: model.generation) { _, _ in
                 if let first = model.videos.first?.id { proxy.scrollTo(first, anchor: .top) }
             }
@@ -159,6 +173,10 @@ private struct FeedCell: View {
     let isActive: Bool
     let isNear: Bool
     @Binding var muted: Bool
+    let chrome: Bool
+    /// Room for the search field and tabs while they show.
+    let bottomInset: CGFloat
+    let onTap: () -> Void
     @State private var looper: LoopingPlayer?
     @State private var tracker: WatchTracker?
     @State private var paused = false
@@ -166,23 +184,37 @@ private struct FeedCell: View {
     var body: some View {
         ZStack {
             Color.black
-            if let looper {
-                PlayerLayerView(player: looper.player)
-                    .onTapGesture { togglePause() }
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityLabel(paused ? "Play" : "Pause")
-            } else {
-                AsyncImage(url: video.video.poster) { $0.resizable().scaledToFit() } placeholder: { Color.black }
+            Group {
+                if let looper {
+                    PlayerLayerView(player: looper.player)
+                } else {
+                    AsyncImage(url: video.video.poster) { $0.resizable().scaledToFit() } placeholder: { Color.black }
+                }
             }
-            if paused && isActive {
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onTap)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(chrome ? "Hide controls" : "Show controls")
+            if chrome {
+                LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
+                    .allowsHitTesting(false)
+                if isActive, looper != nil {
+                    Button(action: togglePause) {
+                        Image(systemName: paused ? "play.fill" : "pause.fill")
+                            .font(.system(size: 30))
+                            .foregroundStyle(.white)
+                            .frame(width: 72, height: 72)
+                            .background(.black.opacity(0.35), in: Circle())
+                    }
+                    .accessibilityLabel(paused ? "Play" : "Pause")
+                }
+                overlay
+            } else if paused && isActive {
                 Image(systemName: "play.fill")
                     .font(.system(size: 56))
                     .foregroundStyle(.white.opacity(0.85))
                     .allowsHitTesting(false)
             }
-            LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
-                .allowsHitTesting(false)
-            overlay
         }
         .onChange(of: isNear, initial: true) { _, near in
             if near, looper == nil { looper = LoopingPlayer(url: video.video.url) }
@@ -232,7 +264,7 @@ private struct FeedCell: View {
             SideActions(video: video)
         }
         .padding(.horizontal, 16)
-        .padding(.bottom, 24)
+        .padding(.bottom, bottomInset + 24)
         .frame(maxHeight: .infinity, alignment: .bottom)
     }
 }

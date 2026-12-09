@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ExternalLink, Heart, Share, Volume2, VolumeX } from "lucide-react";
+import { ExternalLink, Heart, Pause, Play, Share, Volume2, VolumeX } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppShell } from "@/components/twitpic/AppShell";
 import { PaidRefresh } from "@/components/twitpic/Coins";
@@ -55,6 +55,8 @@ function Feed() {
   };
   const [active, setActive] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
+  // Only the video shows; a tap on it brings the logo, buttons, caption and bars back (and hides them).
+  const [chrome, setChrome] = useState(false);
 
   const load = useCallback(async (reset = false) => {
     if (busy.current && !reset) return;
@@ -109,11 +111,17 @@ function Feed() {
   }, [list.length]);
 
   const loading = meta.loading && !list.length;
+  // Loading, an error or an empty feed keep everything on, so the viewer can always get elsewhere.
+  const showChrome = chrome || !list.length;
+  const hidden = showChrome ? "" : "pointer-events-none opacity-0";
 
   return (
-    <AppShell bare>
+    <AppShell bare hideBar={!showChrome}>
       <div className="relative h-dvh bg-black text-white">
-        <div className="absolute inset-x-3 top-[max(0.5rem,env(safe-area-inset-top))] z-20 grid grid-cols-[1fr_auto_1fr] items-center">
+        <div
+          inert={!showChrome}
+          className={`absolute inset-x-3 top-[max(0.5rem,env(safe-area-inset-top))] z-20 grid grid-cols-[1fr_auto_1fr] items-center transition-opacity duration-200 ${hidden}`}
+        >
           <button
             type="button"
             aria-label={muted ? "Unmute" : "Mute"}
@@ -178,6 +186,8 @@ function Feed() {
                 near={Math.abs(i - active) <= 1}
                 muted={muted}
                 onSoundBlocked={() => setMuted(true)}
+                chrome={showChrome}
+                onToggleChrome={() => setChrome((c) => !c)}
               />
             ))}
           </div>
@@ -194,6 +204,8 @@ function FeedItem({
   near,
   muted,
   onSoundBlocked,
+  chrome,
+  onToggleChrome,
 }: {
   video: Video;
   index: number;
@@ -201,6 +213,8 @@ function FeedItem({
   near: boolean;
   muted: boolean;
   onSoundBlocked: () => void;
+  chrome: boolean;
+  onToggleChrome: () => void;
 }) {
   const ref = useRef<HTMLVideoElement>(null);
   const { liked, toggle: toggleLike } = useLike(video);
@@ -229,6 +243,18 @@ function FeedItem({
     }
   }, [active, video]);
 
+  const togglePause = () => {
+    const el = ref.current;
+    if (!el) return;
+    if (el.paused) {
+      void el.play();
+      setPaused(false);
+    } else {
+      el.pause();
+      setPaused(true);
+    }
+  };
+
   const side = "flex flex-col items-center gap-1 text-[12px] font-semibold";
   const sideBtn = "grid size-12 place-items-center rounded-full bg-white/10 backdrop-blur";
 
@@ -247,16 +273,7 @@ function FeedItem({
           loop
           playsInline
           preload={active ? "auto" : "metadata"}
-          onClick={(e) => {
-            const el = e.currentTarget;
-            if (el.paused) {
-              el.play();
-              setPaused(false);
-            } else {
-              el.pause();
-              setPaused(true);
-            }
-          }}
+          onClick={onToggleChrome}
           onPlay={() => setPaused(false)}
         />
       ) : (
@@ -265,17 +282,39 @@ function FeedItem({
             src={video.video.poster}
             alt=""
             className="absolute inset-0 size-full object-contain"
+            onClick={onToggleChrome}
           />
         )
       )}
-      {paused && active && (
-        <div className="pointer-events-none absolute inset-0 grid place-items-center text-6xl opacity-80">
-          ▶
-        </div>
+      {chrome && active && near ? (
+        <button
+          type="button"
+          aria-label={paused ? "Play" : "Pause"}
+          onClick={togglePause}
+          className="absolute left-1/2 top-1/2 grid size-[72px] -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-black/40"
+        >
+          {paused ? (
+            <Play className="size-8 fill-white" />
+          ) : (
+            <Pause className="size-8 fill-white" />
+          )}
+        </button>
+      ) : (
+        paused &&
+        active && (
+          <div className="pointer-events-none absolute inset-0 grid place-items-center opacity-80">
+            <Play className="size-14 fill-white" />
+          </div>
+        )
       )}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/80 to-transparent" />
+      <div
+        className={`pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/80 to-transparent transition-opacity duration-200 ${chrome ? "" : "opacity-0"}`}
+      />
 
-      <div className="absolute bottom-[calc(9rem+env(safe-area-inset-bottom))] right-3 flex flex-col gap-4 md:bottom-8">
+      <div
+        inert={!chrome}
+        className={`absolute bottom-[calc(9rem+env(safe-area-inset-bottom))] right-3 flex flex-col gap-4 transition-opacity duration-200 md:bottom-8 ${chrome ? "" : "pointer-events-none opacity-0"}`}
+      >
         <button
           type="button"
           className={side}
@@ -310,7 +349,10 @@ function FeedItem({
         )}
       </div>
 
-      <div className="absolute bottom-[calc(9rem+env(safe-area-inset-bottom))] left-4 right-20 space-y-2 md:bottom-8">
+      <div
+        inert={!chrome}
+        className={`absolute bottom-[calc(9rem+env(safe-area-inset-bottom))] left-4 right-20 space-y-2 transition-opacity duration-200 md:bottom-8 ${chrome ? "" : "pointer-events-none opacity-0"}`}
+      >
         <AuthorRow video={video} dark />
         {video.text && (
           <p className="line-clamp-3 text-[15px] leading-snug drop-shadow">{video.text}</p>
