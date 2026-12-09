@@ -89,7 +89,7 @@ function MobileBar({ dark, hidden = false }: { dark: boolean; hidden?: boolean }
     <div
       inert={hidden}
       aria-hidden={hidden || undefined}
-      className={`fixed inset-x-0 bottom-0 z-40 space-y-2.5 border-t px-4 pt-3 pb-[max(0px,calc(env(safe-area-inset-bottom)-8px))] transition-opacity duration-200 md:hidden ${
+      className={`fixed inset-x-0 bottom-0 z-40 space-y-2.5 border-t px-4 pt-3 pb-[max(0px,calc(env(safe-area-inset-bottom)-16px))] transition-opacity duration-200 md:hidden ${
         // Over the feed the bar has no edge: a shadow fades up from the bottom so the video runs behind it.
         dark
           ? "border-transparent bg-gradient-to-t bg-origin-border from-black/85 via-black/55 to-transparent pt-8 text-white"
@@ -135,7 +135,7 @@ function MobileBar({ dark, hidden = false }: { dark: boolean; hidden?: boolean }
           }`}
         />
       </form>
-      <nav aria-label="Tabs" className="grid grid-cols-3 gap-2">
+      <nav aria-label="Tabs" className="grid grid-cols-3 gap-2 pt-2">
         {TABS.map(({ to, label, icon: Icon }) => (
           <Link
             key={to}
@@ -181,7 +181,10 @@ function Glyph({ className, children }: IconProps & { children: ReactNode }) {
 function FlameIcon({ className }: IconProps) {
   return (
     <Glyph className={className}>
-      <path d="M12 3c1 4 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1.5-3.5 2-5 1 1 1.5 2 1.5 3 1-2 1.5-5 1.5-8z" />
+      <path
+        transform="translate(12 12) scale(1.1) translate(-12 -10.5)"
+        d="M12 3c1 4 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1.5-3.5 2-5 1 1 1.5 2 1.5 3 1-2 1.5-5 1.5-8z"
+      />
     </Glyph>
   );
 }
@@ -190,8 +193,10 @@ function FlameIcon({ className }: IconProps) {
 function SparklesIcon({ className }: IconProps) {
   return (
     <Glyph className={className}>
-      <path d="M10 3l1.8 5.2L17 10l-5.2 1.8L10 17l-1.8-5.2L3 10l5.2-1.8z" />
-      <path d="M18 2l.9 2.1L21 5l-2.1.9L18 8l-.9-2.1L15 5l2.1-.9z" />
+      <g transform="translate(0 3)">
+        <path d="M10 3l1.8 5.2L17 10l-5.2 1.8L10 17l-1.8-5.2L3 10l5.2-1.8z" />
+        <path d="M18 2l.9 2.1L21 5l-2.1.9L18 8l-.9-2.1L15 5l2.1-.9z" />
+      </g>
     </Glyph>
   );
 }
@@ -200,7 +205,10 @@ function SparklesIcon({ className }: IconProps) {
 function HeartIcon({ className }: IconProps) {
   return (
     <Glyph className={className}>
-      <path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" />
+      <path
+        transform="translate(0 -0.7)"
+        d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"
+      />
     </Glyph>
   );
 }

@@ -418,8 +418,16 @@ struct TabIcon: View {
 }
 
 private extension Path {
-    func scaled24(to rect: CGRect) -> Path {
-        applying(CGAffineTransform(translationX: rect.minX, y: rect.minY).scaledBy(x: rect.width / 24, y: rect.height / 24))
+    /// From the 24-unit drawing to `rect`. `center` is the middle of the drawing's own shape, moved
+    /// to the frame's middle so every icon sits on the same line; `scale` evens out their weight.
+    func scaled24(to rect: CGRect, center: CGPoint = CGPoint(x: 12, y: 12), scale: CGFloat = 1) -> Path {
+        applying(
+            CGAffineTransform(translationX: -center.x, y: -center.y)
+                .concatenating(CGAffineTransform(scaleX: scale, y: scale))
+                .concatenating(CGAffineTransform(translationX: 12, y: 12))
+                .concatenating(CGAffineTransform(scaleX: rect.width / 24, y: rect.height / 24))
+                .concatenating(CGAffineTransform(translationX: rect.minX, y: rect.minY))
+        )
     }
 }
 
@@ -434,7 +442,7 @@ struct FlameShape: Shape {
         p.addCurve(to: CGPoint(x: 10.5, y: 11), control1: CGPoint(x: 10, y: 9), control2: CGPoint(x: 10.5, y: 10))
         p.addCurve(to: CGPoint(x: 12, y: 3), control1: CGPoint(x: 11.5, y: 9), control2: CGPoint(x: 12, y: 6))
         p.closeSubpath()
-        return p.scaled24(to: rect)
+        return p.scaled24(to: rect, center: CGPoint(x: 12, y: 10.5), scale: 1.1)
     }
 }
 
@@ -446,7 +454,7 @@ struct SparklesShape: Shape {
         p.closeSubpath()
         p.addLines([(18, 2), (18.9, 4.1), (21, 5), (18.9, 5.9), (18, 8), (17.1, 5.9), (15, 5), (17.1, 4.1)].map { CGPoint(x: $0.0, y: $0.1) })
         p.closeSubpath()
-        return p.scaled24(to: rect)
+        return p.scaled24(to: rect, center: CGPoint(x: 12, y: 9))
     }
 }
 
@@ -460,7 +468,7 @@ struct HeartShape: Shape {
         p.addCurve(to: CGPoint(x: 19, y: 10), control1: CGPoint(x: 14.4, y: 4.6), control2: CGPoint(x: 19, y: 6.4))
         p.addCurve(to: CGPoint(x: 12, y: 20), control1: CGPoint(x: 19, y: 15.6), control2: CGPoint(x: 12, y: 20))
         p.closeSubpath()
-        return p.scaled24(to: rect)
+        return p.scaled24(to: rect, center: CGPoint(x: 12, y: 12.7))
     }
 }
 
