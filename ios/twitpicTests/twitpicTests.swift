@@ -140,7 +140,32 @@ final class APIClientTests: XCTestCase {
         XCTAssertEqual(Settings.contentFilter(d), ContentFilter(sensitive: .only, adult: .hide))
         XCTAssertTrue(d.bool(forKey: Settings.ageConfirmedKey))
         XCTAssertNil(d.object(forKey: Settings.legacyShowSensitiveKey))
+        // Someone who already chose content settings isn't asked the age question.
+        XCTAssertTrue(d.bool(forKey: Settings.ageGateKey))
         d.removePersistentDomain(forName: "content-migration-test")
+    }
+
+    func testAgeGate() {
+        let d = UserDefaults(suiteName: "age-gate-test")!
+        d.removePersistentDomain(forName: "age-gate-test")
+        Settings.migrateContentSettings(d)
+        XCTAssertFalse(d.bool(forKey: Settings.ageGateKey)) // a new install is asked
+        Settings.answerAgeGate(adult: true, d)
+        XCTAssertEqual(Settings.contentFilter(d), ContentFilter(sensitive: .show, adult: .show))
+        XCTAssertTrue(d.bool(forKey: Settings.ageConfirmedKey))
+        XCTAssertTrue(d.bool(forKey: Settings.ageGateKey))
+        Settings.answerAgeGate(adult: false, d)
+        XCTAssertEqual(Settings.contentFilter(d), .safe)
+        XCTAssertFalse(d.bool(forKey: Settings.ageConfirmedKey))
+        d.removePersistentDomain(forName: "age-gate-test")
+    }
+
+    func testNetworkErrors() {
+        XCTAssertEqual(APIClient.error(for: URLError(.notConnectedToInternet)) as? APIError, .offline)
+        // A dropped or slow connection isn't "you're offline".
+        XCTAssertEqual(APIClient.error(for: URLError(.networkConnectionLost)) as? APIError, .dropped)
+        XCTAssertEqual(APIClient.error(for: URLError(.timedOut)) as? APIError, .dropped)
+        XCTAssertNil(APIClient.error(for: URLError(.cancelled)) as? APIError)
     }
 
     func testActionURL() {
@@ -323,5 +348,20 @@ final class CoinTests: XCTestCase {
     func testShortlinkCode() {
         XCTAssertEqual(Shortlink.code(for: "1866392615822012801"), "2dS64DIYqS5")
         XCTAssertNil(Shortlink.code(for: "abc"))
+    }
+}
+
+@MainActor
+final class TopNoticeTests: XCTestCase {
+    func testShowAndHide() {
+        let notice = TopNotice()
+        XCTAssertNil(notice.text)
+        notice.show(TopNotice.unavailable)
+        XCTAssertEqual(notice.text, "This video was removed or is unavailable")
+        let first = notice.serial
+        notice.show(TopNotice.unavailable)
+        XCTAssertEqual(notice.serial, first + 1, "the same notice again restarts the timer")
+        notice.hide()
+        XCTAssertNil(notice.text)
     }
 }

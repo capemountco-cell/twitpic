@@ -4,6 +4,8 @@ enum APIError: LocalizedError, Equatable {
     case server(String)
     case status(Int)
     case offline
+    /// The connection broke or timed out before the server answered (the device is still online).
+    case dropped
     /// The action costs more coins than this device has.
     case notEnoughCoins(balance: Int, cost: Int)
     /// The ranking was refreshed moments ago; nothing was charged.
@@ -19,6 +21,7 @@ enum APIError: LocalizedError, Equatable {
         case .unpaid: "The payment hasn't gone through yet."
         case .status(let code): "The server answered with an error (\(code)). Try again in a moment."
         case .offline: "You're offline. Check your connection and try again."
+        case .dropped: "The server didn't answer in time. Try again in a moment."
         }
     }
 }
@@ -62,6 +65,15 @@ struct APIClient: Sendable {
         struct Topics: Decodable { let topics: [String] }
         let t: Topics = try await get(actionURL("topics"))
         return t.topics
+    }
+
+    /// Autocomplete for the search field: past xvideo searches, then Google's. Free.
+    func suggestions(for query: String) async throws -> [String] {
+        struct Suggestions: Decodable { let suggestions: [String] }
+        var c = URLComponents(url: actionURL("suggest"), resolvingAgainstBaseURL: false)!
+        c.queryItems = (c.queryItems ?? []) + [URLQueryItem(name: "q", value: String(query.prefix(100)))]
+        let s: Suggestions = try await get(c.url!)
+        return s.suggestions
     }
 
     func wallet() async throws -> Wallet {
@@ -169,6 +181,27 @@ struct APIClient: Sendable {
         }
     }
 
+    /// "Offline" only when the device has no connection. A dropped or timed-out connection is the
+    /// server's (or the network's) fault, not the user's.
+    static func error(for error: URLError) -> Error {
+        switch error.code {
+        case .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff: APIError.offline
+        case .networkConnectionLost, .timedOut, .cannotConnectToHost, .cannotFindHost,
+             .dnsLookupFailed, .secureConnectionFailed: APIError.dropped
+        default: error
+        }
+    }
+
+    /// GETs are retried once when a reused connection drops (iOS reports that as "connection lost").
+    /// POSTs aren't: a search or refresh spends coins.
+    private static func fetch(_ request: URLRequest, session: URLSession) async throws -> (Data, URLResponse) {
+        do {
+            return try await session.data(for: request)
+        } catch let error as URLError where error.code == .networkConnectionLost && request.httpMethod ?? "GET" == "GET" {
+            return try await session.data(for: request)
+        }
+    }
+
     func get<T: Decodable>(_ url: URL) async throws -> T {
         var request = URLRequest(url: url)
         request.timeoutInterval = 30
@@ -178,7 +211,8 @@ struct APIClient: Sendable {
     func post<T: Decodable>(_ action: String, _ body: [String: Any]) async throws -> T {
         var request = URLRequest(url: actionURL(action))
         request.httpMethod = "POST"
-        request.timeoutInterval = 60
+        // A search can take a while: the server retries X's search provider when it is busy.
+        request.timeoutInterval = 120
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return try await send(request)
@@ -191,9 +225,9 @@ struct APIClient: Sendable {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
-        } catch let error as URLError where [.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed].contains(error.code) {
-            throw APIError.offline
+            (data, response) = try await Self.fetch(request, session: session)
+        } catch let error as URLError {
+            throw Self.error(for: error)
         }
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(code) else { throw Self.error(status: code, data: data) }

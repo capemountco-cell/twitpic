@@ -10,7 +10,7 @@ import { fetchForYou, recordView } from "@/lib/twitpic/api";
 import { compact } from "@/lib/twitpic/format";
 import { addHistory, updateLibrary } from "@/lib/twitpic/library";
 import { mergeFeed } from "@/lib/twitpic/merge";
-import { readSettings, updateSettings, useSettings } from "@/lib/twitpic/settings";
+import { contentKey, readSettings, updateSettings, useSettings } from "@/lib/twitpic/settings";
 import { track, useWatchTracking } from "@/lib/twitpic/taste";
 import type { Video } from "@/lib/twitpic/types";
 
@@ -40,6 +40,9 @@ function Feed() {
     done: boolean;
   }>({ loading: true, error: null, sourceError: null, refreshedAt: null, done: false });
   const busy = useRef(false);
+  // Bumped when the content choice changes, so a page loaded for the old choice is dropped.
+  const gen = useRef(0);
+  const content = contentKey(useSettings());
   const listRef = useRef<Video[]>([]);
   listRef.current = list;
   // Starts from "Sound on when opening a video"; the speaker button changes it for this visit.
@@ -54,13 +57,15 @@ function Feed() {
   const scroller = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async (reset = false) => {
-    if (busy.current) return;
+    if (busy.current && !reset) return;
     busy.current = true;
+    const mine = reset ? ++gen.current : gen.current;
     try {
       const page = await fetchForYou({
         limit: 20,
         exclude: reset ? [] : listRef.current.map((v) => v.id),
       });
+      if (mine !== gen.current) return;
       setList((cur) => (reset ? page.videos : mergeFeed(cur, page.videos).list));
       if (reset) {
         scroller.current?.scrollTo({ top: 0 });
@@ -74,14 +79,16 @@ function Feed() {
         done: page.videos.length === 0,
       });
     } catch (e) {
+      if (mine !== gen.current) return;
       setMeta((m) => ({ ...m, loading: false, error: e instanceof Error ? e.message : "Error" }));
     } finally {
-      busy.current = false;
+      if (mine === gen.current) busy.current = false;
     }
   }, []);
+  // Loads again from the top when the sensitive / 18+ choice changes.
   useEffect(() => {
     void load(true);
-  }, [load]);
+  }, [load, content]);
   // Next page when the viewer is five videos from the end.
   useEffect(() => {
     if (list.length && !meta.done && active >= list.length - 5) void load();

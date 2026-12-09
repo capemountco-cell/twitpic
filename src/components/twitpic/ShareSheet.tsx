@@ -15,12 +15,12 @@ export function tinyURL(v: Video): string {
   return `${lovable ? SITE : origin}${tinyPath(v.id)}`;
 }
 
-/** One tap: the system share sheet with the tiny link, or (where there is none) copy the link. */
+/** One tap: the system share sheet with only the tiny link (no title or text), or (where there is none) copy the link. */
 export function openShare(v: Video) {
   track({ kind: "share", id: v.id });
   const url = tinyURL(v);
   if (typeof navigator !== "undefined" && navigator.share) {
-    navigator.share({ title: `${v.author.name} on xvideo`, url }).catch(() => {});
+    navigator.share({ url }).catch(() => {});
     return;
   }
   navigator.clipboard

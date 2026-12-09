@@ -6,6 +6,7 @@
 //   GET  ?action=video&id=<tweet id>
 //   GET  ?action=health
 //   GET  ?action=topics                                         → {"topics": [names], "refreshedAt"}
+//   GET  ?action=suggest&q=…                                    → {"suggestions": [text]} (autocomplete, free)
 //   POST ?action=vote      {"id", "voter", "on"}               → {"votes"}
 //   Coins (header X-Twitpic-Device: <install uuid>, the device's wallet key):
 //   GET  ?action=wallet                                         → {"balance", "costs", "packs", ...}
@@ -40,6 +41,7 @@ import {
   RANGES,
   isVoterId,
   fromRow,
+  fxStatusToVideo,
   fxVideo,
   toVideo,
   tweetId,
@@ -52,6 +54,7 @@ import {
   allowedBy,
   sizedPoster,
   searchKey,
+  localSearchFilter,
   searchQuery,
   sortVideos,
   capDiversity,
@@ -60,6 +63,11 @@ import {
   tinyPoster,
   interleave,
   toRow,
+  mergeSuggestions,
+  parseGoogleSuggest,
+  searchesFromKeys,
+  suggestInput,
+  truncatedIdRanges,
   trendingQuery,
   trendNames,
   hashSecret,
@@ -141,6 +149,8 @@ async function searchTwitter(
   query: string,
   queryType: "Top" | "Latest",
   pages: number,
+  /** When to give up (ms since epoch). Searches pass one so the app gets an answer in time. */
+  deadline = Date.now() + 60_000,
 ): Promise<Video[]> {
   if (!API_KEY) throw new Error("TWITTERAPI_IO_KEY is not set");
   const all = new Map<string, Video>();
@@ -156,21 +166,25 @@ async function searchTwitter(
     u.searchParams.set("queryType", queryType);
     u.searchParams.set("cursor", cursor);
     let res: Response | null = null;
-    // TwitterAPI.io answers 503 ("retry in a few seconds", not charged) or 429 under load.
-    for (let attempt = 0; attempt < 5; attempt++) {
-      if (attempt) await new Promise((r) => setTimeout(r, 1500 * 2 ** (attempt - 1)));
+    // TwitterAPI.io answers 503 ("retry in a few seconds", not charged) or 429 under load, mostly
+    // around :00 and :30. Retry quickly, but never past the deadline: the app is waiting.
+    const delays = [0, 400, 800, 1500, 2500, 3500, 4500];
+    for (let attempt = 0; attempt < delays.length; attempt++) {
+      const wait = delays[attempt]!;
+      if (deadline - Date.now() < wait + 1500) break;
+      if (wait) await new Promise((r) => setTimeout(r, wait));
       try {
         res = await fetch(u, {
           headers: { "X-API-Key": API_KEY },
-          signal: AbortSignal.timeout(20000),
+          signal: AbortSignal.timeout(Math.min(15000, deadline - Date.now())),
         });
       } catch (e) {
         res = null;
-        console.error("search fetch", e);
+        console.error("search fetch", String(e));
         continue;
       }
       if (res.status !== 503 && res.status !== 429 && res.status < 500) break;
-      if (attempt < 4) await res.body?.cancel();
+      if (attempt < delays.length - 1) await res.body?.cancel();
     }
     if (!res || !res.ok) {
       const msg = res ? `${res.status} ${(await res.text()).slice(0, 200)}` : "no response";
@@ -181,8 +195,8 @@ async function searchTwitter(
     await addCredits(creditsFor(Array.isArray(body?.tweets) ? body.tweets.length : 0));
     const page = parseSearchPage(body);
     for (const v of page.videos) all.set(v.id, v);
-    for (const v of await enrich(page.missing)) all.set(v.id, v);
-    if (!page.nextCursor) break;
+    for (const v of await enrich(page.missing, deadline)) all.set(v.id, v);
+    if (!page.nextCursor || deadline - Date.now() < 5000) break;
     cursor = page.nextCursor;
   }
   return [...all.values()];
@@ -220,6 +234,37 @@ async function refreshTrends(): Promise<void> {
       }),
     });
   }
+}
+
+/**
+ * Search autocomplete, free: past xvideo searches that found videos, then Google's suggestions.
+ * Spends no coins and no TwitterAPI.io credits.
+ */
+async function suggest(p: URLSearchParams): Promise<Response> {
+  const q = suggestInput(p.get("q"));
+  if (!q) return json({ suggestions: [] }, 200, 3600);
+  const like = q
+    .toLowerCase()
+    .replace(/[%_*,()"\\]/g, " ")
+    .trim();
+  const [ours, google] = await Promise.all([
+    like
+      ? db(
+          `twitpic_fetches?select=fetch_key&fetch_key=like.${encodeURIComponent(`search:${like}*`)}` +
+            `&tweet_ids=neq.%7B%7D&order=fetched_at.desc&limit=12`,
+        )
+          .then(async (r) => (r.ok ? ((await r.json()) as { fetch_key: string }[]) : []))
+          .then((rows) => searchesFromKeys(rows.map((r) => r.fetch_key)))
+          .catch(() => [] as string[])
+      : Promise.resolve([] as string[]),
+    fetch(
+      `https://suggestqueries.google.com/complete/search?client=firefox&hl=en&ie=utf-8&oe=utf-8&q=${encodeURIComponent(q)}`,
+      { headers: { "User-Agent": "twitpic-api/1.0" }, signal: AbortSignal.timeout(2500) },
+    )
+      .then(async (r) => (r.ok ? parseGoogleSuggest(JSON.parse(await r.text())) : []))
+      .catch(() => [] as string[]),
+  ]);
+  return json({ suggestions: mergeSuggestions(q, ours, google) }, 200, 3600);
 }
 
 async function topics(): Promise<Response> {
@@ -262,16 +307,18 @@ async function addCredits(n: number): Promise<void> {
 }
 
 /** Looks up the MP4 for tweets whose search result had no media fields (free fxtwitter API), 6 at a time. */
-async function enrich(tweets: unknown[]): Promise<Video[]> {
+async function enrich(tweets: unknown[], deadline = Date.now() + 60_000): Promise<Video[]> {
   const out: Video[] = [];
   for (let i = 0; i < tweets.length; i += 6) {
+    const left = deadline - Date.now();
+    if (left < 1500) break;
     const batch = tweets.slice(i, i + 6);
     const found = await Promise.all(
       batch.map(async (t) => {
         try {
           const r = await fetch(`https://api.fxtwitter.com/status/${tweetId(t)}`, {
             headers: { "User-Agent": "twitpic-api/1.0" },
-            signal: AbortSignal.timeout(8000),
+            signal: AbortSignal.timeout(Math.min(8000, left - 500)),
           });
           return r.ok ? toVideo(t, fxVideo(await r.json())) : null;
         } catch {
@@ -817,6 +864,7 @@ async function readBody(req: Request): Promise<Record<string, unknown>> {
 }
 
 async function search(req: Request): Promise<Response> {
+  const started = Date.now();
   const device = deviceOf(req);
   if (!device) return noDevice();
   const body = await readBody(req);
@@ -850,7 +898,10 @@ async function search(req: Request): Promise<Response> {
   const meta = { balance, free, freeSearchesLeft: await freeSearchesLeft() };
   await logSearch(raw, device, free, cached);
 
+  // The app must hear back in time, whatever X's search provider is doing.
+  const deadline = started + SEARCH_BUDGET_MS;
   let ids: string[];
+  let fallback = false;
   if (cached) {
     ids = state.tweet_ids;
   } else {
@@ -862,8 +913,8 @@ async function search(req: Request): Promise<Response> {
         // one by one (most accounts are flagged as a whole instead), so "-filter:safe" alone often finds
         // nothing for a search X itself answers with thousands of posts.
         const [plain, sensitive] = await Promise.all([
-          searchTwitter(searchQuery(raw, lim.feed, "all")!, "Top", 1),
-          searchTwitter(searchQuery(raw, lim.feed, "only")!, "Top", 1).catch((e) => {
+          searchTwitter(searchQuery(raw, lim.feed, "all")!, "Top", 1, deadline),
+          searchTwitter(searchQuery(raw, lim.feed, "only")!, "Top", 1, deadline).catch((e) => {
             console.error("sensitive search", e);
             return [] as Video[];
           }),
@@ -877,7 +928,7 @@ async function search(req: Request): Promise<Response> {
           videos = interleave(plain, sensitive);
         }
       } else {
-        videos = await searchTwitter(q, "Top", 1);
+        videos = await searchTwitter(q, "Top", 1, deadline);
         await upsertVideos(videos, false);
       }
       ids = videos.map((v) => v.id);
@@ -893,18 +944,32 @@ async function search(req: Request): Promise<Response> {
       });
     } catch (e) {
       console.error("search", e);
-      const back = free ? balance : await refund(device, cost, "search failed");
-      if (e instanceof BudgetError) return budgetSpent();
-      return json(
-        {
-          error: free
-            ? "Search is unavailable right now. Try again in a minute."
-            : "Search is unavailable right now. Your coin was refunded.",
-          balance: back,
-        },
-        502,
-      );
+      if (e instanceof BudgetError) {
+        if (!free) await refund(device, cost, "search failed");
+        return budgetSpent();
+      }
+      // X couldn't be searched just now: answer from what we already have (an older result for the
+      // same search, or stored videos that match), and give the coin back.
+      ids = await savedResults(state, raw, safety);
+      if (!free) meta.balance = (await refund(device, cost, "search failed")) ?? meta.balance;
+      if (!ids.length) {
+        return json(
+          {
+            error: free
+              ? "Search is unavailable right now. Try again in a minute."
+              : "Search is unavailable right now. Your coin was refunded.",
+            balance: meta.balance,
+          },
+          502,
+        );
+      }
+      fallback = true;
     }
+  }
+  if (!ids.length && !cached) {
+    // X found nothing (or only what the filters drop): stored matches beat an empty page.
+    ids = await savedResults(state, raw, safety);
+    fallback = ids.length > 0;
   }
   if (!ids.length) return json({ query: raw, videos: [], ...meta });
   const idList = `tweet_id=in.(${ids.map((i) => `"${i}"`).join(",")})`;
@@ -915,14 +980,36 @@ async function search(req: Request): Promise<Response> {
     // so every result gets the 18+ check. When the viewer hides 18+ or wants only that, it runs now.
     if (choice.adult === "show") checkAdultLater(unchecked);
     else {
-      await checkAdult(unchecked);
+      // Wait for the check only while there is time; what's still unchecked stays out of these
+      // modes (allowedBy treats it as unknown) and is checked in the background.
+      const left = Math.max(0, deadline + 3000 - Date.now());
+      await Promise.race([
+        checkAdult(unchecked),
+        new Promise((r) => setTimeout(r, Math.min(6000, left))),
+      ]);
       rows = await loadRows(`select=*&${idList}`);
     }
   }
   rows = rows.filter((v) => allowedBy(v, choice.safety, choice.adult));
   const byId = new Map(rows.map((v) => [v.id, v]));
   const ordered = ids.map((i) => byId.get(i)).filter((v): v is Video => !!v);
-  return json({ query: raw, videos: lim.feed.dedupe ? dedupeVideos(ordered) : ordered, ...meta });
+  const videos = lim.feed.dedupe ? dedupeVideos(ordered) : ordered;
+  return json({ query: raw, videos, ...meta, ...(fallback ? { saved: true } : {}) });
+}
+
+/** How long a search may wait on X before answering from saved results (the app waits longer). */
+const SEARCH_BUDGET_MS = 22_000;
+
+/** An older result for the same search, else stored videos whose text or author matches. */
+async function savedResults(state: Fetch | null, raw: string, safety: Safety): Promise<string[]> {
+  if (state?.tweet_ids.length) return state.tweet_ids;
+  const filter = localSearchFilter(raw);
+  if (!filter) return [];
+  const r = await db(
+    `twitpic_videos?select=tweet_id&${filter}&hidden=is.false${safety === "safe" ? "&sensitive=eq.false" : ""}&order=like_count.desc.nullslast&limit=60`,
+  ).catch(() => null);
+  if (!r?.ok) return [];
+  return ((await r.json()) as { tweet_id: string }[]).map((x) => x.tweet_id);
 }
 
 /** A paid refresh of one window. Free if it's refused (cooldown, budget, failure). */
@@ -1512,7 +1599,31 @@ async function video(p: URLSearchParams): Promise<Response> {
   const id = p.get("id") ?? "";
   if (!/^\d{1,25}$/.test(id)) return json({ error: "Bad id" }, 400);
   const rows = await loadRows(`select=*&tweet_id=eq.${id}`);
-  return rows[0] ? json({ video: rows[0] }, 200, 60) : json({ error: "Not found" }, 404);
+  if (rows[0]) return json({ video: rows[0] }, 200, 60);
+  // A share link must open whether or not the video is still trending. Videos are never deleted,
+  // so a miss is either a code cut short when it was pasted, or a post xvideo never stored.
+  for (const [lo, hi] of truncatedIdRanges(id)) {
+    const near = await loadRows(`select=*&tweet_id=gte.${lo}&tweet_id=lte.${hi}&limit=2`);
+    if (near.length === 1) return json({ video: near[0] }, 200, 60);
+  }
+  if (id.length < 15) return json({ error: "Not found" }, 404);
+  // Hidden by the 18+ check for everyone: never fetched again.
+  const hidden = await db(`twitpic_videos?select=tweet_id&tweet_id=eq.${id}`);
+  if (hidden.ok && ((await hidden.json()) as unknown[]).length) {
+    return json({ error: "Not found" }, 404);
+  }
+  try {
+    const r = await fetch(`https://api.fxtwitter.com/status/${id}`, {
+      headers: { "User-Agent": "twitpic-api/1.0" },
+      signal: AbortSignal.timeout(8000),
+    });
+    const v = r.ok ? fxStatusToVideo(await r.json()) : null;
+    if (!v || v.id !== id) return json({ error: "Not found" }, 404);
+    await upsertVideos([v], v.sensitive);
+    return json({ video: v }, 200, 60);
+  } catch {
+    return json({ error: "Not found" }, 404);
+  }
 }
 
 async function vote(req: Request): Promise<Response> {
@@ -1598,6 +1709,8 @@ Deno.serve(async (req) => {
         return await video(p);
       case "topics":
         return await topics();
+      case "suggest":
+        return await suggest(p);
       case "health":
         return json({
           ok: true,

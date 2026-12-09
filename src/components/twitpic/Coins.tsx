@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, Coins, Loader2, RefreshCw, X } from "lucide-react";
+import { ChevronLeft, Loader2, RotateCw, X } from "lucide-react";
+import { CoinIcon } from "./icons";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ApiError, claimCoins, refreshRanking, startCheckout } from "@/lib/twitpic/api";
@@ -28,7 +29,7 @@ export function CoinButton({ dark = false }: { dark?: boolean }) {
         dark ? "bg-white/10 text-white" : "bg-secondary text-foreground hover:bg-accent"
       }`}
     >
-      <Coins className="size-[18px] text-gold" aria-hidden />
+      <CoinIcon className="size-5" />
       {w.data?.balance ?? "–"}
     </button>
   );
@@ -211,7 +212,7 @@ export function CoinsDialog() {
               </li>
             </ul>
             <button type="button" className={`${primary} mt-5`} onClick={() => setMode("buy")}>
-              <Coins className="size-5" aria-hidden />
+              <CoinIcon className="size-5" />
               Buy more coins
             </button>
           </>
@@ -450,14 +451,14 @@ export function PaidRefresh({
         disabled={busy || fresh}
         className="flex min-h-11 shrink-0 items-center gap-2 rounded-full bg-white/15 px-4 text-[14px] font-bold text-white transition-colors disabled:opacity-60"
       >
-        <RefreshCw className={`size-4 ${busy ? "animate-spin" : ""}`} aria-hidden />
+        <RotateCw className={`size-4 ${busy ? "animate-spin" : ""}`} aria-hidden />
         {busy ? (
           "Refreshing…"
         ) : fresh ? (
           "New"
         ) : (
           <span className="flex items-center gap-0.5 tabular-nums">
-            <Coins className="size-3.5" aria-hidden />
+            <CoinIcon className="size-3.5" />
             {cost}
           </span>
         )}
@@ -493,7 +494,10 @@ export function PaidRefresh({
         {busy ? (
           <Loader2 className="size-5 animate-spin" aria-hidden />
         ) : (
-          <RefreshCw className={`size-5 ${fresh ? "text-muted-foreground" : ""}`} aria-hidden />
+          <RotateCw
+            className={`size-[22px] ${fresh ? "text-muted-foreground" : "text-primary"}`}
+            aria-hidden
+          />
         )}
         {fresh && !busy && (
           <span
@@ -525,7 +529,7 @@ export function PaidRefresh({
         <span className="size-2 rounded-full bg-emerald-500" aria-hidden />
       ) : null}
       <span className="text-muted-foreground">{busy ? "Refreshing…" : updated}</span>
-      {!fresh && !busy && <RefreshCw className="size-4" aria-hidden />}
+      {!fresh && !busy && <RotateCw className="size-4" aria-hidden />}
     </button>
   );
 }

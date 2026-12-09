@@ -1,8 +1,10 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Flame, Heart, Search } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { AgeGate } from "./AgeGate";
 import { CoinButton, CoinsDialog, useCheckoutReturn } from "./Coins";
 import { Logo } from "./icons";
+import { SuggestionList, useSuggestions } from "./Suggestions";
 
 const TABS = [
   { to: "/", label: "Top", icon: Flame },
@@ -50,7 +52,7 @@ export function AppShell({
               <Logo />
             </Link>
             <div className="col-start-3 flex items-center justify-end gap-1">
-              {headerLeft && <div className="hidden md:flex">{headerLeft}</div>}
+              {headerLeft && <div className="hidden items-center md:flex">{headerLeft}</div>}
               <CoinButton />
             </div>
           </div>
@@ -62,6 +64,7 @@ export function AppShell({
         {children}
       </main>
       <CoinsDialog />
+      <AgeGate />
       <MobileBar dark={bare} />
     </div>
   );
@@ -71,6 +74,14 @@ export function AppShell({
 function MobileBar({ dark }: { dark: boolean }) {
   const navigate = useNavigate();
   const [text, setText] = useState("");
+  const [focused, setFocused] = useState(false);
+  const suggestions = useSuggestions(text, focused);
+  const search = (value: string) => {
+    const q = value.trim();
+    if (!q) return;
+    (document.activeElement as HTMLElement | null)?.blur();
+    void navigate({ to: "/search", search: { q, go: 1 } });
+  };
   return (
     <div
       className={`fixed inset-x-0 bottom-0 z-40 space-y-2.5 border-t px-4 pt-3 pb-[max(0px,calc(env(safe-area-inset-bottom)-8px))] md:hidden ${
@@ -81,19 +92,32 @@ function MobileBar({ dark }: { dark: boolean }) {
         role="search"
         onSubmit={(e) => {
           e.preventDefault();
-          const q = text.trim();
-          if (!q) return;
-          (document.activeElement as HTMLElement | null)?.blur();
-          void navigate({ to: "/search", search: { q, go: 1 } });
+          search(text);
         }}
-        className={`flex h-[50px] items-center gap-3 rounded-full border px-[18px] focus-within:ring-2 focus-within:ring-primary ${
+        className={`relative flex h-[50px] items-center gap-3 rounded-full border px-[18px] focus-within:ring-2 focus-within:ring-primary ${
           dark ? "border-white/15 bg-white/10" : "bg-secondary"
         }`}
       >
+        <SuggestionList
+          items={suggestions}
+          typed={text}
+          onPick={(q) => {
+            setText(q);
+            search(q);
+          }}
+          onFill={(q) => setText(`${q} `)}
+          className="absolute inset-x-0 bottom-full mb-2"
+        />
         <Search className="size-5 shrink-0" aria-hidden />
         <input
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value);
+            setFocused(true);
+          }}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          autoComplete="off"
           placeholder="Search videos"
           aria-label="Search videos"
           enterKeyHint="search"

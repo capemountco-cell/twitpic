@@ -10,7 +10,15 @@ import {
 import { mergeFeed } from "@/lib/twitpic/merge";
 import { feedURL } from "@/lib/twitpic/api";
 import { pickActive } from "@/lib/twitpic/preview";
-import { DEFAULT_SETTINGS, parseSettings } from "@/lib/twitpic/settings";
+import {
+  DEFAULT_SETTINGS,
+  ageChoice,
+  canWatch,
+  chooseContent,
+  contentFooter,
+  contentParams,
+  parseSettings,
+} from "@/lib/twitpic/settings";
 import type { Video } from "@/lib/twitpic/types";
 
 const v = (id: string, likes = 1): Video => ({
@@ -96,11 +104,23 @@ describe("feed", () => {
     expect(added).toBe(1);
   });
   it("builds feed URLs", () => {
-    const u = new URL(feedURL({ range: "3d", sort: "views", offset: 30 }));
+    const safe = { sensitive: "hide", adult: "hide" } as const;
+    const u = new URL(feedURL({ range: "3d", sort: "views", offset: 30, content: safe }));
     expect(u.searchParams.get("action")).toBe("feed");
     expect(u.searchParams.get("range")).toBe("3d");
     expect(u.searchParams.get("offset")).toBe("30");
     expect(u.searchParams.has("safe")).toBe(false);
+    expect(u.searchParams.has("adult")).toBe(false);
+    const all = new URL(
+      feedURL({ range: "24h", sort: "trending", content: { sensitive: "show", adult: "show" } }),
+    );
+    expect(all.searchParams.get("safe")).toBe("0");
+    expect(all.searchParams.get("adult")).toBe("show");
+    const only = new URL(
+      feedURL({ range: "24h", sort: "trending", content: { sensitive: "only", adult: "hide" } }),
+    );
+    expect(only.searchParams.get("safe")).toBe("only");
+    expect(only.searchParams.has("adult")).toBe(false);
   });
 });
 
@@ -111,6 +131,9 @@ describe("playback settings", () => {
       soundOnOpen: false,
       tallOnly: false,
       showOnX: false,
+      sensitive: "hide",
+      adult: "hide",
+      age: "unasked",
     });
     expect(parseSettings("{oops")).toEqual(DEFAULT_SETTINGS);
     expect(parseSettings(JSON.stringify({ autoplayPreviews: false, soundOnOpen: "x" }))).toEqual({
@@ -118,7 +141,55 @@ describe("playback settings", () => {
       soundOnOpen: false,
       tallOnly: false,
       showOnX: false,
+      sensitive: "hide",
+      adult: "hide",
+      age: "unasked",
     });
+  });
+});
+
+describe("content settings and age gate", () => {
+  it("reads stored choices and ignores bad ones", () => {
+    const s = parseSettings(JSON.stringify({ sensitive: "only", adult: "nope", age: "minor" }));
+    expect([s.sensitive, s.adult, s.age]).toEqual(["only", "hide", "minor"]);
+  });
+  it("turns everything on for adults and keeps safe videos only otherwise", () => {
+    expect(ageChoice("adult")).toEqual({ age: "adult", sensitive: "show", adult: "show" });
+    expect(ageChoice("minor")).toEqual({ age: "minor", sensitive: "hide", adult: "hide" });
+  });
+  it("keeps only one row on Only", () => {
+    expect(chooseContent("adult", "only", { sensitive: "only", adult: "hide" })).toEqual({
+      sensitive: "show",
+      adult: "only",
+    });
+    expect(chooseContent("sensitive", "hide", { sensitive: "show", adult: "only" })).toEqual({
+      sensitive: "hide",
+      adult: "only",
+    });
+  });
+  it("maps the choice to API parameters", () => {
+    expect(contentParams({ sensitive: "hide", adult: "hide" })).toEqual({});
+    expect(contentParams({ sensitive: "show", adult: "only" })).toEqual({
+      safe: "0",
+      adult: "only",
+    });
+  });
+  it("says what shows", () => {
+    expect(contentFooter({ sensitive: "hide", adult: "hide" })).toMatch(/Safe videos only/);
+    expect(contentFooter({ sensitive: "show", adult: "show" })).toMatch(/Everything shows/);
+    expect(contentFooter({ sensitive: "show", adult: "only" })).toMatch(/Only 18\+/);
+  });
+  it("hides linked videos the viewer filters out", () => {
+    const safe = { sensitive: "hide", adult: "hide" } as const;
+    const all = { sensitive: "show", adult: "show" } as const;
+    expect(canWatch({ sensitive: false }, safe)).toBe(true);
+    expect(canWatch({ sensitive: true, adult: false }, safe)).toBe(false);
+    expect(canWatch({ sensitive: true, adult: true }, safe)).toBe(false);
+    expect(canWatch({ sensitive: true, adult: true }, all)).toBe(true);
+    expect(canWatch({ sensitive: true }, { sensitive: "show", adult: "hide" })).toBe(false);
+    expect(canWatch({ sensitive: true, adult: false }, { sensitive: "show", adult: "hide" })).toBe(
+      true,
+    );
   });
 });
 

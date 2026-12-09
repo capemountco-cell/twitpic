@@ -1,7 +1,8 @@
 import { track } from "@/lib/twitpic/taste";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { Coins, Search as SearchIcon, X } from "lucide-react";
+import { Search as SearchIcon, X } from "lucide-react";
+import { CoinIcon } from "@/components/twitpic/icons";
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/twitpic/AppShell";
 import { PlayerDialog } from "@/components/twitpic/PlayerDialog";
@@ -9,16 +10,20 @@ import { StatusMessage } from "@/components/twitpic/StatusMessage";
 import { TileSkeleton, VideoTile } from "@/components/twitpic/VideoTile";
 import { pillButton } from "@/components/twitpic/StatusMessage";
 import { ApiError, fetchTopics, searchVideos } from "@/lib/twitpic/api";
+import { SuggestionList, useSuggestions } from "@/components/twitpic/Suggestions";
 import { useQueryClient } from "@tanstack/react-query";
 import { openCoins, setSearchResult, useWallet } from "@/lib/twitpic/coins";
+import { contentKey, readSettings, useSettings } from "@/lib/twitpic/settings";
 import type { Video } from "@/lib/twitpic/types";
 
 // Paid results are kept for this browser session, so going back or reloading doesn't charge again.
 const CACHE = "twitpic.searches.v1";
+/** Results are cached per query and content choice, so a safe search never shows 18+ results. */
+const cacheKey = (q: string) => `${q.toLowerCase()}|${contentKey(readSettings())}`;
 function readCache(q: string): Video[] | null {
   try {
     const all = JSON.parse(sessionStorage.getItem(CACHE) ?? "{}") as Record<string, Video[]>;
-    return all[q.toLowerCase()] ?? null;
+    return all[cacheKey(q)] ?? null;
   } catch {
     return null;
   }
@@ -26,7 +31,7 @@ function readCache(q: string): Video[] | null {
 function writeCache(q: string, videos: Video[]) {
   try {
     const all = JSON.parse(sessionStorage.getItem(CACHE) ?? "{}") as Record<string, Video[]>;
-    all[q.toLowerCase()] = videos;
+    all[cacheKey(q)] = videos;
     const keys = Object.keys(all);
     if (keys.length > 30) delete all[keys[0]!];
     sessionStorage.setItem(CACHE, JSON.stringify(all));
@@ -57,9 +62,13 @@ function SearchPage() {
   const navigate = useNavigate({ from: "/search" });
   const [text, setText] = useState(q);
   const [open, setOpen] = useState<number | null>(null);
+  const [focused, setFocused] = useState(false);
+  const suggestions = useSuggestions(text, focused);
   // Only searches the user asked for in this session spend a coin; a shared ?q= link waits for a tap.
   const [requested, setRequested] = useState<string | null>(null);
   const wallet = useWallet();
+  const { sensitive, adult } = useSettings();
+  const content = { sensitive, adult };
   const qc = useQueryClient();
   // What's trending on X right now; the server pulls it hourly, so this costs no search.
   const trends = useQuery({
@@ -71,7 +80,7 @@ function SearchPage() {
   const freeLeft = wallet.data?.freeSearchesLeft ?? 0;
   const cached = q ? readCache(q) : null;
   const res = useQuery({
-    queryKey: ["search", q.toLowerCase()],
+    queryKey: ["search", q.toLowerCase(), contentKey(content)],
     queryFn: async ({ signal }) => {
       const hit = readCache(q);
       if (hit) return hit;
@@ -119,12 +128,29 @@ function SearchPage() {
             e.preventDefault();
             go(text);
           }}
-          className="hidden h-12 items-center gap-2 rounded-full bg-secondary px-4 focus-within:bg-background focus-within:ring-2 focus-within:ring-primary md:flex"
+          className="relative hidden h-12 items-center gap-2 rounded-full bg-secondary px-4 focus-within:bg-background focus-within:ring-2 focus-within:ring-primary md:flex"
         >
+          <SuggestionList
+            items={suggestions}
+            typed={text}
+            onPick={(v) => {
+              setText(v);
+              (document.activeElement as HTMLElement | null)?.blur();
+              go(v);
+            }}
+            onFill={(v) => setText(`${v} `)}
+            className="absolute inset-x-0 top-full z-30 mt-2"
+          />
           <SearchIcon className="size-5 text-muted-foreground" />
           <input
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              setFocused(true);
+            }}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            autoComplete="off"
             placeholder="Search videos on X"
             aria-label="Search videos"
             enterKeyHint="search"
@@ -137,7 +163,7 @@ function SearchPage() {
                 "Free"
               ) : (
                 <>
-                  <Coins className="size-4 text-gold" aria-hidden />
+                  <CoinIcon className="size-4" />
                   {cost}
                 </>
               )}

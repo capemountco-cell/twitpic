@@ -414,6 +414,23 @@ export function trendNames(list: unknown[]): string[] {
   return out.sort((a, b) => a.rank - b.rank).map((x) => x.name);
 }
 
+/**
+ * A PostgREST filter that finds stored videos for a search when X can't be reached: every word must
+ * appear in the post's text, author name or handle. Null if nothing searchable is left.
+ */
+export function localSearchFilter(q: string): string | null {
+  const words = q
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}_ ]+/gu, " ")
+    .split(/\s+/)
+    .filter((w) => w.length >= 2)
+    .slice(0, 5);
+  if (!words.length) return null;
+  const any = (w: string) =>
+    `or(text.ilike.*${w}*,author_name.ilike.*${w}*,author_handle.ilike.*${w}*)`;
+  return `and=(${words.map(any).join(",")})`;
+}
+
 export function searchKey(q: string): string {
   return "search:" + q.toLowerCase().replace(/\s+/g, " ").trim().slice(0, 100);
 }
@@ -601,6 +618,66 @@ export function fxVideo(body: J): Video["video"] | null {
     width: num(v?.width) || null,
     height: num(v?.height) || null,
   };
+}
+
+/**
+ * A whole video from FxTwitter's status API, for a shared link to a post xvideo never stored.
+ * Null when the post has no video or the answer is unusable.
+ */
+export function fxStatusToVideo(body: J): Video | null {
+  const t = body?.tweet;
+  const id = str(t?.id);
+  if (!id || !/^\d{1,25}$/.test(id)) return null;
+  const video = fxVideo(body);
+  if (!video) return null;
+  const ts = typeof t?.created_timestamp === "number" ? t.created_timestamp * 1000 : NaN;
+  const createdAt = Number.isFinite(ts)
+    ? new Date(ts).toISOString()
+    : parseTwitterDate(t?.created_at);
+  if (!createdAt) return null;
+  const a = t?.author ?? {};
+  const handle = str(a.screen_name) ?? "";
+  return {
+    id,
+    url: httpsURL(t?.url) ?? `https://x.com/${handle || "i"}/status/${id}`,
+    text: cleanText(str(t?.text) ?? ""),
+    author: {
+      handle,
+      name: str(a.name) ?? handle,
+      avatar: httpsURL(a.avatar_url) ?? null,
+      verified: false,
+    },
+    video,
+    stats: {
+      likes: num(t?.likes),
+      retweets: num(t?.retweets),
+      replies: num(t?.replies),
+      quotes: num(t?.quotes),
+      views: num(t?.views),
+      bookmarks: num(t?.bookmarks),
+    },
+    lang: str(t?.lang),
+    sensitive: t?.possibly_sensitive === true,
+    createdAt,
+    votes: 0,
+  };
+}
+
+/**
+ * Id ranges a share code missing its last 1–4 characters could have come from (a link cut short
+ * when it was pasted). Only ranges of 19-digit ids, the length of today's X ids, as [low, high].
+ */
+export function truncatedIdRanges(id: string): [string, string][] {
+  if (!/^\d{1,18}$/.test(id)) return [];
+  const out: [string, string][] = [];
+  let scale = 1n;
+  for (let k = 1; k <= 4; k++) {
+    scale *= 62n;
+    const lo = (BigInt(id) * scale).toString();
+    const hi = (BigInt(id) * scale + scale - 1n).toString();
+    if (lo.length === 19 && hi.length === 19) out.push([lo, hi]);
+  }
+  return out;
 }
 
 /** Engagement score with time decay, so a fresh post with fast likes beats an old post with more. */
@@ -1275,4 +1352,45 @@ export function coinUsage(rows: LedgerRow[], now: number, lastTopUp = 0): CoinUs
     perDay: spent > 0 ? Math.round((spent / days) * 10) / 10 : 0,
     lastTopUp: Math.max(0, lastTopUp),
   };
+}
+
+// ---------- search autocomplete ----------
+
+/** The text a viewer has typed, tidied for autocomplete; null when there is nothing to complete. */
+export function suggestInput(q: unknown): string | null {
+  if (typeof q !== "string") return null;
+  const t = q.replace(/\s+/g, " ").trim().slice(0, 100);
+  return t ? t : null;
+}
+
+/** Google's free suggest endpoint (client=firefox) answers ["typed", ["one", "two", …]]. */
+export function parseGoogleSuggest(body: unknown): string[] {
+  if (!Array.isArray(body) || !Array.isArray(body[1])) return [];
+  return body[1].filter((s: unknown): s is string => typeof s === "string" && !!s.trim());
+}
+
+/** Past xvideo searches from their cache keys ("search:busty|sensitive" → "busty"). */
+export function searchesFromKeys(keys: string[]): string[] {
+  return keys
+    .filter((k) => k.startsWith("search:"))
+    .map((k) => k.slice("search:".length).split("|")[0]?.trim() ?? "")
+    .filter(Boolean);
+}
+
+/**
+ * Autocomplete for what the viewer typed: searches that already found videos on xvideo first,
+ * then Google's. No repeats (letter case ignored), never the typed text itself, at most `max`.
+ */
+export function mergeSuggestions(typed: string, ours: string[], google: string[], max = 8) {
+  const seen = new Set([typed.toLowerCase()]);
+  const out: string[] = [];
+  for (const raw of [...ours, ...google]) {
+    const s = raw.replace(/\s+/g, " ").trim().slice(0, 100);
+    const k = s.toLowerCase();
+    if (!s || seen.has(k)) continue;
+    seen.add(k);
+    out.push(s);
+    if (out.length >= max) break;
+  }
+  return out;
 }

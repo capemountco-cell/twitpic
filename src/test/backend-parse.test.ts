@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   hashSecret,
   interleave,
+  localSearchFilter,
   verifySecret,
   newSessionToken,
   tokenHash,
@@ -16,6 +17,12 @@ import {
   bestVariant,
   cleanText,
   fromRow,
+  fxStatusToVideo,
+  mergeSuggestions,
+  parseGoogleSuggest,
+  searchesFromKeys,
+  suggestInput,
+  truncatedIdRanges,
   isVoterId,
   fxVideo,
   parseRange,
@@ -566,5 +573,103 @@ describe("trendNames", () => {
     expect(sizedPoster("https://pbs.twimg.com/amplify_video_thumb/1/img/abc.jpg", "small")).toBe(
       "https://pbs.twimg.com/amplify_video_thumb/1/img/abc?format=jpg&name=small",
     );
+  });
+});
+
+describe("saved-video search (when X can't be reached)", () => {
+  it("needs every word in the text, author name or handle", () => {
+    expect(localSearchFilter("Busty  Blonde!")).toBe(
+      "and=(or(text.ilike.*busty*,author_name.ilike.*busty*,author_handle.ilike.*busty*)," +
+        "or(text.ilike.*blonde*,author_name.ilike.*blonde*,author_handle.ilike.*blonde*))",
+    );
+  });
+  it("drops characters that would break the filter, and empty searches", () => {
+    expect(localSearchFilter("a,b)(*.")).toBeNull();
+    expect(localSearchFilter("é_x),(")).toBe(
+      "and=(or(text.ilike.*é_x*,author_name.ilike.*é_x*,author_handle.ilike.*é_x*))",
+    );
+  });
+});
+
+describe("share links", () => {
+  it("finds the ids a cut-off code could have come from", () => {
+    // "2xlWZb7" decodes to 144157215877; the full code was 4 characters longer.
+    const ranges = truncatedIdRanges("144157215877");
+    const id = 2130115458632237471n;
+    expect(ranges.some(([lo, hi]) => BigInt(lo) <= id && id <= BigInt(hi))).toBe(true);
+    for (const [lo, hi] of ranges) {
+      expect(lo).toHaveLength(19);
+      expect(hi).toHaveLength(19);
+    }
+    expect(truncatedIdRanges("2130115458632237471")).toEqual([]);
+    expect(truncatedIdRanges("abc")).toEqual([]);
+  });
+
+  it("builds a video from an FxTwitter status", () => {
+    const body = {
+      tweet: {
+        id: "2130115458632237471",
+        url: "https://x.com/someone/status/2130115458632237471",
+        text: "hello",
+        author: {
+          screen_name: "someone",
+          name: "Some One",
+          avatar_url: "https://pbs.twimg.com/a.jpg",
+        },
+        created_timestamp: 1765000000,
+        likes: 10,
+        retweets: 2,
+        replies: 1,
+        views: 500,
+        bookmarks: 3,
+        lang: "en",
+        possibly_sensitive: true,
+        media: {
+          videos: [
+            {
+              url: "https://video.twimg.com/v.mp4",
+              thumbnail_url: "https://pbs.twimg.com/t.jpg",
+              width: 720,
+              height: 1280,
+              duration: 12.5,
+            },
+          ],
+        },
+      },
+    };
+    const v = fxStatusToVideo(body);
+    expect(v?.id).toBe("2130115458632237471");
+    expect(v?.author.handle).toBe("someone");
+    expect(v?.sensitive).toBe(true);
+    expect(v?.stats.likes).toBe(10);
+    expect(v?.video.url).toContain("video.twimg.com");
+    expect(v?.createdAt).toBe(new Date(1765000000 * 1000).toISOString());
+    expect(fxStatusToVideo({ tweet: { ...body.tweet, media: {} } })).toBeNull();
+    expect(fxStatusToVideo({})).toBeNull();
+  });
+});
+
+describe("search autocomplete", () => {
+  it("reads Google's answer", () => {
+    expect(parseGoogleSuggest(["bus", ["busty", "bus times", 3, ""]])).toEqual([
+      "busty",
+      "bus times",
+    ]);
+    expect(parseGoogleSuggest({})).toEqual([]);
+  });
+  it("reads past searches from cache keys", () => {
+    expect(searchesFromKeys(["search:busty|sensitive", "search:bus driver", "trends"])).toEqual([
+      "busty",
+      "bus driver",
+    ]);
+  });
+  it("puts xvideo searches first, drops repeats and the typed text", () => {
+    expect(mergeSuggestions("bus", ["busty", "bus"], ["Busty", "bus times", "bus 12"], 3)).toEqual([
+      "busty",
+      "bus times",
+      "bus 12",
+    ]);
+    expect(suggestInput("  hello   world ")).toBe("hello world");
+    expect(suggestInput("   ")).toBeNull();
   });
 });

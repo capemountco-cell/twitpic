@@ -80,6 +80,8 @@ enum Settings {
     static let adultKey = "adultLevel"
     /// Set once the viewer has confirmed they are 18 or older.
     static let ageConfirmedKey = "ageConfirmed"
+    /// Set once the first-launch age question has been answered (either way).
+    static let ageGateKey = "ageGateAnswered"
     /// Older builds' two switches, read once by migrateContentSettings().
     static let legacyShowSensitiveKey = "showSensitive"
     static let legacySensitiveOnlyKey = "sensitiveOnly"
@@ -98,8 +100,24 @@ enum Settings {
                       adult: defaults.string(forKey: adultKey) ?? "")
     }
 
+    /// The age gate's answer: sensitive and 18+ videos on for adults, safe videos only otherwise.
+    static func answerAgeGate(adult: Bool, _ defaults: UserDefaults = .standard) {
+        let level: ContentLevel = adult ? .show : .hide
+        defaults.set(level.rawValue, forKey: sensitiveKey)
+        defaults.set(level.rawValue, forKey: adultKey)
+        defaults.set(adult, forKey: ageConfirmedKey)
+        defaults.set(true, forKey: ageGateKey)
+    }
+
     /// Carries the old "Show sensitive videos" / "Only show sensitive videos" switches over once.
+    /// Anyone who already chose content settings (or confirmed 18+) isn't asked the age question.
     static func migrateContentSettings(_ defaults: UserDefaults = .standard) {
+        defer {
+            if defaults.bool(forKey: ageConfirmedKey) || defaults.object(forKey: sensitiveKey) != nil
+                || defaults.object(forKey: adultKey) != nil {
+                defaults.set(true, forKey: ageGateKey)
+            }
+        }
         guard defaults.object(forKey: sensitiveKey) == nil,
               defaults.bool(forKey: legacyShowSensitiveKey) else { return }
         let only = defaults.bool(forKey: legacySensitiveOnlyKey)
