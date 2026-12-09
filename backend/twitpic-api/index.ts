@@ -218,7 +218,7 @@ async function searchTwitter(
 
 // ---------- accounts that match a search (X hides their posts from search, not their profiles) ----------
 
-// deno-lint-ignore no-explicit-any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type J = any;
 
 /** How many matching accounts a search reads; each costs one timeline page (up to 20 posts). */
