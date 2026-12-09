@@ -108,13 +108,39 @@ final class APIClientTests: XCTestCase {
         XCTAssertEqual(items["limit"], "20")
         XCTAssertNil(items["safe"])
         XCTAssertTrue(url.absoluteString.hasPrefix("https://qxicmbqqyedtggaowvrr.supabase.co/functions/v1/twitpic-api"))
-        let all = APIClient().feedURL(range: .live, sort: .trending, filter: .all)
+        XCTAssertNil(items["adult"])
+        let all = APIClient().feedURL(range: .live, sort: .trending, filter: ContentFilter(sensitive: .show))
         XCTAssertTrue(all.absoluteString.contains("safe=0"))
-        let only = APIClient().feedURL(range: .live, sort: .trending, filter: .only)
+        XCTAssertFalse(all.absoluteString.contains("adult="))
+        let only = APIClient().feedURL(range: .live, sort: .trending, filter: ContentFilter(sensitive: .only, adult: .show))
         XCTAssertTrue(only.absoluteString.contains("safe=only"))
-        XCTAssertEqual(Settings.contentFilter(showSensitive: false, sensitiveOnly: true), .safe)
-        XCTAssertEqual(Settings.contentFilter(showSensitive: true, sensitiveOnly: false), .all)
-        XCTAssertEqual(Settings.contentFilter(showSensitive: true, sensitiveOnly: true), .only)
+        XCTAssertTrue(only.absoluteString.contains("adult=show"))
+        let adult = APIClient().feedURL(range: .live, sort: .trending, filter: ContentFilter(adult: .only))
+        XCTAssertFalse(adult.absoluteString.contains("safe="))
+        XCTAssertTrue(adult.absoluteString.contains("adult=only"))
+    }
+
+    func testContentSettings() {
+        XCTAssertEqual(Settings.contentFilter(sensitive: "", adult: "bogus"), .safe)
+        XCTAssertEqual(Settings.contentFilter(sensitive: "only", adult: "show"), ContentFilter(sensitive: .only, adult: .show))
+        // Only one row can be on Only: picking it on one turns the other's Only into Show.
+        let both = Settings.choose(.only, adultRow: true, current: ContentFilter(sensitive: .only, adult: .hide))
+        XCTAssertEqual(both, ContentFilter(sensitive: .show, adult: .only))
+        let back = Settings.choose(.only, adultRow: false, current: both)
+        XCTAssertEqual(back, ContentFilter(sensitive: .only, adult: .show))
+        XCTAssertEqual(Settings.choose(.hide, adultRow: true, current: back), ContentFilter(sensitive: .only, adult: .hide))
+        XCTAssertTrue(Settings.contentFooter(ContentFilter(adult: .only)).contains("only 18+"))
+        XCTAssertTrue(Settings.contentFooter(ContentFilter(sensitive: .only)).contains("leaving out 18+"))
+
+        let d = UserDefaults(suiteName: "content-migration-test")!
+        d.removePersistentDomain(forName: "content-migration-test")
+        d.set(true, forKey: Settings.legacyShowSensitiveKey)
+        d.set(true, forKey: Settings.legacySensitiveOnlyKey)
+        Settings.migrateContentSettings(d)
+        XCTAssertEqual(Settings.contentFilter(d), ContentFilter(sensitive: .only, adult: .hide))
+        XCTAssertTrue(d.bool(forKey: Settings.ageConfirmedKey))
+        XCTAssertNil(d.object(forKey: Settings.legacyShowSensitiveKey))
+        d.removePersistentDomain(forName: "content-migration-test")
     }
 
     func testActionURL() {

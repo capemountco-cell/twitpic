@@ -2,13 +2,14 @@
 //
 //   GET  ?action=feed&range=live|24h|3d|7d&sort=trending|likes|views|latest&limit=30&offset=0
 //        &safe=1 (X-safe only, default) | 0 (everything) | only (only videos X marks sensitive)
+//        &adult=hide (default) | show | only   (18+ adult videos, a part of the sensitive ones)
 //   GET  ?action=video&id=<tweet id>
 //   GET  ?action=health
 //   GET  ?action=topics                                         → {"topics": [names], "refreshedAt"}
 //   POST ?action=vote      {"id", "voter", "on"}               → {"votes"}
 //   Coins (header X-Twitpic-Device: <install uuid>, the device's wallet key):
 //   GET  ?action=wallet                                         → {"balance", "costs", "packs", ...}
-//   POST ?action=search    {"q", "safe"}  (free while today's shared pool lasts, then 1 coin)
+//   POST ?action=search    {"q", "safe", "adult"}  (free while today's shared pool lasts, then 1 coin)
 //                                                               → {"query", "videos", "balance", "free"}
 //   POST ?action=refresh   {"range"}            (2 coins)       → {"refreshedAt", "balance"}
 //   POST ?action=checkout  {"pack", "platform": "web"|"ios"}    → {"url"}   (Stripe Checkout)
@@ -16,7 +17,7 @@
 //   GET  ?action=checkout_done&session_id=…  (iOS return page: redirects to twitpic://coins?…)
 //   POST ?action=view      {"id"}   (counts one site view per device per video per day)
 //   POST ?action=events    {"events": [{"kind", "id"?, "value"?, "q"?}]}  (engagement → taste profile)
-//   GET  ?action=foryou&limit=30&safe=…&exclude=<ids>  (personalized ranking of stored videos)
+//   GET  ?action=foryou&limit=30&safe=…&adult=…&exclude=<ids>  (personalized ranking of stored videos)
 //   POST ?action=taste_reset                             (forgets this device's events and taste)
 //   Admin center: one account, password + PIN; the first visitor creates it.
 //   POST ?action=admin_status → {"exists"} · admin_setup / admin_login {"password","pin"} → {"token"}
@@ -27,6 +28,8 @@
 // when a viewer pays for a refresh, cached in public.twitpic_videos and served from there. Spending is
 // capped at the admin-set daily TwitterAPI.io credit cap. The TwitterAPI.io and Stripe keys
 // (TWITTERAPI_IO_KEY, STRIPE_SECRET_KEY) stay in this function's secrets and never reach a device.
+// Sensitive videos' posters and text are checked for 18+ adult content by OpenAI's free moderation
+// model (OPENAI_API_KEY, a project secret) once each; the answer is stored in twitpic_videos.adult.
 import {
   DEFAULT_LIMITS,
   parseLimits,
@@ -44,6 +47,10 @@ import {
   parseSearchPage,
   parseSort,
   parseSafety,
+  parseAdult,
+  contentPlan,
+  allowedBy,
+  sizedPoster,
   searchKey,
   searchQuery,
   sortVideos,
@@ -291,6 +298,7 @@ async function upsertVideos(videos: Video[], sensitive = false): Promise<void> {
     ),
   });
   if (!r.ok) console.error("upsert", r.status, await r.text());
+  else if (sensitive) checkAdultLater(videos.map((v) => v.id));
 }
 
 type Fetch = { fetch_key: string; tweet_ids: string[]; fetched_at: string; error: string | null };
@@ -380,7 +388,8 @@ async function refreshRange(range: Range, sensitive = false): Promise<boolean> {
 }
 
 async function loadRows(query: string): Promise<Video[]> {
-  const r = await db(`twitpic_videos?${query}`);
+  // Videos the 18+ check hid for everyone never leave the database.
+  const r = await db(`twitpic_videos?${query}&hidden=is.false`);
   if (!r.ok) throw new Error(`db ${r.status}`);
   const rows = (await r.json()) as Row[];
   hashLater(rows.filter((x) => x.poster_hash == null).map((x) => x.tweet_id));
@@ -448,6 +457,151 @@ async function hashPosters(ids: string[]): Promise<void> {
   await Promise.all(Array.from({ length: 10 }, worker));
 }
 
+// ---------- 18+ check (which sensitive videos are adult content) ----------
+
+// OpenAI's moderation model scores a post's text and poster for sexual content apart from violence,
+// so it splits X's one "sensitive" mark in two. It is free to call.
+const MODERATION_URL = "https://api.openai.com/v1/moderations";
+const MODERATION_MODEL = "omni-moderation-latest";
+/**
+ * A poster or text scoring at least this for "sexual" counts as 18+. Low on purpose: X's adult posts
+ * are teasers (a caption and a cropped poster), which score 0.06–0.9, while news, violence and
+ * everything else X marks sensitive scores under 0.005.
+ */
+const ADULT_SCORE = 0.05;
+/** Kept low on purpose: a possible minor hides the video for everyone. */
+const MINOR_SCORE = 0.2;
+/** How many unchecked videos one request checks in the background. */
+const ADULT_BATCH = 48;
+const checkingAdult = new Set<string>();
+/** After the key is refused or rate-limited, checks wait this long (instead of retrying in a storm). */
+let adultPausedUntil = 0;
+
+const adultKey = () => Deno.env.get("OPENAI_API_KEY") ?? "";
+const adultReady = () => !!adultKey() && Date.now() >= adultPausedUntil;
+
+type AdultRow = {
+  tweet_id: string;
+  poster_url: string | null;
+  text: string;
+  author_name: string;
+};
+
+/** Checks these videos for 18+ after the response is sent. */
+function checkAdultLater(ids: string[]): void {
+  const todo = ids
+    .filter((id) => !checkingAdult.has(id))
+    .slice(0, ADULT_BATCH - checkingAdult.size);
+  if (!todo.length || !adultReady()) return;
+  for (const id of todo) checkingAdult.add(id);
+  const job = checkAdult(todo)
+    .catch((e) => console.error("adult check", String(e)))
+    .finally(() => todo.forEach((id) => checkingAdult.delete(id)));
+  const rt = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime;
+  if (rt) rt.waitUntil(job);
+  else void job;
+}
+
+/** Sensitive videos still waiting for their 18+ check get one, in the background. */
+async function checkPendingAdult(): Promise<void> {
+  if (!adultReady()) return;
+  const r = await db(
+    "twitpic_videos?select=tweet_id&sensitive=eq.true&adult=is.null&order=tweeted_at.desc&limit=" +
+      ADULT_BATCH,
+  );
+  if (r.ok) checkAdultLater(((await r.json()) as { tweet_id: string }[]).map((x) => x.tweet_id));
+}
+
+/** Runs the 18+ check on these videos now, stores each answer and returns the adult ones. */
+async function checkAdult(ids: string[]): Promise<Set<string>> {
+  const adult = new Set<string>();
+  if (!ids.length || !adultReady()) return adult;
+  const r = await db(
+    `twitpic_videos?select=tweet_id,poster_url,text,author_name&adult=is.null&tweet_id=in.(${ids
+      .map((i) => `"${i}"`)
+      .join(",")})`,
+  );
+  if (!r.ok) return adult;
+  const rows = (await r.json()) as AdultRow[];
+  let next = 0;
+  const worker = async () => {
+    while (next < rows.length && adultReady()) {
+      const row = rows[next++]!;
+      const result = await isAdult(row);
+      if (result === null) continue; // left unchecked; a later request tries again
+      const { verdict } = result;
+      if (verdict) adult.add(row.tweet_id);
+      const scores = { adult_score: result.sexual, minor_score: result.minors };
+      await db(`twitpic_videos?tweet_id=eq.${row.tweet_id}`, {
+        method: "PATCH",
+        headers: { Prefer: "return=minimal" },
+        // An adult video is sensitive too, wherever it came from, so safe pages never show it.
+        // Anything that may sexualise minors is hidden from everyone, in every mode.
+        body: JSON.stringify({
+          ...scores,
+          ...(verdict === "minor"
+            ? { adult: true, sensitive: true, hidden: true }
+            : verdict
+              ? { adult: true, sensitive: true }
+              : { adult: false }),
+        }),
+      });
+    }
+  };
+  await Promise.all(Array.from({ length: 8 }, worker));
+  return adult;
+}
+
+type AdultVerdict = { verdict: boolean | "minor"; sexual: number; minors: number };
+
+/**
+ * Whether a video is 18+ from its poster and text: "minor" if it may sexualise minors. Also returns the
+ * model's scores, stored so the cut-offs can be tuned later. Null if the check couldn't run.
+ */
+async function isAdult(row: AdultRow, textOnly = false): Promise<AdultVerdict | null> {
+  const input: unknown[] = [
+    { type: "text", text: `${row.author_name.slice(0, 60)}: ${row.text.slice(0, 500)}` },
+  ];
+  const img = textOnly ? null : sizedPoster(row.poster_url, "small");
+  if (img) input.push({ type: "image_url", image_url: { url: img } });
+  try {
+    const res = await fetch(MODERATION_URL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${adultKey()}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: MODERATION_MODEL, input }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 429) {
+      adultPausedUntil = Date.now() + (res.status === 429 ? 60_000 : 15 * 60_000);
+      throw new Error(`moderation ${res.status}: ${(await res.text()).slice(0, 160)}`);
+    }
+    if (!res.ok) {
+      const msg = (await res.text()).slice(0, 160);
+      // A poster OpenAI can't download: judge the text alone.
+      if (res.status === 400 && img) return await isAdult(row, true);
+      throw new Error(`moderation ${res.status}: ${msg}`);
+    }
+    const out = (await res.json()) as {
+      results?: {
+        categories?: Record<string, boolean>;
+        category_scores?: Record<string, number>;
+      }[];
+    };
+    const r0 = out.results?.[0];
+    if (!r0) throw new Error("moderation: no result");
+    const sexual = r0.category_scores?.["sexual"] ?? 0;
+    const minors = r0.category_scores?.["sexual/minors"] ?? 0;
+    const verdict =
+      r0.categories?.["sexual/minors"] === true || minors >= MINOR_SCORE
+        ? "minor"
+        : r0.categories?.["sexual"] === true || sexual >= ADULT_SCORE;
+    return { verdict, sexual, minors };
+  } catch (e) {
+    console.error("adult check", row.tweet_id, String(e));
+    return null;
+  }
+}
+
 // ---------- handlers ----------
 
 async function feed(p: URLSearchParams): Promise<Response> {
@@ -455,12 +609,13 @@ async function feed(p: URLSearchParams): Promise<Response> {
   const sort = parseSort(p.get("sort"));
   const limit = Math.min(Math.max(Number(p.get("limit")) || 30, 1), 60);
   const offset = Math.min(Math.max(Number(p.get("offset")) || 0, 0), 1200);
-  const safety = parseSafety(p.get("safe"));
+  const plan = contentPlan(parseSafety(p.get("safe")), parseAdult(p.get("adult")));
   const lim = await getLimits();
   const cfg = { ...RANGES[range], ...lim.ranges[range] };
   // "safe" uses the safe pull, "only" the sensitive pull, "all" both. Each pull only runs (and costs
   // credits) once someone asks for it.
-  const pulls = safety === "safe" ? [false] : safety === "only" ? [true] : [false, true];
+  const pulls = plan.pull === "safe" ? [false] : plan.pull === "only" ? [true] : [false, true];
+  if (plan.pull !== "safe") await checkPendingAdult();
   const states = await Promise.all(pulls.map((s) => ensureFresh(range, s, cfg.refreshMin)));
 
   // Serve the videos of the last successful pull (refreshes are daily, so a clock-based window would
@@ -472,7 +627,7 @@ async function feed(p: URLSearchParams): Promise<Response> {
     ids.length
       ? `tweet_id=in.(${ids.map((i) => `"${i}"`).join(",")})`
       : `tweeted_at=gte.${encodeURIComponent(since)}`,
-    safety === "safe" ? "sensitive=eq.false" : safety === "only" ? "sensitive=eq.true" : "",
+    plan.where,
   ]
     .filter(Boolean)
     .join("&");
@@ -497,7 +652,7 @@ async function feed(p: URLSearchParams): Promise<Response> {
         [
           "select=*",
           `tweeted_at=gte.${encodeURIComponent(week)}`,
-          safety === "safe" ? "sensitive=eq.false" : safety === "only" ? "sensitive=eq.true" : "",
+          plan.where,
           `order=${order}`,
           "limit=600",
         ]
@@ -667,7 +822,9 @@ async function search(req: Request): Promise<Response> {
   const body = await readBody(req);
   const raw = typeof body["q"] === "string" ? body["q"] : "";
   const lim = await getLimits();
-  const safety: Safety = parseSafety(body["safe"]);
+  const choice = { safety: parseSafety(body["safe"]), adult: parseAdult(body["adult"]) };
+  // The pull a viewer's choices need; which of its videos they see is decided after.
+  const safety: Safety = contentPlan(choice.safety, choice.adult).pull;
   const q = searchQuery(raw, lim.feed, safety);
   if (!q) return json({ error: "Type something to search" }, 400);
   const key = searchKey(raw) + (safety === "safe" ? "" : `|${safety}`);
@@ -750,9 +907,19 @@ async function search(req: Request): Promise<Response> {
     }
   }
   if (!ids.length) return json({ query: raw, videos: [], ...meta });
-  const rows = await loadRows(
-    `select=*&tweet_id=in.(${ids.map((i) => `"${i}"`).join(",")})${safety === "safe" ? "&sensitive=eq.false" : ""}`,
-  );
+  const idList = `tweet_id=in.(${ids.map((i) => `"${i}"`).join(",")})`;
+  let rows = await loadRows(`select=*&${idList}${safety === "safe" ? "&sensitive=eq.false" : ""}`);
+  const unchecked = rows.filter((v) => v.adult === undefined).map((v) => v.id);
+  if (safety !== "safe" && unchecked.length) {
+    // The unfiltered query also returns posts of accounts X flags as a whole, which arrive unmarked,
+    // so every result gets the 18+ check. When the viewer hides 18+ or wants only that, it runs now.
+    if (choice.adult === "show") checkAdultLater(unchecked);
+    else {
+      await checkAdult(unchecked);
+      rows = await loadRows(`select=*&${idList}`);
+    }
+  }
+  rows = rows.filter((v) => allowedBy(v, choice.safety, choice.adult));
   const byId = new Map(rows.map((v) => [v.id, v]));
   const ordered = ids.map((i) => byId.get(i)).filter((v): v is Video => !!v);
   return json({ query: raw, videos: lim.feed.dedupe ? dedupeVideos(ordered) : ordered, ...meta });
@@ -765,7 +932,8 @@ async function paidRefresh(req: Request): Promise<Response> {
   const body = await readBody(req);
   const range = parseRange(typeof body["range"] === "string" ? body["range"] : null);
   // A viewer who only sees sensitive videos refreshes that pull; everyone else the safe one.
-  const sensitive = parseSafety(body["safe"]) === "only";
+  const sensitive =
+    contentPlan(parseSafety(body["safe"]), parseAdult(body["adult"])).pull === "only";
   const key = rangeKey(range, sensitive);
   const lim = await getLimits();
   const cost = lim.refreshCost;
@@ -1048,7 +1216,7 @@ async function forYou(req: Request, p: URLSearchParams): Promise<Response> {
   const device = deviceOf(req);
   if (!device) return noDevice();
   const limit = Math.min(Math.max(Number(p.get("limit")) || 30, 1), 60);
-  const safety = parseSafety(p.get("safe"));
+  const plan = contentPlan(parseSafety(p.get("safe")), parseAdult(p.get("adult")));
   const exclude = new Set(
     (p.get("exclude") ?? "")
       .split(",")
@@ -1058,13 +1226,11 @@ async function forYou(req: Request, p: URLSearchParams): Promise<Response> {
   const lim = await getLimits();
   // Keep the live window pulling as the Live tab did (same schedule, same credit cap).
   const cfg = { ...RANGES.live, ...lim.ranges.live };
-  const pulls = safety === "safe" ? [false] : safety === "only" ? [true] : [false, true];
+  const pulls = plan.pull === "safe" ? [false] : plan.pull === "only" ? [true] : [false, true];
+  if (plan.pull !== "safe") await checkPendingAdult();
   const states = await Promise.all(pulls.map((s) => ensureFresh("live", s, cfg.refreshMin)));
   const since = new Date(Date.now() - FORYOU_DAYS * 86400_000).toISOString();
-  const filter = [
-    `tweeted_at=gte.${encodeURIComponent(since)}`,
-    safety === "safe" ? "sensitive=eq.false" : safety === "only" ? "sensitive=eq.true" : "",
-  ]
+  const filter = [`tweeted_at=gte.${encodeURIComponent(since)}`, plan.where]
     .filter(Boolean)
     .join("&");
   const [rows, taste, seen] = await Promise.all([

@@ -20,37 +20,119 @@ enum Theme {
     }
 }
 
-/// Which videos to ask the server for: X-safe only (default), everything, or only sensitive ones.
-enum ContentFilter: String {
-    case safe = "1", all = "0", only = "only"
-
-    /// The value sent as the search request's "safe" field.
-    var searchValue: Any {
+/// Hide, show alongside the rest, or show only: the choice for sensitive videos and for 18+ ones.
+enum ContentLevel: String, CaseIterable, Identifiable {
+    case hide, show, only
+    var id: String { rawValue }
+    var label: String {
         switch self {
-        case .safe: return true
-        case .all: return false
-        case .only: return "only"
+        case .hide: "Hide"
+        case .show: "Show"
+        case .only: "Only"
         }
     }
 }
 
+/// Which videos to ask the server for. Sensitive videos are the ones X marks as possibly sensitive
+/// (violence, shocking news, …); 18+ adult videos (nudity, sexual content) are a part of them that
+/// the server tells apart. Both are hidden by default.
+struct ContentFilter: Equatable {
+    var sensitive: ContentLevel = .hide
+    var adult: ContentLevel = .hide
+
+    static let safe = ContentFilter()
+
+    /// The feed's "safe" parameter, or nil for the default (X-safe only).
+    var safeParam: String? {
+        switch sensitive {
+        case .hide: nil
+        case .show: "0"
+        case .only: "only"
+        }
+    }
+
+    /// The "adult" parameter, or nil for the default (hidden).
+    var adultParam: String? { adult == .hide ? nil : adult.rawValue }
+
+    /// The value sent as a POST body's "safe" field.
+    var searchValue: Any {
+        switch sensitive {
+        case .hide: true
+        case .show: false
+        case .only: "only"
+        }
+    }
+
+    /// Stable key for caches and task ids.
+    var rawValue: String { "\(sensitive.rawValue)-\(adult.rawValue)" }
+
+    /// The query items for GET requests (nothing for the defaults).
+    var queryItems: [URLQueryItem] {
+        [safeParam.map { URLQueryItem(name: "safe", value: $0) },
+         adultParam.map { URLQueryItem(name: "adult", value: $0) }].compactMap { $0 }
+    }
+}
+
 enum Settings {
-    static let showSensitiveKey = "showSensitive"
-    /// With sensitive videos on: show only those (X's "possibly sensitive" posts) and nothing else.
-    static let sensitiveOnlyKey = "sensitiveOnly"
+    /// Sensitive videos (X's "possibly sensitive" posts): hide, show or only. A ContentLevel raw value.
+    static let sensitiveKey = "sensitiveLevel"
+    /// 18+ adult videos: hide, show or only. A ContentLevel raw value.
+    static let adultKey = "adultLevel"
+    /// Set once the viewer has confirmed they are 18 or older.
+    static let ageConfirmedKey = "ageConfirmed"
+    /// Older builds' two switches, read once by migrateContentSettings().
+    static let legacyShowSensitiveKey = "showSensitive"
+    static let legacySensitiveOnlyKey = "sensitiveOnly"
     /// Rankings show only vertical (portrait) videos.
     static let tallOnlyKey = "tallOnly"
     /// The player shows an "On X" button that opens the post on x.com. Off by default.
     static let showOnXKey = "showOnX"
 
-    static func contentFilter(showSensitive: Bool, sensitiveOnly: Bool) -> ContentFilter {
-        showSensitive ? (sensitiveOnly ? .only : .all) : .safe
+    static func contentFilter(sensitive: String, adult: String) -> ContentFilter {
+        ContentFilter(sensitive: ContentLevel(rawValue: sensitive) ?? .hide,
+                      adult: ContentLevel(rawValue: adult) ?? .hide)
     }
 
     static func contentFilter(_ defaults: UserDefaults = .standard) -> ContentFilter {
-        contentFilter(showSensitive: defaults.bool(forKey: showSensitiveKey),
-                      sensitiveOnly: defaults.bool(forKey: sensitiveOnlyKey))
+        contentFilter(sensitive: defaults.string(forKey: sensitiveKey) ?? "",
+                      adult: defaults.string(forKey: adultKey) ?? "")
     }
+
+    /// Carries the old "Show sensitive videos" / "Only show sensitive videos" switches over once.
+    static func migrateContentSettings(_ defaults: UserDefaults = .standard) {
+        guard defaults.object(forKey: sensitiveKey) == nil,
+              defaults.bool(forKey: legacyShowSensitiveKey) else { return }
+        let only = defaults.bool(forKey: legacySensitiveOnlyKey)
+        defaults.set((only ? ContentLevel.only : .show).rawValue, forKey: sensitiveKey)
+        defaults.set(true, forKey: ageConfirmedKey)
+        defaults.removeObject(forKey: legacyShowSensitiveKey)
+        defaults.removeObject(forKey: legacySensitiveOnlyKey)
+    }
+
+    /// Applies one row's new choice, keeping the pair consistent: only one row can be on Only (the
+    /// other drops to Show).
+    static func choose(_ level: ContentLevel, adultRow: Bool, current: ContentFilter) -> ContentFilter {
+        var f = current
+        if adultRow {
+            f.adult = level
+            if level == .only, f.sensitive == .only { f.sensitive = .show }
+        } else {
+            f.sensitive = level
+            if level == .only, f.adult == .only { f.adult = .show }
+        }
+        return f
+    }
+
+    /// The text under the two rows.
+    static func contentFooter(_ f: ContentFilter) -> String {
+        if f.adult == .only { return "Rankings, For you and Search show only 18+ adult videos." }
+        if f.sensitive == .only {
+            return "Rankings, For you and Search show only videos X marks as possibly sensitive"
+                + (f.adult == .show ? "." : ", leaving out 18+ adult ones.")
+        }
+        return "Sensitive covers videos X marks as possibly sensitive, like violence or shocking news. 18+ covers nudity and sexual content. Both are hidden unless you turn them on."
+    }
+
     /// Grid tiles play a silent preview of the video you're scrolling past (default on).
     static let autoplayPreviewsKey = "autoplayPreviews"
     /// The full player and the Live feed start with sound (default off). Grid previews never have sound.

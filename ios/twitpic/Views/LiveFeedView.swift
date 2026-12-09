@@ -61,9 +61,9 @@ struct LiveFeedView: View {
     /// The "Sound on when opening a video" setting: off until the viewer taps for sound, which is remembered.
     @AppStorage(Settings.soundOnOpenKey) private var soundOn = false
     private var muted: Binding<Bool> { Binding(get: { !soundOn }, set: { soundOn = !$0 }) }
-    @AppStorage(Settings.showSensitiveKey) private var showSensitive = false
-    @AppStorage(Settings.sensitiveOnlyKey) private var sensitiveOnly = false
-    private var filter: ContentFilter { Settings.contentFilter(showSensitive: showSensitive, sensitiveOnly: sensitiveOnly) }
+    @AppStorage(Settings.sensitiveKey) private var sensitiveLevel = ContentLevel.hide.rawValue
+    @AppStorage(Settings.adultKey) private var adultLevel = ContentLevel.hide.rawValue
+    private var filter: ContentFilter { Settings.contentFilter(sensitive: sensitiveLevel, adult: adultLevel) }
     @Environment(\.modelContext) private var context
 
     var body: some View {
