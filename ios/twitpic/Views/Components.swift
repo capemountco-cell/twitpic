@@ -36,9 +36,13 @@ struct VideoTile: View {
                         Image(systemName: "play.fill").font(.title2).foregroundStyle(.secondary)
                     }
                 }
+                // A poster wider than the tile spills past it when filled. clipped() hides that, but
+                // the spill still took taps, so the next tile opened this video. Only the tile's own
+                // rectangle takes taps.
+                .allowsHitTesting(false)
             }
             .overlay {
-                if previewing { GridPreview(url: video.video.url) }
+                if previewing { GridPreview(url: video.video.url).allowsHitTesting(false) }
             }
             .clipped()
             .contentShape(Rectangle())
