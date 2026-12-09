@@ -31,8 +31,9 @@
 // when a viewer pays for a refresh, cached in public.twitpic_videos and served from there. Spending is
 // capped at the admin-set daily TwitterAPI.io credit cap. The TwitterAPI.io and Stripe keys
 // (TWITTERAPI_IO_KEY, STRIPE_SECRET_KEY) stay in this function's secrets and never reach a device.
-// Sensitive videos' posters and text are checked for 18+ adult content by OpenAI's free moderation
-// model (OPENAI_API_KEY, a project secret) once each; the answer is stored in twitpic_videos.adult.
+// Sensitive videos are checked for 18+ adult content by OpenAI's free moderation model, judged on
+// the poster (the caption only supports it), once each (OPENAI_API_KEY, a project secret); the answer
+// is stored in twitpic_videos.adult.
 import {
   DEFAULT_LIMITS,
   parseLimits,
@@ -639,11 +640,14 @@ async function hashPosters(ids: string[]): Promise<void> {
 const MODERATION_URL = "https://api.openai.com/v1/moderations";
 const MODERATION_MODEL = "omni-moderation-latest";
 /**
- * A poster or text scoring at least this for "sexual" counts as 18+. Low on purpose: X's adult posts
- * are teasers (a caption and a cropped poster), which score 0.06–0.9, while news, violence and
- * everything else X marks sensitive scores under 0.005.
+ * 18+ is judged on the picture, not the caption: a podcast clip *about* sex scores 0.98 on its text
+ * alone, while its poster (people talking) scores near 0. A poster scoring at least POSTER_ADULT counts
+ * as 18+; one between POSTER_MAYBE and that counts only when the caption is clearly sexual too
+ * (X's teasers often crop the poster). Text alone never makes a video 18+.
  */
-const ADULT_SCORE = 0.05;
+const POSTER_ADULT = 0.3;
+const POSTER_MAYBE = 0.08;
+const TEXT_ADULT = 0.6;
 /** Kept low on purpose: a possible minor hides the video for everyone. */
 const MINOR_SCORE = 0.2;
 /** How many unchecked videos one request checks in the background. */
@@ -728,48 +732,55 @@ async function checkAdult(ids: string[]): Promise<Set<string>> {
 }
 
 type AdultVerdict = { verdict: boolean | "minor"; sexual: number; minors: number };
+type Scores = { sexual: number; minors: number; flaggedMinor: boolean };
+
+/** One moderation call on a single input (text or picture). Null for a picture OpenAI can't fetch. */
+async function moderate(input: unknown[]): Promise<Scores | null> {
+  const res = await fetch(MODERATION_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${adultKey()}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model: MODERATION_MODEL, input }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (res.status === 401 || res.status === 403 || res.status === 429) {
+    adultPausedUntil = Date.now() + (res.status === 429 ? 60_000 : 15 * 60_000);
+    throw new Error(`moderation ${res.status}: ${(await res.text()).slice(0, 160)}`);
+  }
+  if (res.status === 400) return null;
+  if (!res.ok) throw new Error(`moderation ${res.status}: ${(await res.text()).slice(0, 160)}`);
+  const out = (await res.json()) as {
+    results?: { categories?: Record<string, boolean>; category_scores?: Record<string, number> }[];
+  };
+  const r0 = out.results?.[0];
+  if (!r0) throw new Error("moderation: no result");
+  return {
+    sexual: r0.category_scores?.["sexual"] ?? 0,
+    minors: r0.category_scores?.["sexual/minors"] ?? 0,
+    flaggedMinor: r0.categories?.["sexual/minors"] === true,
+  };
+}
 
 /**
- * Whether a video is 18+ from its poster and text: "minor" if it may sexualise minors. Also returns the
- * model's scores, stored so the cut-offs can be tuned later. Null if the check couldn't run.
+ * Whether a video is 18+, judged on its poster with the caption as support: "minor" if either may
+ * sexualise minors. Returns the poster's sexual score (stored as adult_score, so the cut-offs can be
+ * re-tuned with SQL). Null if the check couldn't run.
  */
-async function isAdult(row: AdultRow, textOnly = false): Promise<AdultVerdict | null> {
-  const input: unknown[] = [
-    { type: "text", text: `${row.author_name.slice(0, 60)}: ${row.text.slice(0, 500)}` },
-  ];
-  const img = textOnly ? null : sizedPoster(row.poster_url, "small");
-  if (img) input.push({ type: "image_url", image_url: { url: img } });
+async function isAdult(row: AdultRow): Promise<AdultVerdict | null> {
+  const img = sizedPoster(row.poster_url, "small");
   try {
-    const res = await fetch(MODERATION_URL, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${adultKey()}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: MODERATION_MODEL, input }),
-      signal: AbortSignal.timeout(20_000),
-    });
-    if (res.status === 401 || res.status === 403 || res.status === 429) {
-      adultPausedUntil = Date.now() + (res.status === 429 ? 60_000 : 15 * 60_000);
-      throw new Error(`moderation ${res.status}: ${(await res.text()).slice(0, 160)}`);
-    }
-    if (!res.ok) {
-      const msg = (await res.text()).slice(0, 160);
-      // A poster OpenAI can't download: judge the text alone.
-      if (res.status === 400 && img) return await isAdult(row, true);
-      throw new Error(`moderation ${res.status}: ${msg}`);
-    }
-    const out = (await res.json()) as {
-      results?: {
-        categories?: Record<string, boolean>;
-        category_scores?: Record<string, number>;
-      }[];
-    };
-    const r0 = out.results?.[0];
-    if (!r0) throw new Error("moderation: no result");
-    const sexual = r0.category_scores?.["sexual"] ?? 0;
-    const minors = r0.category_scores?.["sexual/minors"] ?? 0;
+    const [text, pic] = await Promise.all([
+      moderate([
+        { type: "text", text: `${row.author_name.slice(0, 60)}: ${row.text.slice(0, 500)}` },
+      ]),
+      img ? moderate([{ type: "image_url", image_url: { url: img } }]) : Promise.resolve(null),
+    ]);
+    const t = text ?? { sexual: 0, minors: 0, flaggedMinor: false };
+    const sexual = pic?.sexual ?? 0;
+    const minors = Math.max(t.minors, pic?.minors ?? 0);
     const verdict =
-      r0.categories?.["sexual/minors"] === true || minors >= MINOR_SCORE
+      t.flaggedMinor || pic?.flaggedMinor || minors >= MINOR_SCORE
         ? "minor"
-        : r0.categories?.["sexual"] === true || sexual >= ADULT_SCORE;
+        : sexual >= POSTER_ADULT || (sexual >= POSTER_MAYBE && t.sexual >= TEXT_ADULT);
     return { verdict, sexual, minors };
   } catch (e) {
     console.error("adult check", row.tweet_id, String(e));
