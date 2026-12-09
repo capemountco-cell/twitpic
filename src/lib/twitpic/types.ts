@@ -29,3 +29,25 @@ export function isTall(v: Video): boolean {
   const { width, height } = v.video;
   return !!width && !!height && width / height < 0.9;
 }
+
+/** How search results are ordered. They arrive most relevant first; the rest re-sort on the device. */
+export type SearchSort = "relevant" | "likes" | "views" | "newest";
+
+export const SEARCH_SORTS: { id: SearchSort; label: string; heading: string }[] = [
+  { id: "relevant", label: "Relevant", heading: "Most relevant" },
+  { id: "likes", label: "Most liked", heading: "Most liked" },
+  { id: "views", label: "Most viewed", heading: "Most viewed" },
+  { id: "newest", label: "Newest", heading: "Newest" },
+];
+
+/** Search results in the chosen order; "relevant" keeps the server's order. Never changes `videos`. */
+export function sortSearchResults(videos: Video[], sort: SearchSort): Video[] {
+  if (sort === "relevant") return videos;
+  const key = (v: Video) =>
+    sort === "likes"
+      ? v.stats.likes
+      : sort === "views"
+        ? v.stats.views
+        : Date.parse(v.createdAt) || 0;
+  return [...videos].sort((a, b) => key(b) - key(a));
+}

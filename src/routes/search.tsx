@@ -14,7 +14,7 @@ import { SuggestionList, useSuggestions } from "@/components/twitpic/Suggestions
 import { useQueryClient } from "@tanstack/react-query";
 import { openCoins, setSearchResult, useWallet } from "@/lib/twitpic/coins";
 import { contentKey, readSettings, useSettings } from "@/lib/twitpic/settings";
-import type { Video } from "@/lib/twitpic/types";
+import { SEARCH_SORTS, sortSearchResults, type SearchSort, type Video } from "@/lib/twitpic/types";
 
 // Paid results are kept for this browser session, so going back or reloading doesn't charge again.
 const CACHE = "twitpic.searches.v1";
@@ -49,9 +49,9 @@ export const Route = createFileRoute("/search")({
   head: () => ({
     meta: [
       { title: "Search videos — xvideo" },
-      { name: "description", content: "Find popular videos on X by topic." },
+      { name: "description", content: "Find videos on X by topic." },
       { property: "og:title", content: "Search videos — xvideo" },
-      { property: "og:description", content: "Find popular videos on X by topic." },
+      { property: "og:description", content: "Find videos on X by topic." },
     ],
   }),
   component: SearchPage,
@@ -63,6 +63,7 @@ function SearchPage() {
   const [text, setText] = useState(q);
   const [open, setOpen] = useState<number | null>(null);
   const [focused, setFocused] = useState(false);
+  const [sort, setSort] = useState<SearchSort>("relevant");
   const suggestions = useSuggestions(text, focused);
   // Only searches the user asked for in this session spend a coin; a shared ?q= link waits for a tap.
   const [requested, setRequested] = useState<string | null>(null);
@@ -116,7 +117,9 @@ function SearchPage() {
     // Runs once per search typed in the bottom bar.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [typedNow, q]);
-  const videos = res.data ?? [];
+  const videos = sortSearchResults(res.data ?? [], sort);
+  // A new search starts over in relevance order.
+  useEffect(() => setSort("relevant"), [q]);
   const coinError = res.error instanceof ApiError && res.error.code === "coins";
 
   return (
@@ -262,7 +265,8 @@ function SearchPage() {
               <div className="min-w-0 flex-1">
                 <h1 className="truncate text-[24px] font-extrabold leading-tight">{q}</h1>
                 <p className="text-[14px] text-muted-foreground">
-                  {videos.length} popular video{videos.length === 1 ? "" : "s"}
+                  {videos.length} video{videos.length === 1 ? "" : "s"} ·{" "}
+                  {SEARCH_SORTS.find((x) => x.id === sort)?.heading}
                 </p>
               </div>
               <button
@@ -276,6 +280,27 @@ function SearchPage() {
               >
                 <X className="size-[18px]" />
               </button>
+            </div>
+            <div
+              role="group"
+              aria-label="Sort results"
+              className="-mx-1 mt-3 flex gap-2 overflow-x-auto px-1 pb-1"
+            >
+              {SEARCH_SORTS.map((x) => (
+                <button
+                  key={x.id}
+                  type="button"
+                  aria-pressed={sort === x.id}
+                  onClick={() => setSort(x.id)}
+                  className={`h-9 shrink-0 rounded-full border px-4 text-[14px] font-semibold transition ${
+                    sort === x.id
+                      ? "border-foreground bg-foreground text-background"
+                      : "hover:bg-secondary"
+                  }`}
+                >
+                  {x.label}
+                </button>
+              ))}
             </div>
             <div className="mt-3 grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4">
               {videos.map((v, i) => (

@@ -57,6 +57,7 @@ import {
   sizedPoster,
   searchKey,
   localSearchFilter,
+  rankByRelevance,
   searchQuery,
   sortVideos,
   capDiversity,
@@ -1139,7 +1140,12 @@ async function search(req: Request): Promise<Response> {
   }
   rows = rows.filter((v) => allowedBy(v, choice.safety, choice.adult));
   const byId = new Map(rows.map((v) => [v.id, v]));
-  const ordered = ids.map((i) => byId.get(i)).filter((v): v is Video => !!v);
+  // Search results go by how well they match the words, never by popularity; the apps can re-sort
+  // them by likes, views or date.
+  const ordered = rankByRelevance(
+    ids.map((i) => byId.get(i)).filter((v): v is Video => !!v),
+    raw,
+  );
   const videos = lim.feed.dedupe ? dedupeVideos(ordered) : ordered;
   return json({ query: raw, videos, ...meta, ...(fallback ? { saved: true } : {}) });
 }
@@ -1153,7 +1159,7 @@ async function savedResults(state: Fetch | null, raw: string, safety: Safety): P
   const filter = localSearchFilter(raw);
   if (!filter) return [];
   const r = await db(
-    `twitpic_videos?select=tweet_id&${filter}&hidden=is.false${safety === "safe" ? "&sensitive=eq.false" : ""}&order=like_count.desc.nullslast&limit=60`,
+    `twitpic_videos?select=tweet_id&${filter}&hidden=is.false${safety === "safe" ? "&sensitive=eq.false" : ""}&order=tweeted_at.desc&limit=60`,
   ).catch(() => null);
   if (!r?.ok) return [];
   return ((await r.json()) as { tweet_id: string }[]).map((x) => x.tweet_id);

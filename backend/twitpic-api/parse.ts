@@ -463,6 +463,54 @@ export function localSearchFilter(q: string): string | null {
   return `and=(${words.map(any).join(",")})`;
 }
 
+/** Lowercase words and hashtags of a text, with links and punctuation dropped. */
+type Searchable = { text: string; author: { name: string; handle: string } };
+
+function relevanceWords(s: string): string[] {
+  return s
+    .toLowerCase()
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(/[^\p{L}\p{N}_ ]+/gu, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+/**
+ * How well a video matches a search, from its words alone: likes, views and age play no part.
+ * A word of the search that stands as a whole word in the post counts most, part of a word less,
+ * the author's name or handle least; the whole phrase in order adds a bonus. 0 = no word matched.
+ */
+export function relevanceScore(v: Searchable, q: string): number {
+  const terms = [...new Set(relevanceWords(q))].slice(0, 8);
+  if (!terms.length) return 0;
+  const words = relevanceWords(v.text);
+  const text = ` ${words.join(" ")} `;
+  const who = relevanceWords(`${v.author.name} ${v.author.handle}`).join(" ");
+  let matched = 0;
+  let score = 0;
+  for (const t of terms) {
+    if (text.includes(` ${t} `)) score += 3;
+    else if (text.includes(t)) score += 2;
+    else if (who.includes(t)) score += 1;
+    else continue;
+    matched++;
+  }
+  if (terms.length > 1 && text.includes(` ${terms.join(" ")} `)) score += 4;
+  // Matching every word beats matching some of them strongly; a short post that is mostly the
+  // search beats a long one that mentions it in passing.
+  return (
+    matched * 100 + score * 10 + (matched ? Math.max(0, 10 - Math.floor(words.length / 6)) : 0)
+  );
+}
+
+/** Videos in order of relevanceScore; equal scores keep the order they came in. */
+export function rankByRelevance<T extends Searchable>(videos: T[], q: string): T[] {
+  return videos
+    .map((v, i) => ({ v, i, s: relevanceScore(v, q) }))
+    .sort((a, b) => b.s - a.s || a.i - b.i)
+    .map((x) => x.v);
+}
+
 export function searchKey(q: string): string {
   return "search:" + q.toLowerCase().replace(/\s+/g, " ").trim().slice(0, 100);
 }
