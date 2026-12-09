@@ -14,7 +14,8 @@ final class LiveFeedModel {
     /// Bumped when the list starts over, so the view scrolls back to the top.
     private(set) var generation = 0
     private var busy = false
-    private var exhausted = false
+    /// When a page last came back empty: the server is fetching more then, so ask again after a while.
+    private var emptyAt: Date?
     let api: APIClient
 
     init(api: APIClient = .shared) { self.api = api }
@@ -26,7 +27,7 @@ final class LiveFeedModel {
 
     /// Loads the next page once the viewer is five videos from the end.
     func loadMoreIfNeeded(current id: String?, filter: ContentFilter) async {
-        guard !exhausted, let id, let i = videos.firstIndex(where: { $0.id == id }), i >= videos.count - 5 else { return }
+        guard emptyAt.map({ Date().timeIntervalSince($0) > 20 }) ?? true, let id, let i = videos.firstIndex(where: { $0.id == id }), i >= videos.count - 5 else { return }
         await load(filter: filter, reset: false)
     }
 
@@ -39,7 +40,7 @@ final class LiveFeedModel {
             let page = try await api.forYou(limit: 20, exclude: reset ? [] : videos.map(\.id), filter: filter)
             sourceOffline = page.error != nil
             refreshedAt = page.refreshedAt
-            exhausted = page.videos.isEmpty
+            emptyAt = page.videos.isEmpty ? Date() : nil
             if reset {
                 videos = page.videos
                 generation += 1

@@ -1679,19 +1679,94 @@ async function tasteOf(device: string): Promise<Map<string, number>> {
   return new Map(rows.filter((x) => Math.abs(x.weight) > 0.05).map((x) => [x.feature, x.weight]));
 }
 
-async function seenBy(device: string): Promise<Set<string>> {
+/** The videos this device has had on screen in the last 30 days, with when it last saw each (ms). */
+async function seenBy(device: string): Promise<Map<string, number>> {
   const since = new Date(Date.now() - 30 * 86400_000).toISOString();
   const r = await db(
-    `twitpic_events?select=tweet_id&device_id=eq.${device}&kind=in.(view,watch,skip)` +
-      `&created_at=gte.${encodeURIComponent(since)}&order=created_at.desc&limit=3000`,
+    `twitpic_events?select=tweet_id,created_at&device_id=eq.${device}&kind=in.(view,watch,skip)` +
+      `&created_at=gte.${encodeURIComponent(since)}&order=created_at.desc&limit=5000`,
   );
-  if (!r.ok) return new Set();
-  return new Set(
-    ((await r.json()) as { tweet_id: string | null }[]).flatMap((x) => x.tweet_id ?? []),
+  const seen = new Map<string, number>();
+  if (!r.ok) return seen;
+  for (const x of (await r.json()) as { tweet_id: string | null; created_at: string }[]) {
+    if (x.tweet_id && !seen.has(x.tweet_id)) seen.set(x.tweet_id, Date.parse(x.created_at));
+  }
+  return seen;
+}
+
+/** A video seen this recently never comes back in For you, even when nothing new is left. */
+const FORYOU_REPEAT_AFTER_H = 24;
+/** Below this many unseen videos, For you pulls more from the accounts this device likes. */
+const FORYOU_LOW_WATER = 120;
+/** At most one such pull per device this often, and each account at most this often. */
+const TOPUP_EVERY_MIN = 10;
+const TOPUP_AUTHOR_EVERY_H = 6;
+/** Accounts read per pull (one timeline page of up to 20 posts each). */
+const TOPUP_AUTHORS = 6;
+
+/**
+ * Fresh videos for a device that has seen nearly everything stored: one timeline page from each of
+ * the accounts whose videos it liked or watched most (not read in the last few hours). Their profile
+ * timelines also carry posts X keeps out of search. Runs in the background; the next page has them.
+ */
+async function topUpFromTaste(device: string): Promise<void> {
+  if (!API_KEY || !(await claim(`topup:${device}`, TOPUP_EVERY_MIN))) return;
+  const lim = await getLimits();
+  if (lim.paused || (await creditsToday()) >= lim.dailyCreditCap) return;
+  const since = new Date(Date.now() - 30 * 86400_000).toISOString();
+  const r = await db(
+    `twitpic_events?select=tweet_id,kind&device_id=eq.${device}&kind=in.(like,watch,share)` +
+      `&created_at=gte.${encodeURIComponent(since)}&order=created_at.desc&limit=600`,
+  );
+  if (!r.ok) return;
+  const events = (await r.json()) as { tweet_id: string | null; kind: string }[];
+  const weight = new Map<string, number>();
+  for (const e of events) {
+    if (e.tweet_id)
+      weight.set(e.tweet_id, (weight.get(e.tweet_id) ?? 0) + (e.kind === "watch" ? 1 : 3));
+  }
+  if (!weight.size) return;
+  const ids = [...weight.keys()].slice(0, 300);
+  const a = await db(
+    `twitpic_videos?select=tweet_id,author_handle&tweet_id=in.(${ids.map((i) => `"${i}"`).join(",")})`,
+  );
+  if (!a.ok) return;
+  const byAuthor = new Map<string, number>();
+  for (const row of (await a.json()) as { tweet_id: string; author_handle: string }[]) {
+    const h = row.author_handle?.toLowerCase();
+    if (h) byAuthor.set(h, (byAuthor.get(h) ?? 0) + (weight.get(row.tweet_id) ?? 0));
+  }
+  const ranked = [...byAuthor.entries()].sort((x, y) => y[1] - x[1]).map(([h]) => h);
+  const picks: string[] = [];
+  for (const h of ranked) {
+    if (picks.length >= TOPUP_AUTHORS) break;
+    if (await claim(`author:${h}`, TOPUP_AUTHOR_EVERY_H * 60)) picks.push(h);
+  }
+  const deadline = Date.now() + 25_000;
+  const pages = await Promise.all(
+    picks.map(async (h) => {
+      const body = await twitterGet(
+        "/twitter/user/last_tweets",
+        { userName: h, cursor: "" },
+        deadline,
+      );
+      const tweets: J[] = Array.isArray(body?.data?.tweets)
+        ? body.data.tweets
+        : Array.isArray(body?.tweets)
+          ? body.tweets
+          : [];
+      if (body) await addCredits(creditsFor(tweets.length));
+      return parseSearchPage({ tweets }).videos;
+    }),
+  );
+  const videos = pages.flat();
+  if (videos.length) await upsertVideos(videos, false);
+  console.log(
+    `topup device=${device.slice(0, 8)} authors=${picks.join(",")} videos=${videos.length}`,
   );
 }
 
-const FORYOU_DAYS = 14;
+const FORYOU_DAYS = 45;
 
 /** The device's "For you" page: stored videos it hasn't watched, ranked by its taste. */
 async function forYou(req: Request, p: URLSearchParams): Promise<Response> {
@@ -1722,7 +1797,7 @@ async function forYou(req: Request, p: URLSearchParams): Promise<Response> {
     .filter(Boolean)
     .join("&");
   const [rows, taste, seen] = await Promise.all([
-    loadRows(`select=*&${filter}&order=like_count.desc&limit=800`),
+    loadRows(`select=*&${filter}&order=like_count.desc&limit=2000`),
     tasteOf(device),
     seenBy(device),
   ]);
@@ -1738,18 +1813,23 @@ async function forYou(req: Request, p: URLSearchParams): Promise<Response> {
     weights: lim.feed.weights,
     gravity: lim.feed.gravity,
   };
-  let videos = rankForYou(
-    pool.filter((v) => !seen.has(v.id)),
-    taste,
-    opts,
-  );
+  const unseen = pool.filter((v) => !seen.has(v.id));
+  if (unseen.length < FORYOU_LOW_WATER) {
+    // Running out: pull more from the accounts this device likes, for the next pages.
+    const job = topUpFromTaste(device).catch((e) => console.error("topup", String(e)));
+    const rt = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } })
+      .EdgeRuntime;
+    if (rt) rt.waitUntil(job);
+  }
+  let videos = rankForYou(unseen, taste, opts);
   if (videos.length < limit) {
-    // Watched everything new: top up with already-seen videos, best matches first.
-    const again = rankForYou(
-      pool.filter((v) => seen.has(v.id)),
-      taste,
-      { ...opts, limit: limit - videos.length, explore: 0 },
-    );
+    // Watched everything new: top up only with videos not seen for a day, the longest ago first,
+    // so the same few never loop.
+    const cutoff = Date.now() - FORYOU_REPEAT_AFTER_H * 3600_000;
+    const again = pool
+      .filter((v) => (seen.get(v.id) ?? 0) < cutoff && seen.has(v.id))
+      .sort((x, y) => (seen.get(x.id) ?? 0) - (seen.get(y.id) ?? 0))
+      .slice(0, limit - videos.length);
     videos = [...videos, ...again];
   }
   return json({

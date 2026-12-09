@@ -146,11 +146,13 @@ struct RootView: View {
                 tabButton(.live, icon: .sparkles, label: "For you")
                 tabButton(.like, icon: .heart, label: "Like")
             }
+            // A little lower, closer to the edge, with the bar's height unchanged.
+            .padding(.top, 8)
         }
         .padding(.horizontal, 16)
         .padding(.top, 12)
         // Tucks the tab row a little into the home-indicator area so it sits closer to the edge.
-        .padding(.bottom, -6)
+        .padding(.bottom, -14)
         // Over For you the bar has no panel or edge: a shadow fades up from the bottom so the video
         // runs behind it, and the field is frosted glass. Elsewhere it stays the usual bar.
         .background {

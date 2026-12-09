@@ -95,6 +95,7 @@ struct RankingView: View {
                 ToolbarItem(placement: .topBarTrailing) { CoinBadge() }
             }
             .navigationBarTitleDisplayMode(.inline)
+            .roomyHeader()
             .sheet(isPresented: $showSettings) { SettingsView() }
             .environment(\.previewsPaused, tabHidden || player != nil)
             .fullScreenCover(item: $player) { target in
