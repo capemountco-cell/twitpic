@@ -30,7 +30,35 @@ export type Video = {
   posterHash?: string;
   /** True once the 18+ check found nudity or sexual content (only sensitive videos are checked). */
   adult?: boolean;
+  /** Who the video mainly shows, for the paid Women / Men filter; absent until classified. */
+  people?: People;
 };
+
+/** Who a video mainly shows. */
+export type People = "female" | "male" | "mixed" | "none";
+/** The paid filter: everyone, or only videos mainly showing women or men. */
+export type PeopleFilter = "all" | "female" | "male";
+
+export function parsePeopleFilter(v: unknown): PeopleFilter {
+  return v === "female" || v === "male" ? v : "all";
+}
+
+/** The classifier's answer ({"people":"female"} or a bare word) as a People value, else null. */
+export function parsePeopleAnswer(text: unknown): People | null {
+  if (typeof text !== "string") return null;
+  let word = text;
+  try {
+    const j = JSON.parse(text) as { people?: unknown };
+    if (typeof j?.people === "string") word = j.people;
+  } catch {
+    // a bare word
+  }
+  const w = word
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z]/g, "");
+  return w === "female" || w === "male" || w === "mixed" || w === "none" ? w : null;
+}
 
 export type Range = "live" | "24h" | "3d" | "7d";
 export type Sort = "trending" | "likes" | "views" | "latest";
@@ -117,6 +145,8 @@ export type Limits = {
   searchCacheMin: number;
   /** Stops every TwitterAPI.io call; the site keeps serving what it has. */
   paused: boolean;
+  /** One-time coins to unlock the Women / Men filter (0 = free for everyone). */
+  peopleFilterCost: number;
   packs: Pack[];
   ranges: Record<Range, RangeLimits>;
   /** How rankings are curated: duplicates, diversity, scoring and blocked words. */
@@ -190,6 +220,7 @@ export const DEFAULT_LIMITS: Limits = {
   refreshCooldownMin: 5,
   searchCacheMin: 20,
   paused: false,
+  peopleFilterCost: 1000,
   packs: [
     { id: "small", coins: 50, cents: 99 },
     { id: "large", coins: 300, cents: 499 },
@@ -314,6 +345,7 @@ export function parseLimits(raw: unknown): Limits {
     refreshCooldownMin: int(r["refreshCooldownMin"], d.refreshCooldownMin, 0, 1440),
     searchCacheMin: int(r["searchCacheMin"], d.searchCacheMin, 0, 1440),
     paused: typeof r["paused"] === "boolean" ? r["paused"] : d.paused,
+    peopleFilterCost: int(r["peopleFilterCost"], d.peopleFilterCost, 0, 100_000),
     packs,
     ranges,
     feed: parseFeed(r["feed"]),
@@ -957,6 +989,8 @@ export type Row = {
   /** Poster dHash ("" when the poster is flat); null until hashed. toRow never writes it. */
   poster_hash?: string | null;
   adult?: boolean | null;
+  /** Set by the people classifier; toRow never writes it. */
+  people?: string | null;
 };
 
 export function toRow(v: Video): Row {
@@ -1016,6 +1050,9 @@ export function fromRow(r: Row): Video {
     votes: Number(r.vote_count ?? 0),
     ...(r.poster_hash ? { posterHash: r.poster_hash } : {}),
     ...(r.adult != null ? { adult: r.adult } : {}),
+    ...(r.people === "female" || r.people === "male" || r.people === "mixed" || r.people === "none"
+      ? { people: r.people }
+      : {}),
   };
 }
 

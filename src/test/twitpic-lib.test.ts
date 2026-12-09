@@ -16,6 +16,7 @@ import {
   canWatch,
   chooseContent,
   contentFooter,
+  contentKey,
   contentParams,
   parseSettings,
 } from "@/lib/twitpic/settings";
@@ -134,6 +135,7 @@ describe("playback settings", () => {
       sensitive: "hide",
       adult: "hide",
       age: "unasked",
+      people: "all",
     });
     expect(parseSettings("{oops")).toEqual(DEFAULT_SETTINGS);
     expect(parseSettings(JSON.stringify({ autoplayPreviews: false, soundOnOpen: "x" }))).toEqual({
@@ -144,6 +146,7 @@ describe("playback settings", () => {
       sensitive: "hide",
       adult: "hide",
       age: "unasked",
+      people: "all",
     });
   });
 });
@@ -229,5 +232,23 @@ describe("coin packs", () => {
   it("estimates days left at the current pace", () => {
     expect(daysLeft(74, 5)).toBe(14);
     expect(daysLeft(74, 0)).toBeNull();
+  });
+});
+
+describe("people filter settings", () => {
+  it("adds people to the API params and cache key only when filtering", () => {
+    expect(contentParams({ sensitive: "hide", adult: "hide", people: "all" })).toEqual({});
+    expect(contentParams({ sensitive: "show", adult: "show", people: "female" })).toEqual({
+      safe: "0",
+      adult: "show",
+      people: "female",
+    });
+    expect(contentKey({ sensitive: "hide", adult: "hide" })).toBe("hide-hide");
+    expect(contentKey({ sensitive: "hide", adult: "hide", people: "male" })).toBe("hide-hide-male");
+  });
+  it("keeps a saved filter and defaults to everyone", () => {
+    expect(parseSettings(null).people).toBe("all");
+    expect(parseSettings('{"people":"male"}').people).toBe("male");
+    expect(parseSettings('{"people":"robots"}').people).toBe("all");
   });
 });

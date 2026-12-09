@@ -341,3 +341,17 @@ alter table public.twitpic_videos add column if not exists adult boolean;
 create index if not exists twitpic_videos_adult_pending_idx on public.twitpic_videos (tweeted_at desc) where sensitive and adult is null;
 alter table public.twitpic_videos add column if not exists hidden boolean not null default false; -- migration twitpic_videos_hidden: hidden from every mode
 alter table public.twitpic_videos add column if not exists adult_score real, add column if not exists minor_score real;
+
+-- Who a video mainly shows (for the paid Women / Men filter); null until classified.
+alter table public.twitpic_videos add column if not exists people text
+  check (people in ('female', 'male', 'mixed', 'none'));
+create index if not exists twitpic_videos_people_idx on public.twitpic_videos (people);
+-- One-time coin unlocks per device (e.g. 'people'). Service role only.
+create table if not exists public.twitpic_unlocks (
+  device_id text not null,
+  feature text not null,
+  coins integer not null default 0,
+  created_at timestamptz not null default now(),
+  primary key (device_id, feature)
+);
+alter table public.twitpic_unlocks enable row level security;

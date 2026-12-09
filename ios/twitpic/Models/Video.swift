@@ -88,7 +88,12 @@ struct CoinPack: Codable, Sendable, Identifiable, Hashable {
 }
 
 struct Wallet: Codable, Sendable {
-    struct Costs: Codable, Sendable { let search: Int; let refresh: Int }
+    struct Costs: Codable, Sendable {
+        let search: Int
+        let refresh: Int
+        /// The one-time price of the Women / Men filter (older servers leave it out).
+        var people: Int?
+    }
     let balance: Int
     var freeSearchesLeft: Int?
     let costs: Costs
@@ -97,6 +102,14 @@ struct Wallet: Codable, Sendable {
     let payments: Bool
     var freeSearchesPerDay: Int?
     var usage: CoinUsage?
+    /// One-time features this device has bought ("people").
+    var unlocks: [String]?
+}
+
+/// What an unlock leaves: the new balance and everything this device has unlocked.
+struct UnlockResult: Decodable, Sendable {
+    let balance: Int
+    let unlocks: [String]
 }
 
 /// This device's last 7 days of coin spending.

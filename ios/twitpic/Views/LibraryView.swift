@@ -68,6 +68,10 @@ struct SettingsView: View {
     @AppStorage(Settings.sensitiveKey) private var sensitiveLevel = ContentLevel.hide.rawValue
     @AppStorage(Settings.adultKey) private var adultLevel = ContentLevel.hide.rawValue
     @AppStorage(Settings.ageConfirmedKey) private var ageConfirmed = false
+    @AppStorage(Settings.peopleKey) private var peopleLevel = PeopleFilter.all.rawValue
+    private let coins = CoinStore.shared
+    /// Women or men, waiting for the unlock confirmation.
+    @State private var pendingPeople: PeopleFilter?
     /// A choice that waits for the age confirmation.
     @State private var pendingFilter: ContentFilter?
     @AppStorage(Settings.autoplayPreviewsKey) private var autoplayPreviews = true
@@ -124,6 +128,7 @@ struct SettingsView: View {
                 } message: {
                     Text("Sensitive videos can include violence or shocking news. 18+ videos include nudity and sexual content.")
                 }
+                peopleSection
                 Section {
                     Button(resetLabel, role: .destructive) { askReset = true }
                         .disabled(resetState == .busy || resetState == .done)
@@ -162,6 +167,78 @@ struct SettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
+            // Settings is itself a sheet, so the coin sheet opens on top of it from here.
+            .sheet(isPresented: Binding(get: { coins.showSheet }, set: { coins.showSheet = $0 })) { CoinsSheet() }
+        }
+    }
+
+    private var people: PeopleFilter { coins.hasPeopleFilter ? PeopleFilter(rawValue: peopleLevel) ?? .all : .all }
+
+    /// Everyone / Women / Men. Women and men are a one-time coin unlock.
+    private var peopleSection: some View {
+        Section {
+            LabeledContent {
+                Picker("Show videos of", selection: Binding(
+                    get: { people },
+                    set: { choose($0) }
+                )) {
+                    ForEach(PeopleFilter.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .disabled(coins.unlocking)
+            } label: {
+                if coins.hasPeopleFilter {
+                    Text("Show videos of")
+                } else {
+                    Label("Show videos of", systemImage: "lock.fill")
+                }
+            }
+            if !coins.hasPeopleFilter {
+                Button {
+                    pendingPeople = .female
+                } label: {
+                    LabeledContent("Unlock once") {
+                        HStack(spacing: 4) {
+                            CoinIcon()
+                            Text(coins.peopleCost.formatted()).monospacedDigit()
+                        }
+                    }
+                }
+                .disabled(coins.unlocking)
+            }
+        } header: {
+            Text("People")
+        } footer: {
+            Text(coins.hasPeopleFilter
+                ? "Rankings and For you show only videos of the people you pick. Search shows everyone."
+                : "Show only videos of women or only videos of men in rankings and For you. A one-time unlock for \(coins.peopleCost.formatted()) coins; it stays on this device.")
+        }
+        .confirmationDialog("Unlock the people filter?", isPresented: Binding(
+            get: { pendingPeople != nil },
+            set: { if !$0 { pendingPeople = nil } }
+        ), titleVisibility: .visible) {
+            Button("Unlock for \(coins.peopleCost.formatted()) coins") {
+                let pick = pendingPeople ?? .female
+                pendingPeople = nil
+                Task {
+                    if await coins.unlockPeople() { peopleLevel = pick.rawValue }
+                }
+            }
+            Button("Cancel", role: .cancel) { pendingPeople = nil }
+        } message: {
+            Text("You have \(coins.balance.formatted()) coins. Unlocking lets you show only women or only men, whenever you like.")
+        }
+    }
+
+    private func choose(_ p: PeopleFilter) {
+        if p == .all || coins.hasPeopleFilter {
+            peopleLevel = p.rawValue
+        } else if coins.balance < coins.peopleCost {
+            coins.open("Showing only women or only men is a one-time unlock for \(coins.peopleCost.formatted()) coins.")
+        } else {
+            pendingPeople = p
         }
     }
 

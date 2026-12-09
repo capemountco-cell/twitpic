@@ -1,14 +1,19 @@
-import { VolumeX } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Lock, VolumeX } from "lucide-react";
 import { useId, useState } from "react";
 import { toast } from "sonner";
-import { resetTaste } from "@/lib/twitpic/api";
+import { ApiError, resetTaste, unlockFeature, type Wallet } from "@/lib/twitpic/api";
+import { WALLET_KEY, openCoins, useWallet } from "@/lib/twitpic/coins";
+import { CoinIcon } from "@/components/twitpic/icons";
 import { Segmented } from "@/components/twitpic/Segmented";
 import {
   chooseContent,
   contentFooter,
   updateSettings,
   useSettings,
+  PEOPLE_FILTERS,
   type ContentLevel,
+  type PeopleFilter,
   type Settings,
 } from "@/lib/twitpic/settings";
 
@@ -81,6 +86,104 @@ export function ContentSettings() {
       <p className="ml-1 mt-2 text-[13px] leading-[18px] text-muted-foreground">
         {contentFooter(s)}
       </p>
+    </section>
+  );
+}
+
+/**
+ * The paid Women / Men filter. A one-time coin unlock per browser (wallet); until then Women and
+ * Men offer the unlock instead.
+ */
+export function PeopleSettings() {
+  const s = useSettings();
+  const wallet = useWallet();
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const cost = wallet.data?.costs.people ?? 1000;
+  const unlocked = cost === 0 || !!wallet.data?.unlocks?.includes("people");
+
+  const buy = async (want: PeopleFilter) => {
+    if (busy) return;
+    const balance = wallet.data?.balance ?? 0;
+    if (balance < cost) {
+      openCoins(
+        `The Women / Men filter is a one-time unlock for ${cost.toLocaleString()} coins. You have ${balance.toLocaleString()}.`,
+      );
+      return;
+    }
+    if (
+      !window.confirm(
+        `Unlock the Women / Men filter for ${cost.toLocaleString()} coins? It's a one-time purchase on this browser.`,
+      )
+    )
+      return;
+    setBusy(true);
+    try {
+      const r = await unlockFeature("people");
+      qc.setQueryData<Wallet>(WALLET_KEY, (w) =>
+        w ? { ...w, balance: r.balance, unlocks: r.unlocks } : w,
+      );
+      updateSettings({ people: want });
+      toast.success("Filter unlocked", {
+        description: want === "female" ? "Showing videos of women." : "Showing videos of men.",
+      });
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "coins") openCoins("Not enough coins to unlock.");
+      else toast.error(e instanceof Error ? e.message : "Couldn't unlock");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const pick = (v: PeopleFilter) => {
+    if (v === "all" || unlocked) updateSettings({ people: v });
+    else void buy(v);
+  };
+
+  return (
+    <section aria-labelledby="people-heading" className="mt-6 max-w-xl">
+      <h2
+        id="people-heading"
+        className="ml-1 text-[13px] font-bold uppercase tracking-wide text-muted-foreground"
+      >
+        People
+      </h2>
+      <div className="mt-2 overflow-hidden rounded-xl border bg-card">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 text-[16px] font-semibold">
+              Show videos of
+              {!unlocked && <Lock className="size-3.5 text-muted-foreground" aria-label="Locked" />}
+            </div>
+            <p className="mt-0.5 text-[13px] leading-[18px] text-muted-foreground">
+              Videos that mainly show women or men. Sorted automatically, so a few may be off.
+            </p>
+          </div>
+          <fieldset disabled={busy} className="contents">
+            <Segmented
+              compact
+              label="Show videos of"
+              options={PEOPLE_FILTERS}
+              value={unlocked ? s.people : "all"}
+              onChange={pick}
+            />
+          </fieldset>
+        </div>
+        {!unlocked && (
+          <button
+            type="button"
+            onClick={() => void buy(s.people === "all" ? "female" : s.people)}
+            disabled={busy}
+            className="flex min-h-12 w-full items-center justify-between gap-3 border-t px-4 text-left text-[15px] font-semibold text-primary hover:bg-secondary disabled:opacity-60"
+          >
+            <span>Unlock once</span>
+            <span className="flex items-center gap-1.5">
+              <CoinIcon className="size-4" />
+              {cost.toLocaleString()}
+            </span>
+          </button>
+        )}
+      </div>
     </section>
   );
 }

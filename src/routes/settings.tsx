@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { AppShell } from "@/components/twitpic/AppShell";
 import {
   ContentSettings,
+  PeopleSettings,
   PlaybackSettings,
   RecommendationSettings,
 } from "@/components/twitpic/PlaybackSettings";
@@ -23,6 +24,7 @@ function SettingsPage() {
       <section className="mx-auto max-w-6xl px-4 pb-10 pt-5">
         <h1 className="text-[26px] font-extrabold tracking-tight">Settings</h1>
         <ContentSettings />
+        <PeopleSettings />
         <PlaybackSettings />
         <RecommendationSettings />
       </section>

@@ -33,12 +33,27 @@ enum ContentLevel: String, CaseIterable, Identifiable {
     }
 }
 
+/// Whose videos to show: everyone, or only videos of women or of men. Women and men are a paid
+/// one-time unlock; the server ignores the choice for a device that hasn't unlocked it.
+enum PeopleFilter: String, CaseIterable, Identifiable {
+    case all, female, male
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .all: "Everyone"
+        case .female: "Women"
+        case .male: "Men"
+        }
+    }
+}
+
 /// Which videos to ask the server for. Sensitive videos are the ones X marks as possibly sensitive
 /// (violence, shocking news, …); 18+ adult videos (nudity, sexual content) are a part of them that
 /// the server tells apart. Both are hidden by default.
 struct ContentFilter: Equatable {
     var sensitive: ContentLevel = .hide
     var adult: ContentLevel = .hide
+    var people: PeopleFilter = .all
 
     static let safe = ContentFilter()
 
@@ -64,12 +79,13 @@ struct ContentFilter: Equatable {
     }
 
     /// Stable key for caches and task ids.
-    var rawValue: String { "\(sensitive.rawValue)-\(adult.rawValue)" }
+    var rawValue: String { "\(sensitive.rawValue)-\(adult.rawValue)" + (people == .all ? "" : "-\(people.rawValue)") }
 
     /// The query items for GET requests (nothing for the defaults).
     var queryItems: [URLQueryItem] {
         [safeParam.map { URLQueryItem(name: "safe", value: $0) },
-         adultParam.map { URLQueryItem(name: "adult", value: $0) }].compactMap { $0 }
+         adultParam.map { URLQueryItem(name: "adult", value: $0) },
+         people == .all ? nil : URLQueryItem(name: "people", value: people.rawValue)].compactMap { $0 }
     }
 }
 
@@ -78,6 +94,8 @@ enum Settings {
     static let sensitiveKey = "sensitiveLevel"
     /// 18+ adult videos: hide, show or only. A ContentLevel raw value.
     static let adultKey = "adultLevel"
+    /// Everyone, women or men (a PeopleFilter raw value). Women and men need the one-time unlock.
+    static let peopleKey = "peopleFilter"
     /// Set once the viewer has confirmed they are 18 or older.
     static let ageConfirmedKey = "ageConfirmed"
     /// Set once the first-launch age question has been answered (either way).
@@ -90,14 +108,16 @@ enum Settings {
     /// The player shows an "On X" button that opens the post on x.com. Off by default.
     static let showOnXKey = "showOnX"
 
-    static func contentFilter(sensitive: String, adult: String) -> ContentFilter {
+    static func contentFilter(sensitive: String, adult: String, people: String = "") -> ContentFilter {
         ContentFilter(sensitive: ContentLevel(rawValue: sensitive) ?? .hide,
-                      adult: ContentLevel(rawValue: adult) ?? .hide)
+                      adult: ContentLevel(rawValue: adult) ?? .hide,
+                      people: PeopleFilter(rawValue: people) ?? .all)
     }
 
     static func contentFilter(_ defaults: UserDefaults = .standard) -> ContentFilter {
         contentFilter(sensitive: defaults.string(forKey: sensitiveKey) ?? "",
-                      adult: defaults.string(forKey: adultKey) ?? "")
+                      adult: defaults.string(forKey: adultKey) ?? "",
+                      people: defaults.string(forKey: peopleKey) ?? "")
     }
 
     /// The age gate's answer: sensitive and 18+ videos on for adults, safe videos only otherwise.

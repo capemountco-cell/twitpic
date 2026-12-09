@@ -943,6 +943,13 @@ function LimitsForm({
             help="For the visible “refresh now” button. 0 = free."
           />
           <NumberField
+            label="People filter unlock"
+            value={form.peopleFilterCost ?? 1000}
+            onChange={(n) => set("peopleFilterCost", n)}
+            suffix="coins"
+            help="One-time price to show only women or only men. 0 = free for everyone."
+          />
+          <NumberField
             label="Refresh cooldown"
             value={form.refreshCooldownMin}
             onChange={(n) => set("refreshCooldownMin", n)}

@@ -44,8 +44,8 @@ function Ranking() {
   const navigate = useNavigate({ from: "/" });
   const [open, setOpen] = useState<number | null>(null);
 
-  const { tallOnly, sensitive, adult } = useSettings();
-  const content = { sensitive, adult };
+  const { tallOnly, sensitive, adult, people } = useSettings();
+  const content = { sensitive, adult, people };
   const q = useInfiniteQuery({
     queryKey: ["feed", range, sort, contentKey(content)],
     queryFn: ({ pageParam, signal }) =>

@@ -1,6 +1,6 @@
 import { API_BASE } from "./config";
 import { voterId } from "./library";
-import { contentParams, readSettings, type Settings } from "./settings";
+import { contentParams, readSettings, type ContentChoice } from "./settings";
 import type { FeedPage, Range, Sort, Video } from "./types";
 
 export class ApiError extends Error {
@@ -34,13 +34,14 @@ export function feedURL(p: {
   return u.toString();
 }
 
-type Content = Pick<Settings, "sensitive" | "adult">;
+type Content = ContentChoice;
 
 /** Adds the viewer's sensitive / 18+ choice to a GET URL (nothing for safe videos only). */
 function withContent(u: URL, content: Content = readSettings()) {
   const c = contentParams(content);
   if (c.safe) u.searchParams.set("safe", c.safe);
   if (c.adult) u.searchParams.set("adult", c.adult);
+  if (c.people) u.searchParams.set("people", c.people);
 }
 
 /** The same choice in a POST body: safe true / false / "only", adult "hide" / "show" / "only". */
@@ -52,7 +53,11 @@ function contentBody(content: Content = readSettings()) {
 }
 
 async function get<T>(url: string, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(url, signal ? { signal } : {});
+  // The Women / Men filter is checked against this browser's unlock, so it sends its wallet id.
+  const headers: Record<string, string> = url.includes("people=")
+    ? { "X-Twitpic-Device": voterId() }
+    : {};
+  const res = await fetch(url, { headers, ...(signal ? { signal } : {}) });
   const body = (await res.json().catch(() => null)) as (T & { error?: string }) | null;
   if (!res.ok || !body)
     throw new ApiError(body?.error ?? `Request failed (${res.status})`, res.status);
@@ -89,7 +94,9 @@ export type Wallet = {
   balance: number;
   /** Free searches left today in the pool everyone shares; after that a search costs a coin. */
   freeSearchesLeft: number;
-  costs: { search: number; refresh: number };
+  costs: { search: number; refresh: number; people?: number };
+  /** One-time features this browser has bought, e.g. ["people"]. */
+  unlocks?: string[];
   packs: Pack[];
   refreshCooldownMin: number;
   payments: boolean;
@@ -137,6 +144,10 @@ export const startCheckout = (pack: string) =>
   post<{ url: string }>("checkout", { pack, platform: "web" });
 
 /** Adds the coins of a paid Checkout session to this browser's wallet (once). */
+/** Buys a one-time feature (the Women / Men filter) with coins. */
+export const unlockFeature = (feature: "people") =>
+  post<{ balance: number; unlocks: string[] }>("unlock", { feature });
+
 export const claimCoins = (sessionId: string) =>
   post<{ balance: number; added: number }>("claim", { sessionId });
 

@@ -20,6 +20,10 @@ final class CoinStore {
     private(set) var payments = true
     private(set) var usage = CoinUsage()
     private(set) var freeSearchesPerDay: Int?
+    /// One-time features this device has bought ("people").
+    private(set) var unlocks: Set<String> = []
+    /// An unlock in progress.
+    private(set) var unlocking = false
     /// The pack whose checkout is open.
     private(set) var buying: String?
 
@@ -50,11 +54,40 @@ final class CoinStore {
             payments = w.payments
             usage = w.usage ?? CoinUsage()
             freeSearchesPerDay = w.freeSearchesPerDay
+            unlocks = Set(w.unlocks ?? [])
         }
         await claimPending()
     }
 
     func set(balance: Int) { self.balance = balance }
+
+    /// The Women / Men filter's one-time price.
+    var peopleCost: Int { costs.people ?? 1000 }
+    var hasPeopleFilter: Bool { peopleCost == 0 || unlocks.contains("people") }
+
+    /// Buys the Women / Men filter. Opens the coin sheet when the balance is short. True once unlocked.
+    func unlockPeople() async -> Bool {
+        if hasPeopleFilter { return true }
+        guard !unlocking else { return false }
+        if balance < peopleCost {
+            open("Showing only women or only men is a one-time unlock for \(peopleCost) coins.")
+            return false
+        }
+        unlocking = true
+        defer { unlocking = false }
+        do {
+            let r = try await api.unlock("people")
+            balance = r.balance
+            unlocks = Set(r.unlocks)
+            return unlocks.contains("people")
+        } catch let APIError.notEnoughCoins(b, cost) {
+            balance = b
+            open("Showing only women or only men is a one-time unlock for \(cost) coins.")
+        } catch {
+            message = error.localizedDescription
+        }
+        return false
+    }
 
     func apply(_ r: SearchResult) {
         if let b = r.balance { balance = b }
