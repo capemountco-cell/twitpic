@@ -151,13 +151,19 @@ struct RootView: View {
                 }
             }
             if typing, !suggestions.isEmpty {
-                SuggestionList(items: suggestions, typed: query) { s in
-                    query = s
-                    submit()
-                } onFill: { s in
-                    query = s + " "
-                }
-                .transition(.move(edge: .top).combined(with: .opacity))
+                // Where Recent was, as the same plain rows: no floating card.
+                SuggestionList(
+                    items: suggestions,
+                    typed: query,
+                    onPick: { s in
+                        query = s
+                        submit()
+                    },
+                    onFill: { s in query = s + " " },
+                    plain: true
+                )
+                .padding(.top, 4)
+                .transition(.opacity)
             }
             if !typing {
                 // The tabs stay under the field while searching: tapping one leaves search, so the

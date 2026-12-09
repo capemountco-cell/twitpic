@@ -122,9 +122,10 @@ function MobileBar({ dark, hidden = false }: { dark: boolean; hidden?: boolean }
               search(q);
             }}
             onFill={(q) => setText(`${q} `)}
+            plain={typing}
             className={
               typing
-                ? "absolute inset-x-0 top-full mt-2 animate-in fade-in slide-in-from-top-2 duration-200"
+                ? "absolute inset-x-0 top-full mt-3.5 animate-in fade-in duration-200"
                 : "absolute inset-x-0 bottom-full mb-2"
             }
           />
