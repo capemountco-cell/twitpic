@@ -37,7 +37,7 @@ final class LiveFeedModel {
         isLoading = videos.isEmpty
         defer { busy = false; isLoading = false }
         do {
-            let page = try await api.forYou(limit: 20, exclude: reset ? [] : videos.map(\.id), filter: filter)
+            let page = try await api.forYou(limit: 10, exclude: reset ? [] : videos.map(\.id), filter: filter)
             sourceOffline = page.error != nil
             refreshedAt = page.refreshedAt
             emptyAt = page.videos.isEmpty ? Date() : nil

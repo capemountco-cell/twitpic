@@ -4,6 +4,7 @@ import {
   keywords,
   matchScore,
   notRepeatsOf,
+  parseLookAnswer,
   parseEvents,
   queryFeatures,
   rankForYou,
@@ -200,6 +201,24 @@ describe("kind of video as taste", () => {
     const out = rankForYou(vids, taste, { nowMs: NOW, limit: 4, random: () => 1 });
     expect(out.map((v) => v.id).sort()).toEqual(["1", "2", "4"]);
     expect(relatedCount(vids, taste)).toBe(3);
+  });
+});
+
+describe("visual tags", () => {
+  it("keeps only known tags from the look answer", () => {
+    const a = parseLookAnswer(
+      '{"people":"female","tags":["Bedroom","full body","made-up","bedroom","lingerie"]}',
+    );
+    expect(a.people).toBe("female");
+    expect(a.tags).toEqual(["bedroom", "full-body", "lingerie"]);
+    expect(parseLookAnswer("I can't help with that").people).toBeNull();
+  });
+
+  it("makes tags taste features that likes teach", () => {
+    const f = videoFeatures({ text: "x", author: { handle: "a" }, tags: ["bedroom", "lingerie"] });
+    expect(f).toEqual(expect.arrayContaining(["v:bedroom", "v:lingerie"]));
+    const m = tasteDeltas([{ kind: "like", id: "1", value: null, q: null }], () => ["v:bedroom"]);
+    expect(m.get("v:bedroom")).toBeCloseTo(1.2);
   });
 });
 

@@ -32,6 +32,8 @@ export type Video = {
   adult?: boolean;
   /** The poster is at least somewhat sexual (a teaser), 18+ or not: a taste signal. */
   suggestive?: boolean;
+  /** What the poster looks like (VISUAL_TAGS); absent until the look classifier has run. */
+  tags?: string[];
   /** Who the video mainly shows, for the paid Women / Men filter; absent until classified. */
   people?: People;
 };
@@ -60,6 +62,105 @@ export function parsePeopleAnswer(text: unknown): People | null {
     .toLowerCase()
     .replace(/[^a-z]/g, "");
   return w === "female" || w === "male" || w === "mixed" || w === "none" ? w : null;
+}
+
+/**
+ * What a poster looks like, as tags a vision model picks from this fixed list (a fixed list, so two
+ * videos that look alike share tags). They are For you taste features: liking a video teaches its look.
+ */
+export const VISUAL_TAGS = [
+  // setting
+  "bedroom",
+  "bathroom",
+  "shower",
+  "kitchen",
+  "car",
+  "outdoors",
+  "beach",
+  "pool",
+  "gym",
+  "mirror",
+  "office",
+  "street",
+  "stage",
+  "studio",
+  // framing
+  "closeup",
+  "face",
+  "full-body",
+  "from-behind",
+  "pov",
+  "selfie",
+  // people
+  "solo",
+  "couple",
+  "group",
+  // appearance
+  "blonde",
+  "brunette",
+  "redhead",
+  "black-hair",
+  "tattoos",
+  "curvy",
+  "slim",
+  "petite",
+  "muscular",
+  "glasses",
+  // clothing
+  "lingerie",
+  "bikini",
+  "dress",
+  "casual",
+  "sportswear",
+  "uniform",
+  "costume",
+  "topless",
+  "nude",
+  // what is happening
+  "dancing",
+  "posing",
+  "talking",
+  "workout",
+  "cooking",
+  "sports",
+  "animals",
+  "gaming",
+  "music",
+  "comedy",
+  "news",
+  "vehicles",
+  "food",
+  "nature",
+  "text-on-screen",
+  "cartoon",
+] as const;
+const VISUAL_TAG_SET: ReadonlySet<string> = new Set(VISUAL_TAGS);
+
+/** The look classifier's answer ({"people": ..., "tags": [...]}) as who is shown and known tags. */
+export function parseLookAnswer(text: unknown): { people: People | null; tags: string[] } {
+  if (typeof text !== "string") return { people: null, tags: [] };
+  let tags: string[] = [];
+  try {
+    const j = JSON.parse(text) as { tags?: unknown };
+    if (Array.isArray(j?.tags)) {
+      tags = [
+        ...new Set(
+          j.tags
+            .filter((t): t is string => typeof t === "string")
+            .map((t) =>
+              t
+                .trim()
+                .toLowerCase()
+                .replace(/[\s_]+/g, "-"),
+            )
+            .filter((t) => VISUAL_TAG_SET.has(t)),
+        ),
+      ].slice(0, 10);
+    }
+  } catch {
+    // no tags
+  }
+  return { people: parsePeopleAnswer(text), tags };
 }
 
 export type Range = "live" | "24h" | "3d" | "7d";
@@ -1064,6 +1165,8 @@ export type Row = {
   /** Poster dHash ("" when the poster is flat); null until hashed. toRow never writes it. */
   poster_hash?: string | null;
   adult?: boolean | null;
+  /** Set by the look classifier (VISUAL_TAGS); toRow never writes it. */
+  visual_tags?: string[] | null;
   /** The poster's "sexual" score from the 18+ check; toRow never writes it. */
   adult_score?: number | null;
   /** Set by the people classifier; toRow never writes it. */
@@ -1128,6 +1231,7 @@ export function fromRow(r: Row): Video {
     ...(r.poster_hash ? { posterHash: r.poster_hash } : {}),
     ...(r.adult != null ? { adult: r.adult } : {}),
     ...(r.adult === true || (r.adult_score ?? 0) >= SUGGESTIVE_SCORE ? { suggestive: true } : {}),
+    ...(r.visual_tags?.length ? { tags: r.visual_tags } : {}),
     ...(r.people === "female" || r.people === "male" || r.people === "mixed" || r.people === "none"
       ? { people: r.people }
       : {}),
@@ -1319,7 +1423,7 @@ export function keywords(text: string, max = 6): string[] {
  */
 export function videoFeatures(
   v: Pick<Video, "text"> & { author: { handle: string } } & Partial<
-      Pick<Video, "sensitive" | "adult" | "suggestive" | "people">
+      Pick<Video, "sensitive" | "adult" | "suggestive" | "people" | "tags">
     >,
 ): string[] {
   const f = [`a:${v.author.handle.toLowerCase()}`];
@@ -1328,6 +1432,7 @@ export function videoFeatures(
   else if (v.sensitive === false) f.push("c:general");
   if (v.suggestive) f.push("c:suggestive");
   if (v.people) f.push(`p:${v.people}`);
+  for (const t of v.tags ?? []) f.push(`v:${t}`);
   for (const h of hashtags(v.text).slice(0, 6)) f.push(`h:${h}`);
   for (const k of keywords(v.text)) f.push(`k:${k}`);
   return f;
@@ -1362,9 +1467,13 @@ export function tasteDeltas(
           ? d > 0
             ? d * 0.5
             : d * 0.1
-          : f.startsWith("h:")
-            ? d * 0.6
-            : d * 0.35;
+          : f.startsWith("v:")
+            ? d > 0
+              ? d * 0.4
+              : d * 0.1
+            : f.startsWith("h:")
+              ? d * 0.6
+              : d * 0.35;
       out.set(f, (out.get(f) ?? 0) + w);
     }
   }
