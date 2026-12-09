@@ -527,6 +527,86 @@ async function topics(): Promise<Response> {
   return json({ topics: names, refreshedAt: names.length ? now?.fetched_at : null }, 200, 300);
 }
 
+// ---------- daily warm-up of the most searched words ----------
+
+/** The record whose fetched_at says when the warm-up last ran; its tweet_ids hold the warmed keys. */
+const WARM_KEY = "warm:daily";
+/** How often the most searched words are pulled again, and how long such a pull is kept. */
+const WARM_EVERY_MIN = 24 * 60;
+const WARM_KEEP_MIN = WARM_EVERY_MIN + 60;
+/** How many of the most searched words (over the last week) are kept warm. */
+const WARM_TOP = 20;
+/** Searches pulled at once; each makes many calls to X of its own. */
+const WARM_BATCH = 5;
+/** The device the warm-up searches as (it holds no coins and is never charged). */
+const WARM_DEVICE = "00000000-0000-4000-8000-00000000a11d";
+
+let warmCache: { at: number; keys: Set<string> } | null = null;
+
+/** The search keys the last warm-up pulled (read at most once every 10 minutes). */
+async function warmKeys(): Promise<Set<string>> {
+  if (warmCache && Date.now() - warmCache.at < 10 * 60_000) return warmCache.keys;
+  const state = await getFetch(WARM_KEY).catch(() => null);
+  warmCache = { at: Date.now(), keys: new Set(state?.tweet_ids ?? []) };
+  return warmCache.keys;
+}
+
+/** Starts the warm-up in the background when a day has passed since the last one. */
+async function warmIfDue(): Promise<void> {
+  if (!API_KEY) return;
+  const state = await getFetch(WARM_KEY).catch(() => null);
+  const ageMin = state ? (Date.now() - Date.parse(state.fetched_at)) / 60_000 : Infinity;
+  if (ageMin < WARM_EVERY_MIN || !(await claim(WARM_KEY, WARM_EVERY_MIN))) return;
+  const job = warmSearches().catch((e) => console.error("warm", e));
+  const rt = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime;
+  if (rt) rt.waitUntil(job);
+}
+
+/** Pulls the week's most searched words afresh, as an 18+ viewer would search them. */
+async function warmSearches(): Promise<void> {
+  const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
+  const r = await db(
+    `twitpic_search_log?select=query&created_at=gte.${encodeURIComponent(since)}&order=created_at.desc&limit=20000`,
+  );
+  if (!r.ok) return;
+  const counts = new Map<string, { q: string; n: number }>();
+  for (const { query } of (await r.json()) as { query: string }[]) {
+    const k = searchKey(query ?? "");
+    if (k === searchKey("")) continue;
+    const c = counts.get(k) ?? { q: query.trim(), n: 0 };
+    c.n++;
+    counts.set(k, c);
+  }
+  const top = [...counts.values()].sort((a, b) => b.n - a.n).slice(0, WARM_TOP);
+  const done: string[] = [];
+  for (let i = 0; i < top.length; i += WARM_BATCH) {
+    await Promise.all(
+      top.slice(i, i + WARM_BATCH).map(async ({ q }) => {
+        const res = await search(
+          new Request("http://warm/?action=search", {
+            method: "POST",
+            headers: { "X-Twitpic-Device": WARM_DEVICE, "Content-Type": "application/json" },
+            body: JSON.stringify({ q, adult: "show" }),
+          }),
+          true,
+        ).catch(() => null);
+        if (res?.ok) done.push(searchKey(q));
+        await res?.body?.cancel();
+      }),
+    );
+    // Saved after each batch, so the searches pulled count as warm even if the job is cut short.
+    await db(`twitpic_fetches?fetch_key=eq.${encodeURIComponent(WARM_KEY)}`, {
+      method: "PATCH",
+      headers: { Prefer: "return=minimal" },
+      body: JSON.stringify({ tweet_ids: done }),
+    });
+    warmCache = null;
+  }
+  console.log(
+    `warm: ${done.length}/${top.length} searches pulled: ${done.join(" | ").slice(0, 400)}`,
+  );
+}
+
 /** The day's TwitterAPI.io budget is used up; nothing was fetched or charged. */
 class BudgetError extends Error {
   constructor() {
@@ -1292,7 +1372,7 @@ async function readBody(req: Request): Promise<Record<string, unknown>> {
   return b && typeof b === "object" ? (b as Record<string, unknown>) : {};
 }
 
-async function search(req: Request): Promise<Response> {
+async function search(req: Request, warm = false): Promise<Response> {
   const started = Date.now();
   const device = deviceOf(req);
   if (!device) return noDevice();
@@ -1325,19 +1405,25 @@ async function search(req: Request): Promise<Response> {
     (!state.error || state.error.startsWith("creators:")) &&
     // An empty result is never reused: X may simply have had a bad moment.
     state.tweet_ids.length > 0 &&
-    Date.now() - Date.parse(state.fetched_at) < lim.searchCacheMin * 60_000;
+    // The daily warm-up always pulls afresh; a search it warmed is kept for a day.
+    !warm &&
+    Date.now() - Date.parse(state.fetched_at) <
+      ((await warmKeys()).has(searchKey(raw)) ? WARM_KEEP_MIN : lim.searchCacheMin) * 60_000;
   if (!cached && (lim.paused || (await creditsToday()) >= lim.dailyCreditCap)) {
     return budgetSpent();
   }
 
   // Free while today's pool lasts (or when searches cost nothing), then coins.
-  const free = cost <= 0 || (await takeFreeSearch());
-  const balance = free
-    ? await balanceOf(device)
-    : await spend(device, cost, `search: ${raw.slice(0, 60)}`);
+  // The warm-up is the server's own: it costs nobody coins and isn't logged as a search.
+  const free = warm || cost <= 0 || (await takeFreeSearch());
+  const balance = warm
+    ? 0
+    : free
+      ? await balanceOf(device)
+      : await spend(device, cost, `search: ${raw.slice(0, 60)}`);
   if (balance === null) return notEnough(await balanceOf(device), cost);
-  const meta = { balance, free, freeSearchesLeft: await freeSearchesLeft() };
-  await logSearch(raw, device, free, cached);
+  const meta = { balance, free, freeSearchesLeft: warm ? 0 : await freeSearchesLeft() };
+  if (!warm) await logSearch(raw, device, free, cached);
 
   // The app must hear back in time, whatever X's search provider is doing.
   const deadline = started + SEARCH_BUDGET_MS;
@@ -2714,6 +2800,13 @@ Deno.serve(async (req) => {
       case "wallet":
         return await wallet(req);
       case "foryou":
+        // Any visit can start the daily warm-up; it runs after the answer is sent.
+        {
+          const warmUp = warmIfDue().catch(() => null);
+          const rt = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } })
+            .EdgeRuntime;
+          if (rt) rt.waitUntil(warmUp);
+        }
         return await forYou(req, p);
       case "checkout_done":
         return checkoutDone(p);
