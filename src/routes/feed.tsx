@@ -64,7 +64,7 @@ function Feed() {
     const mine = reset ? ++gen.current : gen.current;
     try {
       const page = await fetchForYou({
-        limit: 20,
+        limit: 10,
         exclude: reset ? [] : listRef.current.map((v) => v.id),
       });
       if (mine !== gen.current) return;

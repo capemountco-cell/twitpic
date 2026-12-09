@@ -31,8 +31,9 @@
 // when a viewer pays for a refresh, cached in public.twitpic_videos and served from there. Spending is
 // capped at the admin-set daily TwitterAPI.io credit cap. The TwitterAPI.io and Stripe keys
 // (TWITTERAPI_IO_KEY, STRIPE_SECRET_KEY) stay in this function's secrets and never reach a device.
-// Sensitive videos' posters and text are checked for 18+ adult content by OpenAI's free moderation
-// model (OPENAI_API_KEY, a project secret) once each; the answer is stored in twitpic_videos.adult.
+// Sensitive videos are checked for 18+ adult content by OpenAI's free moderation model, judged on
+// the poster (the caption only supports it), once each (OPENAI_API_KEY, a project secret); the answer
+// is stored in twitpic_videos.adult.
 import {
   DEFAULT_LIMITS,
   parseLimits,
@@ -43,6 +44,7 @@ import {
   RANGES,
   isVoterId,
   fromRow,
+  SUGGESTIVE_SCORE,
   fxStatusToVideo,
   fxVideo,
   toVideo,
@@ -67,9 +69,12 @@ import {
   tinyPoster,
   interleave,
   toRow,
-  parsePeopleAnswer,
+  parseLookAnswer,
+  VISUAL_TAGS,
   parsePeopleFilter,
+  type People,
   type PeopleFilter,
+  type TasteEvent,
   mergeSuggestions,
   parseGoogleSuggest,
   searchesFromKeys,
@@ -86,7 +91,10 @@ import {
   parseEvents,
   tasteDeltas,
   videoFeatures,
+  notRepeatsOf,
   rankForYou,
+  relatedCount,
+  spacedOutAuthors,
   type Limits,
   type Range,
   type Safety,
@@ -471,7 +479,8 @@ async function upsertVideos(videos: Video[], sensitive = false): Promise<void> {
     ),
   });
   if (!r.ok) console.error("upsert", r.status, await r.text());
-  else if (sensitive) checkAdultLater(videos.map((v) => v.id));
+  // Every new video gets the 18+ check: many adult teasers aren't marked sensitive by X.
+  else checkAdultLater(videos.map((v) => v.id));
 }
 
 type Fetch = { fetch_key: string; tweet_ids: string[]; fetched_at: string; error: string | null };
@@ -637,11 +646,14 @@ async function hashPosters(ids: string[]): Promise<void> {
 const MODERATION_URL = "https://api.openai.com/v1/moderations";
 const MODERATION_MODEL = "omni-moderation-latest";
 /**
- * A poster or text scoring at least this for "sexual" counts as 18+. Low on purpose: X's adult posts
- * are teasers (a caption and a cropped poster), which score 0.06–0.9, while news, violence and
- * everything else X marks sensitive scores under 0.005.
+ * 18+ is judged on the picture, not the caption: a podcast clip *about* sex scores 0.98 on its text
+ * alone, while its poster (people talking) scores near 0. A poster scoring at least POSTER_ADULT counts
+ * as 18+; one between POSTER_MAYBE and that counts only when the caption is clearly sexual too
+ * (X's teasers often crop the poster). Text alone never makes a video 18+.
  */
-const ADULT_SCORE = 0.05;
+const POSTER_ADULT = 0.3;
+const POSTER_MAYBE = 0.08;
+const TEXT_ADULT = 0.6;
 /** Kept low on purpose: a possible minor hides the video for everyone. */
 const MINOR_SCORE = 0.2;
 /** How many unchecked videos one request checks in the background. */
@@ -675,12 +687,12 @@ function checkAdultLater(ids: string[]): void {
   else void job;
 }
 
-/** Sensitive videos still waiting for their 18+ check get one, in the background. */
+/** Videos still waiting for their 18+ check get one, in the background. */
 async function checkPendingAdult(): Promise<void> {
   if (!adultReady()) return;
   const r = await db(
-    "twitpic_videos?select=tweet_id&sensitive=eq.true&adult=is.null&order=tweeted_at.desc&limit=" +
-      ADULT_BATCH,
+    // Every video, not only those X marks sensitive: many adult teasers aren't marked.
+    "twitpic_videos?select=tweet_id&adult=is.null&order=tweeted_at.desc&limit=" + ADULT_BATCH,
   );
   if (r.ok) checkAdultLater(((await r.json()) as { tweet_id: string }[]).map((x) => x.tweet_id));
 }
@@ -726,48 +738,55 @@ async function checkAdult(ids: string[]): Promise<Set<string>> {
 }
 
 type AdultVerdict = { verdict: boolean | "minor"; sexual: number; minors: number };
+type Scores = { sexual: number; minors: number; flaggedMinor: boolean };
+
+/** One moderation call on a single input (text or picture). Null for a picture OpenAI can't fetch. */
+async function moderate(input: unknown[]): Promise<Scores | null> {
+  const res = await fetch(MODERATION_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${adultKey()}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model: MODERATION_MODEL, input }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (res.status === 401 || res.status === 403 || res.status === 429) {
+    adultPausedUntil = Date.now() + (res.status === 429 ? 60_000 : 15 * 60_000);
+    throw new Error(`moderation ${res.status}: ${(await res.text()).slice(0, 160)}`);
+  }
+  if (res.status === 400) return null;
+  if (!res.ok) throw new Error(`moderation ${res.status}: ${(await res.text()).slice(0, 160)}`);
+  const out = (await res.json()) as {
+    results?: { categories?: Record<string, boolean>; category_scores?: Record<string, number> }[];
+  };
+  const r0 = out.results?.[0];
+  if (!r0) throw new Error("moderation: no result");
+  return {
+    sexual: r0.category_scores?.["sexual"] ?? 0,
+    minors: r0.category_scores?.["sexual/minors"] ?? 0,
+    flaggedMinor: r0.categories?.["sexual/minors"] === true,
+  };
+}
 
 /**
- * Whether a video is 18+ from its poster and text: "minor" if it may sexualise minors. Also returns the
- * model's scores, stored so the cut-offs can be tuned later. Null if the check couldn't run.
+ * Whether a video is 18+, judged on its poster with the caption as support: "minor" if either may
+ * sexualise minors. Returns the poster's sexual score (stored as adult_score, so the cut-offs can be
+ * re-tuned with SQL). Null if the check couldn't run.
  */
-async function isAdult(row: AdultRow, textOnly = false): Promise<AdultVerdict | null> {
-  const input: unknown[] = [
-    { type: "text", text: `${row.author_name.slice(0, 60)}: ${row.text.slice(0, 500)}` },
-  ];
-  const img = textOnly ? null : sizedPoster(row.poster_url, "small");
-  if (img) input.push({ type: "image_url", image_url: { url: img } });
+async function isAdult(row: AdultRow): Promise<AdultVerdict | null> {
+  const img = sizedPoster(row.poster_url, "small");
   try {
-    const res = await fetch(MODERATION_URL, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${adultKey()}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: MODERATION_MODEL, input }),
-      signal: AbortSignal.timeout(20_000),
-    });
-    if (res.status === 401 || res.status === 403 || res.status === 429) {
-      adultPausedUntil = Date.now() + (res.status === 429 ? 60_000 : 15 * 60_000);
-      throw new Error(`moderation ${res.status}: ${(await res.text()).slice(0, 160)}`);
-    }
-    if (!res.ok) {
-      const msg = (await res.text()).slice(0, 160);
-      // A poster OpenAI can't download: judge the text alone.
-      if (res.status === 400 && img) return await isAdult(row, true);
-      throw new Error(`moderation ${res.status}: ${msg}`);
-    }
-    const out = (await res.json()) as {
-      results?: {
-        categories?: Record<string, boolean>;
-        category_scores?: Record<string, number>;
-      }[];
-    };
-    const r0 = out.results?.[0];
-    if (!r0) throw new Error("moderation: no result");
-    const sexual = r0.category_scores?.["sexual"] ?? 0;
-    const minors = r0.category_scores?.["sexual/minors"] ?? 0;
+    const [text, pic] = await Promise.all([
+      moderate([
+        { type: "text", text: `${row.author_name.slice(0, 60)}: ${row.text.slice(0, 500)}` },
+      ]),
+      img ? moderate([{ type: "image_url", image_url: { url: img } }]) : Promise.resolve(null),
+    ]);
+    const t = text ?? { sexual: 0, minors: 0, flaggedMinor: false };
+    const sexual = pic?.sexual ?? 0;
+    const minors = Math.max(t.minors, pic?.minors ?? 0);
     const verdict =
-      r0.categories?.["sexual/minors"] === true || minors >= MINOR_SCORE
+      t.flaggedMinor || pic?.flaggedMinor || minors >= MINOR_SCORE
         ? "minor"
-        : r0.categories?.["sexual"] === true || sexual >= ADULT_SCORE;
+        : sexual >= POSTER_ADULT || (sexual >= POSTER_MAYBE && t.sexual >= TEXT_ADULT);
     return { verdict, sexual, minors };
   } catch (e) {
     console.error("adult check", row.tweet_id, String(e));
@@ -780,7 +799,7 @@ async function isAdult(row: AdultRow, textOnly = false): Promise<AdultVerdict | 
 const PEOPLE_URL = "https://api.openai.com/v1/chat/completions";
 const PEOPLE_MODEL = "gpt-4o-mini";
 /** How many unclassified videos one request classifies in the background. */
-const PEOPLE_BATCH = 24;
+const PEOPLE_BATCH = 40;
 const classifyingPeople = new Set<string>();
 let peoplePausedUntil = 0;
 const peopleReady = () => !!adultKey() && Date.now() >= peoplePausedUntil;
@@ -789,7 +808,8 @@ const peopleReady = () => !!adultKey() && Date.now() >= peoplePausedUntil;
 async function classifyPendingPeople(): Promise<void> {
   if (!peopleReady() || classifyingPeople.size >= PEOPLE_BATCH) return;
   const r = await db(
-    "twitpic_videos?select=tweet_id,poster_url&people=is.null&hidden=is.false&poster_url=not.is.null" +
+    // Videos without tags yet (who is shown and the tags come from the same look at the poster).
+    "twitpic_videos?select=tweet_id,poster_url&visual_tags=is.null&hidden=is.false&poster_url=not.is.null" +
       `&order=tweeted_at.desc&limit=${PEOPLE_BATCH}`,
   );
   if (!r.ok) return;
@@ -803,12 +823,12 @@ async function classifyPendingPeople(): Promise<void> {
     const worker = async () => {
       while (next < rows.length && peopleReady()) {
         const row = rows[next++]!;
-        const people = await whoIsShown(row.poster_url);
-        if (!people) continue;
+        const look = await lookOf(row.poster_url);
+        if (!look) continue;
         await db(`twitpic_videos?tweet_id=eq.${row.tweet_id}`, {
           method: "PATCH",
           headers: { Prefer: "return=minimal" },
-          body: JSON.stringify({ people }),
+          body: JSON.stringify({ people: look.people, visual_tags: look.tags }),
         });
       }
     };
@@ -821,26 +841,32 @@ async function classifyPendingPeople(): Promise<void> {
   else void job;
 }
 
-/** Asks a small vision model who the poster mainly shows. Null if it couldn't answer. */
-async function whoIsShown(poster: string): Promise<string | null> {
+/**
+ * Asks a small vision model (low detail, about $0.0001 a poster) who the poster mainly shows and
+ * which VISUAL_TAGS describe it. Null if it couldn't answer.
+ */
+async function lookOf(poster: string): Promise<{ people: People; tags: string[] } | null> {
   const img = sizedPoster(poster, "small");
-  if (!img) return "none";
+  if (!img) return { people: "none", tags: [] };
   try {
     const res = await fetch(PEOPLE_URL, {
       method: "POST",
       headers: { Authorization: `Bearer ${adultKey()}`, "Content-Type": "application/json" },
       body: JSON.stringify({
         model: PEOPLE_MODEL,
-        max_tokens: 20,
+        max_tokens: 80,
         temperature: 0,
         response_format: { type: "json_object" },
         messages: [
           {
             role: "system",
             content:
-              'You sort video thumbnails for a viewer\'s content filter. Answer JSON {"people": X}. ' +
-              'X is "female" if the people shown are women or girls, "male" if men or boys, ' +
-              '"mixed" if both clearly appear, "none" if no person is clearly visible.',
+              "You describe video thumbnails for a viewer's recommendations and content filter. " +
+              'Answer JSON {"people": X, "tags": [...]}. X is "female" if the people shown are ' +
+              'women or girls, "male" if men or boys, "mixed" if both clearly appear, "none" if no ' +
+              "person is clearly visible. tags: up to 8 that clearly fit, only from this list: " +
+              VISUAL_TAGS.join(", ") +
+              ".",
           },
           {
             role: "user",
@@ -852,15 +878,18 @@ async function whoIsShown(poster: string): Promise<string | null> {
     });
     if (res.status === 401 || res.status === 403 || res.status === 429) {
       peoplePausedUntil = Date.now() + (res.status === 429 ? 60_000 : 15 * 60_000);
-      throw new Error(`people ${res.status}: ${(await res.text()).slice(0, 160)}`);
+      throw new Error(`look ${res.status}: ${(await res.text()).slice(0, 160)}`);
     }
-    // A poster OpenAI can't download: nobody to see.
-    if (res.status === 400) return "none";
-    if (!res.ok) throw new Error(`people ${res.status}: ${(await res.text()).slice(0, 160)}`);
+    // A poster OpenAI can't download: nothing to see.
+    if (res.status === 400) return { people: "none", tags: [] };
+    if (!res.ok) throw new Error(`look ${res.status}: ${(await res.text()).slice(0, 160)}`);
     const out = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-    return parsePeopleAnswer(out.choices?.[0]?.message?.content);
+    const look = parseLookAnswer(out.choices?.[0]?.message?.content);
+    // A refusal or an empty answer: leave it for a later try rather than store nothing.
+    if (!look.people) return null;
+    return { people: look.people, tags: look.tags };
   } catch (e) {
-    console.error("people", String(e));
+    console.error("look", String(e));
     return null;
   }
 }
@@ -1638,17 +1667,30 @@ async function events(req: Request): Promise<Response> {
   const feats = new Map<string, string[]>();
   if (ids.length) {
     const r = await db(
-      `twitpic_videos?select=tweet_id,text,author_handle&tweet_id=in.(${ids.map((i) => `"${i}"`).join(",")})`,
+      `twitpic_videos?select=tweet_id,text,author_handle,sensitive,adult,adult_score,people,visual_tags&tweet_id=in.(${ids.map((i) => `"${i}"`).join(",")})`,
     );
     if (r.ok) {
       for (const row of (await r.json()) as {
         tweet_id: string;
         text: string;
         author_handle: string;
+        sensitive: boolean | null;
+        adult: boolean | null;
+        adult_score: number | null;
+        people: People | null;
+        visual_tags: string[] | null;
       }[]) {
         feats.set(
           row.tweet_id,
-          videoFeatures({ text: row.text, author: { handle: row.author_handle } }),
+          videoFeatures({
+            text: row.text,
+            author: { handle: row.author_handle },
+            sensitive: row.sensitive ?? undefined,
+            adult: row.adult ?? undefined,
+            suggestive: row.adult === true || (row.adult_score ?? 0) >= SUGGESTIVE_SCORE,
+            people: row.people ?? undefined,
+            tags: row.visual_tags ?? undefined,
+          }),
         );
       }
     }
@@ -1702,7 +1744,7 @@ const FORYOU_LOW_WATER = 120;
 const TOPUP_EVERY_MIN = 10;
 const TOPUP_AUTHOR_EVERY_H = 6;
 /** Accounts read per pull (one timeline page of up to 20 posts each). */
-const TOPUP_AUTHORS = 6;
+const TOPUP_AUTHORS = 10;
 
 /**
  * Fresh videos for a device that has seen nearly everything stored: one timeline page from each of
@@ -1767,6 +1809,71 @@ async function topUpFromTaste(device: string): Promise<void> {
 }
 
 const FORYOU_DAYS = 45;
+/** Per-account spacing in For you: at most SPACING_MAX videos per window, SPACING_GAP_MIN apart. */
+const SPACING_WINDOW_MIN = 30;
+const SPACING_MAX = 3;
+const SPACING_GAP_MIN = 8;
+
+/** Minutes of recent activity that steer the next page, and how much more they count. */
+const SESSION_MIN = 20;
+const SESSION_BOOST = 2;
+
+/**
+ * What this device did in the last few minutes, as taste deltas. Added on top of its long-run taste,
+ * they make the next page follow what it is watching and liking right now, and fade out when it moves on.
+ */
+async function sessionTaste(
+  device: string,
+  byId: Map<string, Video>,
+): Promise<Map<string, number>> {
+  const since = new Date(Date.now() - SESSION_MIN * 60_000).toISOString();
+  const r = await db(
+    `twitpic_events?select=tweet_id,kind,value&device_id=eq.${device}` +
+      `&kind=in.(like,unlike,share,watch,skip,open_x)&created_at=gte.${encodeURIComponent(since)}` +
+      "&order=created_at.desc&limit=300",
+  );
+  if (!r.ok) return new Map();
+  const list = (
+    (await r.json()) as { tweet_id: string | null; kind: string; value: number | null }[]
+  )
+    .filter((e) => e.tweet_id)
+    .map((e) => ({ kind: e.kind, id: e.tweet_id, value: e.value, q: null }) as TasteEvent);
+  const missing = [...new Set(list.map((e) => e.id!))].filter((id) => !byId.has(id)).slice(0, 150);
+  const extra = missing.length
+    ? await loadRows(`select=*&tweet_id=in.(${missing.map((i) => `"${i}"`).join(",")})`).catch(
+        () => [] as Video[],
+      )
+    : [];
+  const all = new Map(byId);
+  for (const v of extra) all.set(v.id, v);
+  return tasteDeltas(list, (id) => {
+    const v = all.get(id);
+    return v ? videoFeatures(v) : undefined;
+  });
+}
+
+/** Who posted each of these videos and when it was on screen, from the pool or the database. */
+async function recentShown(
+  pool: Video[],
+  ids: string[],
+  at: (id: string) => number,
+): Promise<{ handle: string; atMs: number }[]> {
+  const author = new Map(pool.map((v) => [v.id, v.author.handle]));
+  const missing = ids.filter((id) => !author.has(id)).slice(0, 200);
+  if (missing.length) {
+    const r = await db(
+      `twitpic_videos?select=tweet_id,author_handle&tweet_id=in.(${missing.map((i) => `"${i}"`).join(",")})`,
+    );
+    if (r.ok) {
+      for (const x of (await r.json()) as { tweet_id: string; author_handle: string }[])
+        author.set(x.tweet_id, x.author_handle);
+    }
+  }
+  return ids.flatMap((id) => {
+    const handle = author.get(id);
+    return handle ? [{ handle, atMs: at(id) }] : [];
+  });
+}
 
 /** The device's "For you" page: stored videos it hasn't watched, ranked by its taste. */
 async function forYou(req: Request, p: URLSearchParams): Promise<Response> {
@@ -1796,41 +1903,78 @@ async function forYou(req: Request, p: URLSearchParams): Promise<Response> {
   ]
     .filter(Boolean)
     .join("&");
-  const [rows, taste, seen] = await Promise.all([
-    loadRows(`select=*&${filter}&order=like_count.desc&limit=2000`),
+  // 18+ videos are loaded on their own as well, so a taste for them isn't cut off by the row limit
+  // (the database returns at most 1000 rows per query, most liked first).
+  const [general, adultRows, longTaste, seen] = await Promise.all([
+    loadRows(`select=*&${filter}&order=like_count.desc&limit=1000`),
+    // With 18+ on "show" (on "only" every row is 18+ already).
+    parseAdult(p.get("adult")) !== "show"
+      ? Promise.resolve([] as Video[])
+      : loadRows(`select=*&${filter}&adult=eq.true&order=like_count.desc&limit=1000`),
     tasteOf(device),
     seenBy(device),
   ]);
+  const rowIds = new Set(general.map((v) => v.id));
+  const rows = [...general, ...adultRows.filter((v) => !rowIds.has(v.id))];
+  // The long-run taste plus what the device did in the last few minutes, counted double.
+  const taste = new Map(longTaste);
+  for (const [f, d] of await sessionTaste(device, new Map(rows.map((v) => [v.id, v])))) {
+    taste.set(f, (taste.get(f) ?? 0) + d * SESSION_BOOST);
+  }
   // The admin's blocked words/handles, duration limits and de-duplication apply here too.
   const pool = sortVideos(rows, "likes", Date.now(), {
     ...lim.feed,
     maxPerAuthor: 0,
     maxPerTopic: 0,
   }).filter((v) => !exclude.has(v.id));
+  const now = Date.now();
+  // Never a re-post or re-upload of a video already seen (it has a new id, the same picture).
+  const seenVideos = rows.filter((v) => seen.has(v.id));
+  const unseen = notRepeatsOf(
+    pool.filter((v) => !seen.has(v.id)),
+    seenVideos,
+  );
+  // Spread each account out: at most 3 of its videos per 30 minutes, at least 8 minutes apart.
+  // Videos already sent but not yet viewed (the client's list) count as shown now.
+  const recentIds = [...seen.entries()]
+    .filter(([, at]) => at >= now - SPACING_WINDOW_MIN * 60_000)
+    .map(([id]) => id);
+  const pending = [...exclude].filter((id) => !seen.has(id));
+  const blocked = spacedOutAuthors(
+    await recentShown(rows, [...recentIds, ...pending], (id) => seen.get(id) ?? now),
+    now,
+    { windowMin: SPACING_WINDOW_MIN, max: SPACING_MAX, gapMin: SPACING_GAP_MIN },
+  );
   const opts = {
-    nowMs: Date.now(),
+    nowMs: now,
     limit,
+    blocked,
     weights: lim.feed.weights,
     gravity: lim.feed.gravity,
   };
-  const unseen = pool.filter((v) => !seen.has(v.id));
-  if (unseen.length < FORYOU_LOW_WATER) {
+  let videos = rankForYou(unseen, taste, opts);
+  if (videos.length < limit) {
+    // Watched everything new: top up only with related videos not seen for a day, the longest ago
+    // first, under the same per-account spacing, so the same few never loop.
+    const cutoff = now - FORYOU_REPEAT_AFTER_H * 3600_000;
+    const onPage = new Set(videos.map((v) => v.author.handle.toLowerCase()));
+    const again = rankForYou(
+      pool.filter((v) => seen.has(v.id) && (seen.get(v.id) ?? 0) < cutoff),
+      taste,
+      { ...opts, limit: limit - videos.length, blocked: new Set([...blocked, ...onPage]) },
+    ).sort((x, y) => (seen.get(x.id) ?? 0) - (seen.get(y.id) ?? 0));
+    videos = [...videos, ...again];
+  }
+  if (
+    unseen.length < FORYOU_LOW_WATER ||
+    videos.length < limit ||
+    (taste.size > 0 && relatedCount(unseen, taste) < FORYOU_LOW_WATER)
+  ) {
     // Running out: pull more from the accounts this device likes, for the next pages.
     const job = topUpFromTaste(device).catch((e) => console.error("topup", String(e)));
     const rt = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } })
       .EdgeRuntime;
     if (rt) rt.waitUntil(job);
-  }
-  let videos = rankForYou(unseen, taste, opts);
-  if (videos.length < limit) {
-    // Watched everything new: top up only with videos not seen for a day, the longest ago first,
-    // so the same few never loop.
-    const cutoff = Date.now() - FORYOU_REPEAT_AFTER_H * 3600_000;
-    const again = pool
-      .filter((v) => (seen.get(v.id) ?? 0) < cutoff && seen.has(v.id))
-      .sort((x, y) => (seen.get(x.id) ?? 0) - (seen.get(y.id) ?? 0))
-      .slice(0, limit - videos.length);
-    videos = [...videos, ...again];
   }
   return json({
     videos,

@@ -3,9 +3,13 @@ import {
   eventDelta,
   keywords,
   matchScore,
+  notRepeatsOf,
+  parseLookAnswer,
   parseEvents,
   queryFeatures,
   rankForYou,
+  relatedCount,
+  spacedOutAuthors,
   tasteDeltas,
   videoFeatures,
   type Video,
@@ -93,20 +97,49 @@ describe("rankForYou", () => {
     expect(out.map((v) => v.id)).toEqual(["2", "1"]);
   });
 
-  it("lifts matching videos and limits author runs", () => {
+  it("lifts matching videos and shows each author once per page", () => {
     const vids = [
       vid("1", "cats", "cat #cats", 500),
       vid("2", "cats", "cat #cats", 400),
-      vid("3", "cats", "cat #cats", 300),
+      vid("3", "kitty", "cat #cats", 300),
       vid("4", "news", "politics", 50000),
     ];
-    const taste = new Map([["a:cats", 20]]);
+    const taste = new Map([
+      ["a:cats", 20],
+      ["h:cats", 10],
+    ]);
     const out = rankForYou(vids, taste, { nowMs: NOW, limit: 4, explore: 0, random: () => 1 });
     expect(out[0]!.author.handle).toBe("cats");
-    expect(out.slice(0, 3).filter((v) => v.author.handle === "cats").length).toBe(2);
-    expect(out).toHaveLength(4);
+    expect(out.filter((v) => v.author.handle === "cats")).toHaveLength(1);
+    expect(out.map((v) => v.id)).toContain("3");
     expect(matchScore(["a:cats"], taste)).toBeGreaterThan(2.5);
     expect(matchScore(["a:cats"], new Map([["a:cats", -50]]))).toBe(0.25);
+  });
+
+  it("keeps unrelated videos out while related ones remain, and disliked ones always", () => {
+    const vids = [
+      vid("1", "cats", "kitten", 500),
+      vid("2", "kitty", "kitten", 400),
+      vid("3", "news", "politics", 90000),
+      vid("4", "spam", "boring", 90000),
+    ];
+    const taste = new Map([
+      ["k:kitten", 30],
+      ["a:spam", -20],
+    ]);
+    const top2 = rankForYou(vids, taste, { nowMs: NOW, limit: 2, random: () => 1 });
+    expect(top2.map((v) => v.id).sort()).toEqual(["1", "2"]);
+    const all = rankForYou(vids, taste, { nowMs: NOW, limit: 4, random: () => 1 });
+    expect(all.map((v) => v.id)).not.toContain("4");
+  });
+
+  it("skips blocked authors", () => {
+    const out = rankForYou([vid("1", "a", "x"), vid("2", "b", "y")], new Map(), {
+      nowMs: NOW,
+      limit: 2,
+      blocked: new Set(["a"]),
+    });
+    expect(out.map((v) => v.id)).toEqual(["2"]);
   });
 
   it("gives exploration slots to unmatched popular videos", () => {
@@ -121,6 +154,94 @@ describe("rankForYou", () => {
     ]);
     const out = rankForYou(vids, taste, { nowMs: NOW, limit: 3, explore: 1, random: () => 0 });
     expect(out[0]!.id).toBe("3");
+  });
+});
+
+describe("kind of video as taste", () => {
+  it("adds the kind and who it shows", () => {
+    const f = videoFeatures({
+      text: "x",
+      author: { handle: "a" },
+      sensitive: true,
+      adult: true,
+      people: "female",
+    });
+    expect(f).toContain("c:adult");
+    expect(
+      videoFeatures({ text: "x", author: { handle: "a" }, sensitive: false, suggestive: true }),
+    ).toEqual(expect.arrayContaining(["c:general", "c:suggestive"]));
+    expect(f).toContain("p:female");
+    expect(videoFeatures({ text: "x", author: { handle: "a" }, sensitive: false })).toContain(
+      "c:general",
+    );
+  });
+
+  it("learns the kind from likes, and skips barely count against it", () => {
+    const like = tasteDeltas([{ kind: "like", id: "1", value: null, q: null }], () => ["c:adult"]);
+    const skip = tasteDeltas([{ kind: "skip", id: "1", value: null, q: null }], () => ["c:adult"]);
+    expect(like.get("c:adult")).toBeCloseTo(1.5);
+    expect(skip.get("c:adult")).toBeCloseTo(-0.06);
+  });
+
+  it("fills the page with the liked kind, from many different accounts", () => {
+    const adult = (id: string, h: string) => ({
+      ...vid(id, h, "random caption " + id, 100),
+      sensitive: true,
+      adult: true,
+    });
+    const general = (id: string, h: string) => ({
+      ...vid(id, h, "news " + id, 90000),
+      sensitive: false,
+    });
+    const vids = [adult("1", "a"), adult("2", "b"), general("3", "c"), adult("4", "d")];
+    const taste = new Map([
+      ["c:adult", 40],
+      ["c:general", -10],
+    ]);
+    const out = rankForYou(vids, taste, { nowMs: NOW, limit: 4, random: () => 1 });
+    expect(out.map((v) => v.id).sort()).toEqual(["1", "2", "4"]);
+    expect(relatedCount(vids, taste)).toBe(3);
+  });
+});
+
+describe("visual tags", () => {
+  it("keeps only known tags from the look answer", () => {
+    const a = parseLookAnswer(
+      '{"people":"female","tags":["Bedroom","full body","made-up","bedroom","lingerie"]}',
+    );
+    expect(a.people).toBe("female");
+    expect(a.tags).toEqual(["bedroom", "full-body", "lingerie"]);
+    expect(parseLookAnswer("I can't help with that").people).toBeNull();
+  });
+
+  it("makes tags taste features that likes teach", () => {
+    const f = videoFeatures({ text: "x", author: { handle: "a" }, tags: ["bedroom", "lingerie"] });
+    expect(f).toEqual(expect.arrayContaining(["v:bedroom", "v:lingerie"]));
+    const m = tasteDeltas([{ kind: "like", id: "1", value: null, q: null }], () => ["v:bedroom"]);
+    expect(m.get("v:bedroom")).toBeCloseTo(1.2);
+  });
+});
+
+describe("spacing and repeats", () => {
+  const min = 60_000;
+  it("allows 3 per 30 minutes, 8 minutes apart", () => {
+    const at = (m: number) => NOW - m * min;
+    expect([...spacedOutAuthors([{ handle: "A", atMs: at(5) }], NOW)]).toEqual(["a"]);
+    expect(spacedOutAuthors([{ handle: "a", atMs: at(12) }], NOW).size).toBe(0);
+    const three = [at(25), at(18), at(10)].map((atMs) => ({ handle: "a", atMs }));
+    expect(spacedOutAuthors(three, NOW).has("a")).toBe(true);
+    expect(spacedOutAuthors(three.slice(0, 2), NOW).has("a")).toBe(false);
+    expect(spacedOutAuthors([{ handle: "a", atMs: at(40) }], NOW).size).toBe(0);
+  });
+
+  it("drops re-posts of seen videos", () => {
+    const seen = vid("1", "a", "x");
+    seen.video.url = "https://video.twimg.com/ext_tw_video/777/pu/vid/a.mp4";
+    const repost = vid("2", "b", "y");
+    repost.video.url = "https://video.twimg.com/ext_tw_video/777/pu/vid/b.mp4";
+    const fresh = vid("3", "c", "z");
+    fresh.video.durationMs = 23456;
+    expect(notRepeatsOf([repost, fresh], [seen]).map((v) => v.id)).toEqual(["3"]);
   });
 });
 

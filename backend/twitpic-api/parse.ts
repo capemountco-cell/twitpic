@@ -28,8 +28,12 @@ export type Video = {
   votes: number;
   /** 64-bit difference hash of the poster, 16 hex digits; finds re-uploads of the same video. */
   posterHash?: string;
-  /** True once the 18+ check found nudity or sexual content (only sensitive videos are checked). */
+  /** True once the 18+ check found nudity or sexual content in the poster. */
   adult?: boolean;
+  /** The poster is at least somewhat sexual (a teaser), 18+ or not: a taste signal. */
+  suggestive?: boolean;
+  /** What the poster looks like (VISUAL_TAGS); absent until the look classifier has run. */
+  tags?: string[];
   /** Who the video mainly shows, for the paid Women / Men filter; absent until classified. */
   people?: People;
 };
@@ -58,6 +62,105 @@ export function parsePeopleAnswer(text: unknown): People | null {
     .toLowerCase()
     .replace(/[^a-z]/g, "");
   return w === "female" || w === "male" || w === "mixed" || w === "none" ? w : null;
+}
+
+/**
+ * What a poster looks like, as tags a vision model picks from this fixed list (a fixed list, so two
+ * videos that look alike share tags). They are For you taste features: liking a video teaches its look.
+ */
+export const VISUAL_TAGS = [
+  // setting
+  "bedroom",
+  "bathroom",
+  "shower",
+  "kitchen",
+  "car",
+  "outdoors",
+  "beach",
+  "pool",
+  "gym",
+  "mirror",
+  "office",
+  "street",
+  "stage",
+  "studio",
+  // framing
+  "closeup",
+  "face",
+  "full-body",
+  "from-behind",
+  "pov",
+  "selfie",
+  // people
+  "solo",
+  "couple",
+  "group",
+  // appearance
+  "blonde",
+  "brunette",
+  "redhead",
+  "black-hair",
+  "tattoos",
+  "curvy",
+  "slim",
+  "petite",
+  "muscular",
+  "glasses",
+  // clothing
+  "lingerie",
+  "bikini",
+  "dress",
+  "casual",
+  "sportswear",
+  "uniform",
+  "costume",
+  "topless",
+  "nude",
+  // what is happening
+  "dancing",
+  "posing",
+  "talking",
+  "workout",
+  "cooking",
+  "sports",
+  "animals",
+  "gaming",
+  "music",
+  "comedy",
+  "news",
+  "vehicles",
+  "food",
+  "nature",
+  "text-on-screen",
+  "cartoon",
+] as const;
+const VISUAL_TAG_SET: ReadonlySet<string> = new Set(VISUAL_TAGS);
+
+/** The look classifier's answer ({"people": ..., "tags": [...]}) as who is shown and known tags. */
+export function parseLookAnswer(text: unknown): { people: People | null; tags: string[] } {
+  if (typeof text !== "string") return { people: null, tags: [] };
+  let tags: string[] = [];
+  try {
+    const j = JSON.parse(text) as { tags?: unknown };
+    if (Array.isArray(j?.tags)) {
+      tags = [
+        ...new Set(
+          j.tags
+            .filter((t): t is string => typeof t === "string")
+            .map((t) =>
+              t
+                .trim()
+                .toLowerCase()
+                .replace(/[\s_]+/g, "-"),
+            )
+            .filter((t) => VISUAL_TAG_SET.has(t)),
+        ),
+      ].slice(0, 10);
+    }
+  } catch {
+    // no tags
+  }
+  return { people: parsePeopleAnswer(text), tags };
 }
 
 export type Range = "live" | "24h" | "3d" | "7d";
@@ -1062,6 +1165,10 @@ export type Row = {
   /** Poster dHash ("" when the poster is flat); null until hashed. toRow never writes it. */
   poster_hash?: string | null;
   adult?: boolean | null;
+  /** Set by the look classifier (VISUAL_TAGS); toRow never writes it. */
+  visual_tags?: string[] | null;
+  /** The poster's "sexual" score from the 18+ check; toRow never writes it. */
+  adult_score?: number | null;
   /** Set by the people classifier; toRow never writes it. */
   people?: string | null;
 };
@@ -1123,11 +1230,16 @@ export function fromRow(r: Row): Video {
     votes: Number(r.vote_count ?? 0),
     ...(r.poster_hash ? { posterHash: r.poster_hash } : {}),
     ...(r.adult != null ? { adult: r.adult } : {}),
+    ...(r.adult === true || (r.adult_score ?? 0) >= SUGGESTIVE_SCORE ? { suggestive: true } : {}),
+    ...(r.visual_tags?.length ? { tags: r.visual_tags } : {}),
     ...(r.people === "female" || r.people === "male" || r.people === "mixed" || r.people === "none"
       ? { people: r.people }
       : {}),
   };
 }
+
+/** A poster scoring at least this for "sexual" makes a video suggestive (a teaser), 18+ or not. */
+export const SUGGESTIVE_SCORE = 0.08;
 
 /** Per-install voter id sent by the apps: a random UUID. */
 export function isVoterId(s: unknown): s is string {
@@ -1304,9 +1416,23 @@ export function keywords(text: string, max = 6): string[] {
   return out;
 }
 
-/** A video's taste features: its author, hashtags and main keywords. */
-export function videoFeatures(v: Pick<Video, "text"> & { author: { handle: string } }): string[] {
+/**
+ * A video's taste features: its author, hashtags and main keywords, plus its kind (18+, other
+ * sensitive, or general) and who it shows. Adult creators rarely share a handle or a caption, so
+ * without the kind a taste for 18+ never builds up.
+ */
+export function videoFeatures(
+  v: Pick<Video, "text"> & { author: { handle: string } } & Partial<
+      Pick<Video, "sensitive" | "adult" | "suggestive" | "people" | "tags">
+    >,
+): string[] {
   const f = [`a:${v.author.handle.toLowerCase()}`];
+  if (v.adult === true) f.push("c:adult");
+  else if (v.sensitive === true) f.push("c:sensitive");
+  else if (v.sensitive === false) f.push("c:general");
+  if (v.suggestive) f.push("c:suggestive");
+  if (v.people) f.push(`p:${v.people}`);
+  for (const t of v.tags ?? []) f.push(`v:${t}`);
   for (const h of hashtags(v.text).slice(0, 6)) f.push(`h:${h}`);
   for (const k of keywords(v.text)) f.push(`k:${k}`);
   return f;
@@ -1332,8 +1458,22 @@ export function tasteDeltas(
     if (!d) continue;
     const fs = e.kind === "search" ? queryFeatures(e.q ?? "") : featuresOf(e.id ?? "");
     for (const f of fs ?? []) {
-      // The author is the strongest signal; each hashtag or keyword counts for less.
-      const w = f.startsWith("a:") ? d : f.startsWith("h:") ? d * 0.6 : d * 0.35;
+      // The author is the strongest signal; each hashtag or keyword counts for less. A video's kind
+      // learns from every like and watch, but a skip barely counts against it: skipping one video
+      // in a feed of the kind you want says little about the kind.
+      const w = f.startsWith("a:")
+        ? d
+        : f.startsWith("c:") || f.startsWith("p:")
+          ? d > 0
+            ? d * 0.5
+            : d * 0.1
+          : f.startsWith("v:")
+            ? d > 0
+              ? d * 0.4
+              : d * 0.1
+            : f.startsWith("h:")
+              ? d * 0.6
+              : d * 0.35;
       out.set(f, (out.get(f) ?? 0) + w);
     }
   }
@@ -1343,10 +1483,14 @@ export function tasteDeltas(
 export type ForYouOptions = {
   nowMs: number;
   limit: number;
-  /** Share of slots given to popular videos outside the viewer's taste. */
+  /** Share of slots given to popular videos outside the viewer's taste, once it has one. */
   explore?: number;
-  /** At most this many videos by one author in a row. */
-  maxRun?: number;
+  /** At most this many videos by one author on a page. */
+  maxPerAuthor?: number;
+  /** Authors kept off this page entirely (shown too recently; see `spacedOutAuthors`). */
+  blocked?: Set<string>;
+  /** A video counts as related to the taste from this match score up (1 is neutral). */
+  related?: number;
   random?: () => number;
   weights?: Weights;
   gravity?: number;
@@ -1359,10 +1503,27 @@ export function matchScore(features: string[], taste: Map<string, number>): numb
   return Math.max(0.25, 1 + 2 * Math.tanh(s / 6));
 }
 
+/** How many of these videos the taste counts as related. */
+export function relatedCount(candidates: Video[], taste: Map<string, number>): number {
+  return candidates.filter((v) => matchScore(videoFeatures(v), taste) >= RELATED_MATCH).length;
+}
+
+/** A taste this strong (sum of its positive weights) is enough to keep unrelated videos out. */
+export const TASTE_ESTABLISHED = 6;
+/** Match score from which a video counts as related to the viewer's taste. */
+export const RELATED_MATCH = 1.15;
+
+export function tasteStrength(taste: Map<string, number>): number {
+  let s = 0;
+  for (const w of taste.values()) if (w > 0) s += w;
+  return s;
+}
+
 /**
- * Ranks unseen videos by popularity × taste match × novelty, gives about one slot in five to popular
- * videos the taste doesn't favour yet (so new interests can surface), and keeps any one author to
- * `maxRun` videos in a row.
+ * Ranks unseen videos by popularity × taste match × novelty. Once the viewer has a taste, the page is
+ * made of related videos (match ≥ `related`); only about one slot in twenty, or slots left when no
+ * related video remains, go to popular videos the taste is neutral on, and never to ones it dislikes.
+ * Each author gets at most `maxPerAuthor` videos on the page, and `blocked` authors none.
  */
 export function rankForYou(
   candidates: Video[],
@@ -1370,45 +1531,83 @@ export function rankForYou(
   o: ForYouOptions,
 ): Video[] {
   const random = o.random ?? Math.random;
-  const explore = o.explore ?? 0.2;
-  const maxRun = o.maxRun ?? 2;
+  const explore = o.explore ?? 0.05;
+  const perAuthor = o.maxPerAuthor ?? 1;
+  const blocked = o.blocked ?? new Set<string>();
+  const minMatch = o.related ?? RELATED_MATCH;
   const pops = candidates.map((v) => Math.log10(1 + trendScore(v, o.nowMs, o.weights, o.gravity)));
   const top = Math.max(1e-9, ...pops);
-  const scored = candidates.map((v, i) => {
-    const pop = 0.15 + 0.85 * ((pops[i] ?? 0) / top);
-    const hours = Math.max(0, (o.nowMs - Date.parse(v.createdAt)) / 3_600_000);
-    const novelty = 0.5 + 0.5 * Math.exp(-hours / 72);
-    const match = matchScore(videoFeatures(v), taste);
-    return { v, pop, match, score: pop * match * novelty };
-  });
-  const main = [...scored].sort((a, b) => b.score - a.score);
-  // Exploration: popular videos with no positive taste match, in popularity order.
-  const discover = scored.filter((s) => s.match <= 1.05).sort((a, b) => b.pop - a.pop);
+  const scored = candidates
+    .map((v, i) => {
+      const pop = 0.15 + 0.85 * ((pops[i] ?? 0) / top);
+      const hours = Math.max(0, (o.nowMs - Date.parse(v.createdAt)) / 3_600_000);
+      const novelty = 0.5 + 0.5 * Math.exp(-hours / 72);
+      const match = matchScore(videoFeatures(v), taste);
+      return { v, handle: v.author.handle.toLowerCase(), pop, match, score: pop * match * novelty };
+    })
+    .filter((s) => !blocked.has(s.handle));
+  const strong = tasteStrength(taste) >= TASTE_ESTABLISHED;
+  const byScore = (a: { score: number }, b: { score: number }) => b.score - a.score;
+  const related = strong
+    ? scored.filter((s) => s.match >= minMatch).sort(byScore)
+    : [...scored].sort(byScore);
+  // Popular videos the taste is neutral on (not disliked): a little discovery, and the fallback.
+  const neutral = strong
+    ? scored.filter((s) => s.match < minMatch && s.match >= 0.95).sort((a, b) => b.pop - a.pop)
+    : [];
   const used = new Set<string>();
+  const perPage = new Map<string, number>();
   const out: Video[] = [];
-  const runOk = (handle: string) => {
-    if (out.length < maxRun) return true;
-    return out.slice(-maxRun).some((v) => v.author.handle.toLowerCase() !== handle);
-  };
   const take = (pool: typeof scored) => {
     for (const s of pool) {
-      if (used.has(s.v.id) || !runOk(s.v.author.handle.toLowerCase())) continue;
+      if (used.has(s.v.id) || (perPage.get(s.handle) ?? 0) >= perAuthor) continue;
       used.add(s.v.id);
+      perPage.set(s.handle, (perPage.get(s.handle) ?? 0) + 1);
       out.push(s.v);
       return true;
     }
     return false;
   };
-  while (out.length < Math.min(o.limit, candidates.length)) {
-    const exploring = taste.size > 0 && random() < explore;
-    if (take(exploring ? discover : main) || take(exploring ? main : discover)) continue;
-    // Only one author left: relax the run limit rather than stop short.
-    const rest = main.find((s) => !used.has(s.v.id));
-    if (!rest) break;
-    used.add(rest.v.id);
-    out.push(rest.v);
+  while (out.length < o.limit) {
+    const exploring = strong && random() < explore;
+    if (take(exploring ? neutral : related) || take(exploring ? related : neutral)) continue;
+    break;
   }
   return out;
+}
+
+/**
+ * Authors this viewer has been shown too recently to show again now: `max` times in the last
+ * `windowMin` minutes, or once in the last `gapMin` minutes. `recent` is when each video was on screen.
+ */
+export function spacedOutAuthors(
+  recent: { handle: string; atMs: number }[],
+  nowMs: number,
+  o: { windowMin?: number; max?: number; gapMin?: number } = {},
+): Set<string> {
+  const windowMs = (o.windowMin ?? 30) * 60_000;
+  const gapMs = (o.gapMin ?? 8) * 60_000;
+  const max = o.max ?? 3;
+  const count = new Map<string, number>();
+  const blocked = new Set<string>();
+  for (const r of recent) {
+    const h = r.handle.toLowerCase();
+    const age = nowMs - r.atMs;
+    if (age > windowMs) continue;
+    const n = (count.get(h) ?? 0) + 1;
+    count.set(h, n);
+    if (n >= max || age < gapMs) blocked.add(h);
+  }
+  return blocked;
+}
+
+/** The candidates that aren't another copy (re-post or re-upload) of a video already seen. */
+export function notRepeatsOf(candidates: Video[], seen: Video[]): Video[] {
+  const seenIds = new Set(seen.map((v) => v.id));
+  const kept = new Set(
+    dedupeVideos([...seen, ...candidates.filter((v) => !seenIds.has(v.id))]).map((v) => v.id),
+  );
+  return candidates.filter((v) => !seenIds.has(v.id) && kept.has(v.id));
 }
 
 // ---- coin usage (the Coins sheet) ----
