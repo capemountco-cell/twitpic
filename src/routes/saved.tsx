@@ -4,15 +4,14 @@ import { AppShell } from "@/components/twitpic/AppShell";
 import { PlayerDialog } from "@/components/twitpic/PlayerDialog";
 import { StatusMessage, pillButton } from "@/components/twitpic/StatusMessage";
 import { VideoTile } from "@/components/twitpic/VideoTile";
-import { Segmented } from "@/components/twitpic/Segmented";
 import { clearHistory, updateLibrary, useLibrary } from "@/lib/twitpic/library";
 
 export const Route = createFileRoute("/saved")({
   head: () => ({
     meta: [
-      { title: "Like — xvideo" },
+      { title: "Likes — xvideo" },
       { name: "description", content: "Videos you liked and watched on xvideo." },
-      { property: "og:title", content: "Like — xvideo" },
+      { property: "og:title", content: "Likes — xvideo" },
       { property: "og:description", content: "Videos you liked and watched on xvideo." },
     ],
   }),
@@ -28,22 +27,51 @@ function SavedPage() {
 
   return (
     <AppShell>
-      <section className="mx-auto max-w-6xl px-4 pt-5">
-        <h1 className="text-[26px] font-extrabold tracking-tight">Like</h1>
-        <div className="mt-3 flex items-center justify-between border-b pb-3">
-          <Segmented
-            label="Like"
-            options={[
-              { value: "saved", label: `Liked${lib.saved.length ? ` · ${lib.saved.length}` : ""}` },
-              { value: "history", label: "Watched" },
-            ]}
-            value={tab}
-            onChange={(t) => setTab(t as "saved" | "history")}
-          />
+      <section className="mx-auto max-w-6xl px-4 pt-3">
+        <h1 className="sr-only">Likes</h1>
+        <div className="-mx-4 flex h-[52px] items-stretch border-b pl-1 pr-2">
+          <div role="tablist" aria-label="Likes" className="flex">
+            {(
+              [
+                ["saved", "Liked", lib.saved.length],
+                ["history", "Watched", lib.history.length],
+              ] as const
+            ).map(([id, label, count]) => {
+              const on = tab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={on}
+                  onClick={() => setTab(id)}
+                  className={`relative flex items-center gap-2 px-3 text-[17px] font-bold ${
+                    on ? "text-foreground" : "text-muted-foreground"
+                  }`}
+                >
+                  {label}
+                  <span
+                    className={`min-w-6 rounded-full px-[7px] text-center text-[13px] font-bold leading-[22px] ${
+                      on
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-secondary text-muted-foreground"
+                    }`}
+                  >
+                    {count}
+                  </span>
+                  <span
+                    aria-hidden
+                    className={`absolute inset-x-3 -bottom-px h-[3px] rounded-full ${on ? "bg-primary" : ""}`}
+                  />
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex-1" />
           {tab === "history" && lib.history.length > 0 && (
             <button
               type="button"
-              className="min-h-11 px-3 text-[14px] font-semibold text-like"
+              className="min-h-11 self-center px-2 text-[16px] text-like"
               onClick={() => updateLibrary(clearHistory)}
             >
               Clear

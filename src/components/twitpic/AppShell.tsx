@@ -1,5 +1,5 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { Search } from "lucide-react";
+import { CircleX, Search } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { AgeGate } from "./AgeGate";
 import { CoinButton, CoinsDialog, useCheckoutReturn } from "./Coins";
@@ -79,6 +79,9 @@ function MobileBar({ dark, hidden = false }: { dark: boolean; hidden?: boolean }
   const [text, setText] = useState("");
   const [focused, setFocused] = useState(false);
   const suggestions = useSuggestions(text, focused);
+  // Once something is typed the bar rises to just under the header, its suggestions drop down from
+  // it, and the page behind fades out. The same input stays mounted, so the keyboard stays up.
+  const typing = focused && text.trim().length > 0;
   const search = (value: string) => {
     const q = value.trim();
     if (!q) return;
@@ -89,53 +92,79 @@ function MobileBar({ dark, hidden = false }: { dark: boolean; hidden?: boolean }
     <div
       inert={hidden}
       aria-hidden={hidden || undefined}
-      className={`fixed inset-x-0 bottom-0 z-40 space-y-2.5 border-t px-4 pt-3 pb-[max(0px,calc(env(safe-area-inset-bottom)-16px))] transition-opacity duration-200 md:hidden ${
-        // Over the feed the bar has no edge: a shadow fades up from the bottom so the video runs behind it.
-        dark
-          ? "border-transparent bg-gradient-to-t bg-origin-border from-black/85 via-black/55 to-transparent pt-8 text-white"
-          : "bg-background/95 backdrop-blur"
+      className={`fixed inset-x-0 z-40 space-y-2.5 px-4 transition-opacity duration-200 md:hidden ${
+        typing
+          ? "top-[calc(68px+env(safe-area-inset-top))] bottom-0 bg-background pt-2 animate-in fade-in slide-in-from-bottom-6 duration-200"
+          : `bottom-0 border-t pt-3 pb-[max(0px,calc(env(safe-area-inset-bottom)-16px))] ${
+              // Over the feed the bar has no edge: a shadow fades up from the bottom so the video runs behind it.
+              dark
+                ? "border-transparent bg-gradient-to-t bg-origin-border from-black/85 via-black/55 to-transparent pt-8 text-white"
+                : "bg-background/95 backdrop-blur"
+            }`
       } ${hidden ? "pointer-events-none opacity-0" : ""}`}
     >
-      <form
-        role="search"
-        onSubmit={(e) => {
-          e.preventDefault();
-          search(text);
-        }}
-        className={`relative flex h-[50px] items-center gap-3 rounded-full border px-[18px] focus-within:ring-2 focus-within:ring-primary ${
-          dark ? "border-white/20 bg-white/15 backdrop-blur-md" : "bg-secondary"
-        }`}
-      >
-        <SuggestionList
-          items={suggestions}
-          typed={text}
-          onPick={(q) => {
-            setText(q);
-            search(q);
+      <div className="flex items-center gap-3">
+        <form
+          role="search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            search(text);
           }}
-          onFill={(q) => setText(`${q} `)}
-          className="absolute inset-x-0 bottom-full mb-2"
-        />
-        <Search className="size-5 shrink-0" aria-hidden />
-        <input
-          value={text}
-          onChange={(e) => {
-            setText(e.target.value);
-            setFocused(true);
-          }}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          autoComplete="off"
-          placeholder="Search videos"
-          aria-label="Search videos"
-          enterKeyHint="search"
-          maxLength={100}
-          className={`h-full min-w-0 flex-1 bg-transparent text-[16px] outline-none ${
-            dark ? "placeholder:text-white/60" : "placeholder:text-muted-foreground"
+          className={`relative flex h-[50px] min-w-0 flex-1 items-center gap-3 rounded-full border px-[18px] focus-within:ring-2 focus-within:ring-primary ${
+            dark ? "border-white/20 bg-white/15 backdrop-blur-md" : "bg-secondary"
           }`}
-        />
-      </form>
-      <nav aria-label="Tabs" className="grid grid-cols-3 gap-2 pt-2">
+        >
+          <SuggestionList
+            items={suggestions}
+            typed={text}
+            onPick={(q) => {
+              setText(q);
+              search(q);
+            }}
+            onFill={(q) => setText(`${q} `)}
+            plain={typing}
+            className={
+              typing
+                ? "absolute inset-x-0 top-full mt-3.5 animate-in fade-in duration-200"
+                : "absolute inset-x-0 bottom-full mb-2"
+            }
+          />
+          <Search className="size-5 shrink-0" aria-hidden />
+          <input
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value);
+              setFocused(true);
+            }}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            autoComplete="off"
+            placeholder="Search videos"
+            aria-label="Search videos"
+            enterKeyHint="search"
+            maxLength={100}
+            className={`h-full min-w-0 flex-1 bg-transparent text-[16px] outline-none ${
+              dark ? "placeholder:text-white/60" : "placeholder:text-muted-foreground"
+            }`}
+          />
+          {text && (
+            <button
+              type="button"
+              aria-label="Clear search"
+              // Before the input's blur, so focus stays in the field.
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => setText("")}
+              className="-mr-3 flex size-11 shrink-0 items-center justify-center"
+            >
+              <CircleX
+                className={`size-5 ${dark ? "fill-white/60 text-black" : "fill-muted-foreground text-background"}`}
+                aria-hidden
+              />
+            </button>
+          )}
+        </form>
+      </div>
+      <nav aria-label="Tabs" hidden={typing} className="grid grid-cols-3 gap-2 pt-2">
         {TABS.map(({ to, label, icon: Icon }) => (
           <Link
             key={to}

@@ -31,12 +31,15 @@ export function SuggestionList({
   onPick,
   onFill,
   className = "",
+  plain = false,
 }: {
   items: string[];
   typed: string;
   onPick: (s: string) => void;
   onFill: (s: string) => void;
   className?: string;
+  /** Plain rows in the page's own style (no card), where they replace the Recent list. */
+  plain?: boolean;
 }) {
   if (!items.length) return null;
   const t = typed.trim().toLowerCase();
@@ -44,7 +47,11 @@ export function SuggestionList({
     <ul
       role="listbox"
       aria-label="Suggestions"
-      className={`overflow-hidden rounded-2xl border border-white/10 bg-[#16181c] py-1 text-[#e7e9ea] shadow-[0_10px_30px_rgba(0,0,0,0.5)] ${className}`}
+      className={`${
+        plain
+          ? "space-y-2"
+          : "overflow-hidden rounded-2xl border border-white/10 bg-[#16181c] py-1 text-[#e7e9ea] shadow-[0_10px_30px_rgba(0,0,0,0.5)]"
+      } ${className}`}
     >
       {items.map((s) => {
         const starts = s.toLowerCase().startsWith(t);
@@ -54,9 +61,14 @@ export function SuggestionList({
               type="button"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => onPick(s)}
-              className="flex min-h-11 flex-1 items-center gap-3 px-4 text-left text-[16px] hover:bg-white/5"
+              className={`flex min-h-11 min-w-0 flex-1 items-center gap-3 text-left text-[16px] ${
+                plain ? "" : "px-4 hover:bg-white/5"
+              }`}
             >
-              <Search className="size-4 shrink-0 text-[#8b98a5]" aria-hidden />
+              <Search
+                className={plain ? "size-5 shrink-0" : "size-4 shrink-0 text-[#8b98a5]"}
+                aria-hidden
+              />
               <span className="min-w-0 truncate">
                 {starts ? (
                   <>
@@ -73,7 +85,9 @@ export function SuggestionList({
               aria-label={`Fill in ${s}`}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => onFill(s)}
-              className="grid size-11 shrink-0 place-items-center text-[#8b98a5] hover:text-white"
+              className={`grid size-11 shrink-0 place-items-center ${
+                plain ? "-mr-3 text-muted-foreground" : "text-[#8b98a5] hover:text-white"
+              }`}
             >
               <ArrowUpLeft className="size-4" aria-hidden />
             </button>

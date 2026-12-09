@@ -12,7 +12,7 @@ export type FeedPage = {
 };
 
 export const RANGE_OPTIONS: { value: Range; label: string }[] = [
-  { value: "live", label: "Newest" },
+  { value: "live", label: "New" },
   { value: "24h", label: "24h" },
   { value: "3d", label: "3d" },
   { value: "7d", label: "7d" },

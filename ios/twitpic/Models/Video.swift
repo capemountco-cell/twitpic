@@ -177,7 +177,7 @@ enum TimeRange: String, CaseIterable, Identifiable, Sendable {
 
     var label: String {
         switch self {
-        case .live: "Newest"
+        case .live: "New"
         case .day: "24h"
         case .threeDays: "3d"
         case .week: "7d"
@@ -190,7 +190,7 @@ enum SortOrder: String, CaseIterable, Identifiable, Sendable {
 
     var id: String { rawValue }
 
-    /// The sorts offered in the menu. "Newest" is the time range of that name, so it isn't repeated here.
+    /// The sorts offered in the menu. "New" is the time range of that name, so it isn't repeated here.
     static let menuCases: [SortOrder] = [.trending, .likes, .views]
 
     var label: String {

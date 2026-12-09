@@ -24,43 +24,84 @@ struct LibraryView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Picker("Like", selection: $section) {
-                        Text(saved.isEmpty ? "Liked" : "Liked · \(saved.count)").tag(Section.saved)
-                        Text("Watched").tag(Section.history)
+            VStack(spacing: 0) {
+                header
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if videos.isEmpty {
+                            StatusView(
+                                title: section == .saved ? "Nothing liked yet" : "Nothing watched yet",
+                                message: section == .saved
+                                    ? "Tap the heart on any video to keep it here. Liked videos stay on this iPhone."
+                                    : "Videos you watch show up here.",
+                                systemImage: section == .saved ? "heart" : "clock"
+                            )
+                            .padding(.top, 40)
+                        } else {
+                            VideoGrid(videos: videos) { player = PlayerTarget(videos: videos, index: $0) }
+                        }
                     }
-                    .pickerStyle(.segmented)
-                    .controlSize(.large)
-
-                    if videos.isEmpty {
-                        StatusView(
-                            title: section == .saved ? "Nothing liked yet" : "Nothing watched yet",
-                            message: section == .saved
-                                ? "Tap the heart on any video to keep it here. Liked videos stay on this iPhone."
-                                : "Videos you watch show up here.",
-                            systemImage: section == .saved ? "heart" : "clock"
-                        )
-                        .padding(.top, 40)
-                    } else {
-                        VideoGrid(videos: videos) { player = PlayerTarget(videos: videos, index: $0) }
-                    }
+                    .padding(16)
                 }
-                .padding(16)
+                .contentMargins(.bottom, barHeight)
             }
-            .contentMargins(.bottom, barHeight)
-            .navigationTitle("Like")
-            .toolbar {
-                if section == .history && !history.isEmpty {
-                    Button("Clear", role: .destructive) { confirmClear = true }
-                }
-            }
+            .toolbar(.hidden, for: .navigationBar)
             .confirmationDialog("Clear watch history?", isPresented: $confirmClear, titleVisibility: .visible) {
                 Button("Clear History", role: .destructive) { Library.clearHistory(in: context) }
             }
             .environment(\.previewsPaused, tabHidden || player != nil)
             .fullScreenCover(item: $player) { PlayerScreen(videos: $0.videos, startIndex: $0.index) }
         }
+    }
+}
+
+extension LibraryView {
+    /// Liked / Watched tabs at the top, left, with counts and a blue underline; Clear (Watched only)
+    /// at the right end of the same row, so nothing moves when switching tabs.
+    fileprivate var header: some View {
+        HStack(spacing: 0) {
+            tab(.saved, "Liked", saved.count)
+            tab(.history, "Watched", history.count)
+            Spacer(minLength: 0)
+            if section == .history && !history.isEmpty {
+                Button("Clear", role: .destructive) { confirmClear = true }
+                    .font(.system(size: 16))
+                    .padding(.horizontal, 8)
+                    .frame(minHeight: 44)
+            }
+        }
+        .padding(.leading, 4)
+        .padding(.trailing, 8)
+        .frame(height: 52)
+        .overlay(alignment: .bottom) { Divider() }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Likes")
+    }
+
+    private func tab(_ s: Section, _ label: String, _ count: Int) -> some View {
+        let on = section == s
+        return Button {
+            withAnimation(.easeOut(duration: 0.18)) { section = s }
+        } label: {
+            HStack(spacing: 8) {
+                Text(label).font(.system(size: 17, weight: .bold))
+                Text("\(count)")
+                    .font(.system(size: 13, weight: .bold))
+                    .padding(.horizontal, 7)
+                    .frame(minWidth: 24, minHeight: 22)
+                    .background(on ? Theme.accent : Color(.systemGray5), in: Capsule())
+                    .foregroundStyle(on ? Color.black : Color.secondary)
+            }
+            .foregroundStyle(on ? Color.primary : Color.secondary)
+            .padding(.horizontal, 12)
+            .frame(maxHeight: .infinity)
+            .overlay(alignment: .bottom) {
+                Capsule().fill(on ? Theme.accent : .clear).frame(height: 3).padding(.horizontal, 12)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 

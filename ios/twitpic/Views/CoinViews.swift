@@ -430,7 +430,7 @@ struct PaidRefreshButton: View {
         .confirmationDialog("Refresh this ranking now?", isPresented: $confirm, titleVisibility: .visible) {
             Button("Refresh for \(store.costs.refresh) coins") { Task { await run() } }
         } message: {
-            Text("Rankings update on their own once a day. A refresh pulls the newest videos from X right away. You have \(store.balance) coins.")
+            Text("Rankings update on their own every few minutes. A refresh pulls the newest videos from X right away. You have \(store.balance) coins.")
         }
         .alert(message ?? "", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("OK", role: .cancel) {}

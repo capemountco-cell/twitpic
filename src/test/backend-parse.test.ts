@@ -258,8 +258,10 @@ describe("coins and credit guard", () => {
     expect(creditsFor(3)).toBe(45);
     expect(creditsFor(20)).toBe(300);
   });
-  it("defaults: daily refreshes, 100 free searches, coin prices", () => {
-    for (const r of Object.values(DEFAULT_LIMITS.ranges)) expect(r.refreshMin).toBe(1440);
+  it("defaults: near real-time refreshes, 100 free searches, coin prices", () => {
+    expect(DEFAULT_LIMITS.ranges.live.refreshMin).toBe(10);
+    for (const r of Object.values(DEFAULT_LIMITS.ranges))
+      expect(r.refreshMin).toBeLessThanOrEqual(180);
     expect(DEFAULT_LIMITS.searchCost).toBe(1);
     expect(DEFAULT_LIMITS.refreshCost).toBe(2);
     expect(DEFAULT_LIMITS.freeSearchesPerDay).toBe(100);
