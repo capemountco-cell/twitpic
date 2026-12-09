@@ -985,10 +985,12 @@ async function feed(req: Request, p: URLSearchParams): Promise<Response> {
   const rows = await loadRows(`select=*&${filter}&order=${order}&limit=600`);
   let sorted = sortVideos(rows, sort, now, uncapped);
   if (ids.length) {
-    // After the window's ranking, keep going with other stored videos of the last week (ranked the
-    // same way), so the page never runs dry. These cost no TwitterAPI.io credits.
+    // After the window's ranking, keep going with other stored videos from a little past the window
+    // (ranked the same way), so the page never runs dry without filling it with old videos. These
+    // cost no TwitterAPI.io credits.
     const taken = new Set(ids);
-    const week = new Date(now - EXTRA_DAYS * 86400_000).toISOString();
+    const extraHours = Math.min(Math.max(cfg.hours * 2, EXTRA_MIN_HOURS), EXTRA_DAYS * 24);
+    const week = new Date(now - extraHours * 3600_000).toISOString();
     const more = (
       await loadRows(
         [
@@ -1026,7 +1028,9 @@ async function feed(req: Request, p: URLSearchParams): Promise<Response> {
   );
 }
 
-/** How far back the stored videos shown after a window's ranking may go. */
+/** Stored videos shown after a window's ranking go back twice the window, at least this far… */
+const EXTRA_MIN_HOURS = 12;
+/** …and never further than this. */
 const EXTRA_DAYS = 7;
 
 /** Refreshes a pull if it's stale (waiting only when there's nothing to show yet); returns its state. */

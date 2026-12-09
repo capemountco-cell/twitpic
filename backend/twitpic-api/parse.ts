@@ -334,10 +334,12 @@ export const DEFAULT_LIMITS: Limits = {
     { id: "max", coins: 2000, cents: 2499 },
   ],
   ranges: {
-    live: { refreshMin: 1440, pages: 2, minFaves: 300 },
-    "24h": { refreshMin: 1440, pages: 3, minFaves: 1500 },
-    "3d": { refreshMin: 1440, pages: 3, minFaves: 5000 },
-    "7d": { refreshMin: 1440, pages: 3, minFaves: 10000 },
+    // Near real time: each window pulls new videos from X this often, but only while someone is
+    // looking (a pull runs on the first request after it goes stale).
+    live: { refreshMin: 10, pages: 4, minFaves: 300 },
+    "24h": { refreshMin: 30, pages: 4, minFaves: 1500 },
+    "3d": { refreshMin: 60, pages: 3, minFaves: 5000 },
+    "7d": { refreshMin: 180, pages: 3, minFaves: 10000 },
   },
   feed: DEFAULT_FEED,
 };
