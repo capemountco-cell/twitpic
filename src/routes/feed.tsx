@@ -45,6 +45,15 @@ function Feed() {
   const content = contentKey(useSettings());
   const listRef = useRef<Video[]>([]);
   listRef.current = list;
+  // Videos whose file wouldn't load (a deleted post, an expired link): dropped from the feed and
+  // never taken back, so nobody swipes onto a blank screen.
+  const broken = useRef(new Set<string>());
+  const activeRef = useRef(0);
+  const dropBroken = useCallback((id: string, index: number) => {
+    broken.current.add(id);
+    // One already swiped past stays put: taking it out would shift the screen to the next video.
+    if (index >= activeRef.current) setList((cur) => cur.filter((v) => v.id !== id));
+  }, []);
   // Starts from "Sound on when opening a video"; the speaker button changes it for this visit.
   const [muted, setMuted] = useState(true);
   useEffect(() => setMuted(!readSettings().soundOnOpen), []);
@@ -54,6 +63,7 @@ function Feed() {
     updateSettings({ soundOnOpen: on });
   };
   const [active, setActive] = useState(0);
+  activeRef.current = active;
   const scroller = useRef<HTMLDivElement>(null);
   // Only the video shows; a tap on it brings the logo, buttons, caption and bars back (and hides them).
   const [chrome, setChrome] = useState(false);
@@ -68,10 +78,11 @@ function Feed() {
       const page = await fetchForYou({
         // Small pages: each one is ranked with what the viewer did on the one before.
         limit: 6,
-        exclude: reset ? [] : listRef.current.map((v) => v.id),
+        exclude: [...(reset ? [] : listRef.current.map((v) => v.id)), ...broken.current],
       });
       if (mine !== gen.current) return;
-      setList((cur) => (reset ? page.videos : mergeFeed(cur, page.videos).list));
+      const fresh = page.videos.filter((v) => !broken.current.has(v.id));
+      setList((cur) => (reset ? fresh : mergeFeed(cur, fresh).list));
       if (reset) {
         scroller.current?.scrollTo({ top: 0 });
         setActive(0);
@@ -202,6 +213,7 @@ function Feed() {
                 onSoundBlocked={() => setMuted(true)}
                 chrome={showChrome}
                 onToggleChrome={() => setChrome((c) => !c)}
+                onBroken={dropBroken}
               />
             ))}
           </div>
@@ -220,6 +232,7 @@ function FeedItem({
   onSoundBlocked,
   chrome,
   onToggleChrome,
+  onBroken,
 }: {
   video: Video;
   index: number;
@@ -229,6 +242,7 @@ function FeedItem({
   onSoundBlocked: () => void;
   chrome: boolean;
   onToggleChrome: () => void;
+  onBroken: (id: string, index: number) => void;
 }) {
   const ref = useRef<HTMLVideoElement>(null);
   const { liked, toggle: toggleLike } = useLike(video);
@@ -306,6 +320,9 @@ function FeedItem({
           preload={active ? "auto" : "metadata"}
           onClick={onToggleChrome}
           onPlay={() => setPaused(false)}
+          // The next video loads while this one plays, so one that won't load is gone before the
+          // viewer gets to it (and the one on screen is replaced by the next).
+          onError={() => onBroken(video.id, index)}
           onPause={() => active && setPaused(true)}
         />
       ) : (
