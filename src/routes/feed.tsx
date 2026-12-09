@@ -209,6 +209,7 @@ function Feed() {
                 index={i}
                 active={i === active}
                 near={Math.abs(i - active) <= 1}
+                upNext={i === active + 1}
                 muted={muted}
                 onSoundBlocked={() => setMuted(true)}
                 chrome={showChrome}
@@ -228,6 +229,7 @@ function FeedItem({
   index,
   active,
   near,
+  upNext,
   muted,
   onSoundBlocked,
   chrome,
@@ -238,6 +240,8 @@ function FeedItem({
   index: number;
   active: boolean;
   near: boolean;
+  /** The video a swipe brings up next: it loads in full ahead of time. */
+  upNext: boolean;
   muted: boolean;
   onSoundBlocked: () => void;
   chrome: boolean;
@@ -250,6 +254,9 @@ function FeedItem({
   useWatchTracking(ref, video.id, active && near);
   useWatchedHistory(ref, video, active && near);
   const [paused, setPaused] = useState(false);
+  // Safari takes the poster down as soon as play() is called, long before the first frame is
+  // drawn, which left only the blurred glow on screen. The still stays on top until it moves.
+  const [moving, setMoving] = useState(false);
   const soundBlocked = useRef(onSoundBlocked);
   soundBlocked.current = onSoundBlocked;
 
@@ -265,10 +272,21 @@ function FeedItem({
         el.play().catch(() => setPaused(true));
       });
       recordView(video.id);
-    } else {
-      el.pause();
-      el.currentTime = 0;
+      // A load that stalls (Safari sometimes stops fetching a video it was only preparing) is
+      // started again rather than left waiting.
+      const kick = (after: number) =>
+        window.setTimeout(() => {
+          if (!el.paused && el.readyState >= 3) return;
+          if (el.readyState < 2) el.load();
+          el.play().catch(() => undefined);
+        }, after);
+      const timers = [kick(2500), kick(6000)];
+      return () => timers.forEach((t) => window.clearTimeout(t));
     }
+    el.pause();
+    el.currentTime = 0;
+    setMoving(false);
+    return undefined;
   }, [active, video]);
 
   const togglePause = () => {
@@ -317,9 +335,12 @@ function FeedItem({
           muted={muted}
           loop
           playsInline
-          preload={active ? "auto" : "metadata"}
+          preload={active || upNext ? "auto" : "metadata"}
           onClick={onToggleChrome}
           onPlay={() => setPaused(false)}
+          onTimeUpdate={(e) => {
+            if (!moving && e.currentTarget.currentTime > 0) setMoving(true);
+          }}
           // The next video loads while this one plays, so one that won't load is gone before the
           // viewer gets to it (and the one on screen is replaced by the next).
           onError={() => onBroken(video.id, index)}
@@ -334,6 +355,14 @@ function FeedItem({
             onClick={onToggleChrome}
           />
         )
+      )}
+      {near && !moving && video.video.poster && (
+        <img
+          src={video.video.poster}
+          alt=""
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-0 size-full ${fit}`}
+        />
       )}
       {chrome && active && near ? (
         <button
