@@ -28,52 +28,55 @@ function SavedPage() {
   return (
     <AppShell>
       <section className="mx-auto max-w-6xl px-4 pt-3">
-        <div className="flex h-[52px] items-center justify-between">
-          <h1 className="text-[28px] font-extrabold tracking-tight">Likes</h1>
+        <h1 className="sr-only">Likes</h1>
+        <div className="-mx-4 flex h-[52px] items-stretch border-b pl-1 pr-2">
+          <div role="tablist" aria-label="Likes" className="flex">
+            {(
+              [
+                ["saved", "Liked", lib.saved.length],
+                ["history", "Watched", lib.history.length],
+              ] as const
+            ).map(([id, label, count]) => {
+              const on = tab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={on}
+                  onClick={() => setTab(id)}
+                  className={`relative flex items-center gap-2 px-3 text-[17px] font-bold ${
+                    on ? "text-foreground" : "text-muted-foreground"
+                  }`}
+                >
+                  {label}
+                  <span
+                    className={`min-w-6 rounded-full px-[7px] text-center text-[13px] font-bold leading-[22px] ${
+                      on
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-secondary text-muted-foreground"
+                    }`}
+                  >
+                    {count}
+                  </span>
+                  <span
+                    aria-hidden
+                    className={`absolute inset-x-3 -bottom-px h-[3px] rounded-full ${on ? "bg-primary" : ""}`}
+                  />
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex-1" />
           {tab === "history" && lib.history.length > 0 && (
             <button
               type="button"
-              className="min-h-11 px-1 text-[16px] text-like"
+              className="min-h-11 self-center px-2 text-[16px] text-like"
               onClick={() => updateLibrary(clearHistory)}
             >
               Clear
             </button>
           )}
-        </div>
-        <div role="tablist" aria-label="Likes" className="-mx-4 grid grid-cols-2 border-b">
-          {(
-            [
-              ["saved", "Liked", lib.saved.length],
-              ["history", "Watched", lib.history.length],
-            ] as const
-          ).map(([id, label, count]) => {
-            const on = tab === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={on}
-                onClick={() => setTab(id)}
-                className={`relative flex h-12 items-center justify-center gap-2 text-[16px] font-semibold ${
-                  on ? "text-foreground" : "text-muted-foreground"
-                }`}
-              >
-                {label}
-                <span
-                  className={`min-w-6 rounded-full px-[7px] text-[13px] font-bold leading-[22px] ${
-                    on ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground"
-                  }`}
-                >
-                  {count}
-                </span>
-                <span
-                  aria-hidden
-                  className={`absolute inset-x-8 -bottom-px h-[3px] rounded-full ${on ? "bg-primary" : ""}`}
-                />
-              </button>
-            );
-          })}
         </div>
         {videos.length === 0 ? (
           <StatusMessage

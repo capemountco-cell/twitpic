@@ -56,28 +56,26 @@ struct LibraryView: View {
 }
 
 extension LibraryView {
-    /// "Likes" with Clear on the right, then Liked / Watched tabs with counts and a blue underline.
+    /// Liked / Watched tabs at the top, left, with counts and a blue underline; Clear (Watched only)
+    /// at the right end of the same row, so nothing moves when switching tabs.
     fileprivate var header: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("Likes")
-                    .font(.system(size: 28, weight: .heavy))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                if section == .history && !history.isEmpty {
-                    Button("Clear", role: .destructive) { confirmClear = true }
-                        .font(.system(size: 16))
-                        .frame(minHeight: 44)
-                }
+        HStack(spacing: 0) {
+            tab(.saved, "Liked", saved.count)
+            tab(.history, "Watched", history.count)
+            Spacer(minLength: 0)
+            if section == .history && !history.isEmpty {
+                Button("Clear", role: .destructive) { confirmClear = true }
+                    .font(.system(size: 16))
+                    .padding(.horizontal, 8)
+                    .frame(minHeight: 44)
             }
-            .padding(.horizontal, 16)
-            .frame(height: 52)
-            HStack(spacing: 0) {
-                tab(.saved, "Liked", saved.count)
-                tab(.history, "Watched", history.count)
-            }
-            .overlay(alignment: .bottom) { Divider() }
         }
+        .padding(.leading, 4)
+        .padding(.trailing, 8)
+        .frame(height: 52)
+        .overlay(alignment: .bottom) { Divider() }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Likes")
     }
 
     private func tab(_ s: Section, _ label: String, _ count: Int) -> some View {
@@ -86,7 +84,7 @@ extension LibraryView {
             withAnimation(.easeOut(duration: 0.18)) { section = s }
         } label: {
             HStack(spacing: 8) {
-                Text(label).font(.system(size: 16, weight: .semibold))
+                Text(label).font(.system(size: 17, weight: .bold))
                 Text("\(count)")
                     .font(.system(size: 13, weight: .bold))
                     .padding(.horizontal, 7)
@@ -95,9 +93,10 @@ extension LibraryView {
                     .foregroundStyle(on ? Color.black : Color.secondary)
             }
             .foregroundStyle(on ? Color.primary : Color.secondary)
-            .frame(maxWidth: .infinity, minHeight: 48)
+            .padding(.horizontal, 12)
+            .frame(maxHeight: .infinity)
             .overlay(alignment: .bottom) {
-                Capsule().fill(on ? Theme.accent : .clear).frame(height: 3).padding(.horizontal, 32)
+                Capsule().fill(on ? Theme.accent : .clear).frame(height: 3).padding(.horizontal, 12)
             }
             .contentShape(Rectangle())
         }
