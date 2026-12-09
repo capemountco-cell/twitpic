@@ -65,7 +65,7 @@ function VideoPage() {
               </Link>
             }
           >
-            It may have dropped out of the ranking.
+            The post may have been deleted on X, or the link is incomplete.
           </StatusMessage>
         ) : (
           <article className="overflow-hidden sm:rounded-2xl sm:border">

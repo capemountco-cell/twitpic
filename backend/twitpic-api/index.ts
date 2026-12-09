@@ -40,6 +40,7 @@ import {
   RANGES,
   isVoterId,
   fromRow,
+  fxStatusToVideo,
   fxVideo,
   toVideo,
   tweetId,
@@ -61,6 +62,7 @@ import {
   tinyPoster,
   interleave,
   toRow,
+  truncatedIdRanges,
   trendingQuery,
   trendNames,
   hashSecret,
@@ -1561,7 +1563,31 @@ async function video(p: URLSearchParams): Promise<Response> {
   const id = p.get("id") ?? "";
   if (!/^\d{1,25}$/.test(id)) return json({ error: "Bad id" }, 400);
   const rows = await loadRows(`select=*&tweet_id=eq.${id}`);
-  return rows[0] ? json({ video: rows[0] }, 200, 60) : json({ error: "Not found" }, 404);
+  if (rows[0]) return json({ video: rows[0] }, 200, 60);
+  // A share link must open whether or not the video is still trending. Videos are never deleted,
+  // so a miss is either a code cut short when it was pasted, or a post xvideo never stored.
+  for (const [lo, hi] of truncatedIdRanges(id)) {
+    const near = await loadRows(`select=*&tweet_id=gte.${lo}&tweet_id=lte.${hi}&limit=2`);
+    if (near.length === 1) return json({ video: near[0] }, 200, 60);
+  }
+  if (id.length < 15) return json({ error: "Not found" }, 404);
+  // Hidden by the 18+ check for everyone: never fetched again.
+  const hidden = await db(`twitpic_videos?select=tweet_id&tweet_id=eq.${id}`);
+  if (hidden.ok && ((await hidden.json()) as unknown[]).length) {
+    return json({ error: "Not found" }, 404);
+  }
+  try {
+    const r = await fetch(`https://api.fxtwitter.com/status/${id}`, {
+      headers: { "User-Agent": "twitpic-api/1.0" },
+      signal: AbortSignal.timeout(8000),
+    });
+    const v = r.ok ? fxStatusToVideo(await r.json()) : null;
+    if (!v || v.id !== id) return json({ error: "Not found" }, 404);
+    await upsertVideos([v], v.sensitive);
+    return json({ video: v }, 200, 60);
+  } catch {
+    return json({ error: "Not found" }, 404);
+  }
 }
 
 async function vote(req: Request): Promise<Response> {

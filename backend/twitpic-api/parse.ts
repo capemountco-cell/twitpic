@@ -620,6 +620,66 @@ export function fxVideo(body: J): Video["video"] | null {
   };
 }
 
+/**
+ * A whole video from FxTwitter's status API, for a shared link to a post xvideo never stored.
+ * Null when the post has no video or the answer is unusable.
+ */
+export function fxStatusToVideo(body: J): Video | null {
+  const t = body?.tweet;
+  const id = str(t?.id);
+  if (!id || !/^\d{1,25}$/.test(id)) return null;
+  const video = fxVideo(body);
+  if (!video) return null;
+  const ts = typeof t?.created_timestamp === "number" ? t.created_timestamp * 1000 : NaN;
+  const createdAt = Number.isFinite(ts)
+    ? new Date(ts).toISOString()
+    : parseTwitterDate(t?.created_at);
+  if (!createdAt) return null;
+  const a = t?.author ?? {};
+  const handle = str(a.screen_name) ?? "";
+  return {
+    id,
+    url: httpsURL(t?.url) ?? `https://x.com/${handle || "i"}/status/${id}`,
+    text: cleanText(str(t?.text) ?? ""),
+    author: {
+      handle,
+      name: str(a.name) ?? handle,
+      avatar: httpsURL(a.avatar_url) ?? null,
+      verified: false,
+    },
+    video,
+    stats: {
+      likes: num(t?.likes),
+      retweets: num(t?.retweets),
+      replies: num(t?.replies),
+      quotes: num(t?.quotes),
+      views: num(t?.views),
+      bookmarks: num(t?.bookmarks),
+    },
+    lang: str(t?.lang),
+    sensitive: t?.possibly_sensitive === true,
+    createdAt,
+    votes: 0,
+  };
+}
+
+/**
+ * Id ranges a share code missing its last 1–4 characters could have come from (a link cut short
+ * when it was pasted). Only ranges of 19-digit ids, the length of today's X ids, as [low, high].
+ */
+export function truncatedIdRanges(id: string): [string, string][] {
+  if (!/^\d{1,18}$/.test(id)) return [];
+  const out: [string, string][] = [];
+  let scale = 1n;
+  for (let k = 1; k <= 4; k++) {
+    scale *= 62n;
+    const lo = (BigInt(id) * scale).toString();
+    const hi = (BigInt(id) * scale + scale - 1n).toString();
+    if (lo.length === 19 && hi.length === 19) out.push([lo, hi]);
+  }
+  return out;
+}
+
 /** Engagement score with time decay, so a fresh post with fast likes beats an old post with more. */
 export function trendScore(
   v: Video,
