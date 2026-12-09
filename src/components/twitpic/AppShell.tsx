@@ -51,7 +51,7 @@ export function AppShell({
               <Logo />
             </Link>
             <div className="col-start-3 flex items-center justify-end gap-1">
-              {headerLeft && <div className="hidden md:flex">{headerLeft}</div>}
+              {headerLeft && <div className="hidden items-center md:flex">{headerLeft}</div>}
               <CoinButton />
             </div>
           </div>

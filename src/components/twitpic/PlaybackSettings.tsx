@@ -49,7 +49,7 @@ export function ContentSettings() {
     },
   ];
   return (
-    <section aria-labelledby="content-heading" className="mt-10 max-w-xl">
+    <section aria-labelledby="content-heading" className="mt-6 max-w-xl">
       <h2
         id="content-heading"
         className="ml-1 text-[13px] font-bold uppercase tracking-wide text-muted-foreground"

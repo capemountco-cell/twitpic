@@ -1,7 +1,8 @@
 import { track } from "@/lib/twitpic/taste";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { Coins, Search as SearchIcon, X } from "lucide-react";
+import { Search as SearchIcon, X } from "lucide-react";
+import { CoinIcon } from "@/components/twitpic/icons";
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/twitpic/AppShell";
 import { PlayerDialog } from "@/components/twitpic/PlayerDialog";
@@ -142,7 +143,7 @@ function SearchPage() {
                 "Free"
               ) : (
                 <>
-                  <Coins className="size-4 text-gold" aria-hidden />
+                  <CoinIcon className="size-4" />
                   {cost}
                 </>
               )}

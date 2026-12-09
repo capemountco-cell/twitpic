@@ -1,6 +1,6 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { Loader2 } from "lucide-react";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { Loader2, Settings } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AppShell } from "@/components/twitpic/AppShell";
 import { Segmented } from "@/components/twitpic/Segmented";
@@ -65,12 +65,21 @@ function Ranking() {
   return (
     <AppShell
       headerLeft={
-        <PaidRefresh
-          range={range}
-          refreshedAt={first?.refreshedAt}
-          onDone={() => q.refetch()}
-          iconOnly
-        />
+        <>
+          <Link
+            to="/settings"
+            aria-label="Settings"
+            className="grid size-11 shrink-0 place-items-center rounded-full text-primary transition-colors hover:bg-secondary"
+          >
+            <Settings className="size-6" strokeWidth={1.8} aria-hidden />
+          </Link>
+          <PaidRefresh
+            range={range}
+            refreshedAt={first?.refreshedAt}
+            onDone={() => q.refetch()}
+            iconOnly
+          />
+        </>
       }
     >
       <section className="mx-auto max-w-6xl px-4 pt-5">

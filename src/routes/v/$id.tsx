@@ -49,7 +49,7 @@ function VideoPage() {
           <StatusMessage
             title="Hidden by your settings"
             action={
-              <Link to="/saved" className={pillButton}>
+              <Link to="/settings" className={pillButton}>
                 Open settings
               </Link>
             }
