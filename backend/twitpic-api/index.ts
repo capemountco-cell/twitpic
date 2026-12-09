@@ -92,6 +92,9 @@ import {
   tasteDeltas,
   videoFeatures,
   notRepeatsOf,
+  kindAffinity,
+  kindOf,
+  type Kind,
   rankForYou,
   relatedCount,
   spacedOutAuthors,
@@ -1740,22 +1743,49 @@ async function seenBy(device: string): Promise<Map<string, number>> {
   return seen;
 }
 
-/** A video seen this recently never comes back in For you, even when nothing new is left. */
-const FORYOU_REPEAT_AFTER_H = 24;
+/** Videos this device liked (and hasn't unliked since) and ones it watched, in the last 90 days. */
+async function actedOn(device: string): Promise<{ liked: Set<string>; watched: Set<string> }> {
+  const since = new Date(Date.now() - 90 * 86400_000).toISOString();
+  const r = await db(
+    `twitpic_events?select=tweet_id,kind&device_id=eq.${device}&kind=in.(like,unlike,watch)` +
+      `&created_at=gte.${encodeURIComponent(since)}&order=created_at.desc&limit=5000`,
+  );
+  const liked = new Set<string>();
+  const watched = new Set<string>();
+  if (!r.ok) return { liked, watched };
+  const decided = new Set<string>();
+  for (const x of (await r.json()) as { tweet_id: string | null; kind: string }[]) {
+    if (!x.tweet_id) continue;
+    if (x.kind === "watch") watched.add(x.tweet_id);
+    // Newest first: the latest like/unlike decides.
+    else if (!decided.has(x.tweet_id)) {
+      decided.add(x.tweet_id);
+      if (x.kind === "like") liked.add(x.tweet_id);
+    }
+  }
+  return { liked, watched };
+}
+
 /** Below this many unseen videos, For you pulls more from the accounts this device likes. */
 const FORYOU_LOW_WATER = 120;
 /** At most one such pull per device this often, and each account at most this often. */
-const TOPUP_EVERY_MIN = 10;
-const TOPUP_AUTHOR_EVERY_H = 6;
+const TOPUP_EVERY_MIN = 4;
+const TOPUP_AUTHOR_EVERY_H = 3;
 /** Accounts read per pull (one timeline page of up to 20 posts each). */
-const TOPUP_AUTHORS = 10;
+const TOPUP_AUTHORS = 16;
+/** Of those, up to this many are new accounts of the viewer's favourite kind (not yet liked). */
+const TOPUP_DISCOVER = 6;
 
 /**
  * Fresh videos for a device that has seen nearly everything stored: one timeline page from each of
  * the accounts whose videos it liked or watched most (not read in the last few hours). Their profile
  * timelines also carry posts X keeps out of search. Runs in the background; the next page has them.
  */
-async function topUpFromTaste(device: string): Promise<void> {
+async function topUpFromTaste(
+  device: string,
+  favourite: Set<string> = new Set(),
+  discover: string[] = [],
+): Promise<void> {
   if (!API_KEY || !(await claim(`topup:${device}`, TOPUP_EVERY_MIN))) return;
   const lim = await getLimits();
   if (lim.paused || (await creditsToday()) >= lim.dailyCreditCap) return;
@@ -1780,10 +1810,17 @@ async function topUpFromTaste(device: string): Promise<void> {
   const byAuthor = new Map<string, number>();
   for (const row of (await a.json()) as { tweet_id: string; author_handle: string }[]) {
     const h = row.author_handle?.toLowerCase();
-    if (h) byAuthor.set(h, (byAuthor.get(h) ?? 0) + (weight.get(row.tweet_id) ?? 0));
+    // Accounts behind the viewer's favourite kind of video (usually 18+) count three times.
+    const w = (weight.get(row.tweet_id) ?? 0) * (favourite.has(row.tweet_id) ? 3 : 1);
+    if (h) byAuthor.set(h, (byAuthor.get(h) ?? 0) + w);
   }
   const ranked = [...byAuthor.entries()].sort((x, y) => y[1] - x[1]).map(([h]) => h);
   const picks: string[] = [];
+  // New accounts of that kind first, so the pool keeps growing past the ones already liked.
+  for (const h of discover.map((x) => x.toLowerCase())) {
+    if (picks.length >= TOPUP_DISCOVER) break;
+    if (!byAuthor.has(h) && (await claim(`author:${h}`, TOPUP_AUTHOR_EVERY_H * 60))) picks.push(h);
+  }
   for (const h of ranked) {
     if (picks.length >= TOPUP_AUTHORS) break;
     if (await claim(`author:${h}`, TOPUP_AUTHOR_EVERY_H * 60)) picks.push(h);
@@ -1880,7 +1917,7 @@ async function recentShown(
 }
 
 /** The device's "For you" page: stored videos it hasn't watched, ranked by its taste. */
-async function forYou(req: Request, p: URLSearchParams): Promise<Response> {
+async function forYou(req: Request, p: URLSearchParams, retried = false): Promise<Response> {
   const device = deviceOf(req);
   if (!device) return noDevice();
   const limit = Math.min(Math.max(Number(p.get("limit")) || 30, 1), 60);
@@ -1909,7 +1946,7 @@ async function forYou(req: Request, p: URLSearchParams): Promise<Response> {
     .join("&");
   // 18+ videos are loaded on their own as well, so a taste for them isn't cut off by the row limit
   // (the database returns at most 1000 rows per query, most liked first).
-  const [general, adultRows, longTaste, seen] = await Promise.all([
+  const [general, adultRows, longTaste, seen, acted] = await Promise.all([
     loadRows(`select=*&${filter}&order=like_count.desc&limit=1000`),
     // With 18+ on "show" (on "only" every row is 18+ already).
     parseAdult(p.get("adult")) !== "show"
@@ -1917,6 +1954,7 @@ async function forYou(req: Request, p: URLSearchParams): Promise<Response> {
       : loadRows(`select=*&${filter}&adult=eq.true&order=like_count.desc&limit=1000`),
     tasteOf(device),
     seenBy(device),
+    actedOn(device),
   ]);
   const rowIds = new Set(general.map((v) => v.id));
   const rows = [...general, ...adultRows.filter((v) => !rowIds.has(v.id))];
@@ -1925,12 +1963,28 @@ async function forYou(req: Request, p: URLSearchParams): Promise<Response> {
   for (const [f, d] of await sessionTaste(device, new Map(rows.map((v) => [v.id, v])))) {
     taste.set(f, (taste.get(f) ?? 0) + d * SESSION_BOOST);
   }
-  // The admin's blocked words/handles, duration limits and de-duplication apply here too.
+  // The admin's blocked words/handles, duration limits and de-duplication apply here too. Liked
+  // videos never come back: they live on the Likes page.
   const pool = sortVideos(rows, "likes", Date.now(), {
     ...lim.feed,
     maxPerAuthor: 0,
     maxPerTopic: 0,
-  }).filter((v) => !exclude.has(v.id));
+  }).filter((v) => !exclude.has(v.id) && !acted.liked.has(v.id));
+  // Which kinds of video this device engages with, by rate: shown vs liked or watched.
+  const byId = new Map(rows.map((v) => [v.id, v]));
+  const stats: Partial<Record<Kind, { shown: number; engaged: number }>> = {};
+  for (const id of seen.keys()) {
+    const v = byId.get(id);
+    if (!v) continue;
+    const st = (stats[kindOf(v)] ??= { shown: 0, engaged: 0 });
+    st.shown += 1;
+    st.engaged += acted.liked.has(id) ? 1 : acted.watched.has(id) ? 0.5 : 0;
+  }
+  const kindBoost = kindAffinity(stats);
+  const favouriteKind = (Object.entries(kindBoost) as [Kind, number][]).sort(
+    (a, b) => b[1] - a[1],
+  )[0];
+  const wantsAdult = favouriteKind?.[0] === "adult" && favouriteKind[1] >= 1.5;
   const now = Date.now();
   // Never a re-post or re-upload of a video already seen (it has a new id, the same picture).
   const seenVideos = rows.filter((v) => seen.has(v.id));
@@ -1955,29 +2009,49 @@ async function forYou(req: Request, p: URLSearchParams): Promise<Response> {
     blocked,
     weights: lim.feed.weights,
     gravity: lim.feed.gravity,
+    kindBoost,
   };
-  let videos = rankForYou(unseen, taste, opts);
-  if (videos.length < limit) {
-    // Watched everything new: top up only with related videos not seen for a day, the longest ago
-    // first, under the same per-account spacing, so the same few never loop.
-    const cutoff = now - FORYOU_REPEAT_AFTER_H * 3600_000;
-    const onPage = new Set(videos.map((v) => v.author.handle.toLowerCase()));
-    const again = rankForYou(
-      pool.filter((v) => seen.has(v.id) && (seen.get(v.id) ?? 0) < cutoff),
-      taste,
-      { ...opts, limit: limit - videos.length, blocked: new Set([...blocked, ...onPage]) },
-    ).sort((x, y) => (seen.get(x.id) ?? 0) - (seen.get(y.id) ?? 0));
-    videos = [...videos, ...again];
+  // Never a repeat: a video already seen or liked doesn't come back, even when nothing new is left.
+  const videos = rankForYou(unseen, taste, opts);
+  const rt = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime;
+  if (wantsAdult) {
+    // Someone who mostly engages with 18+ also gets the ranked 18+ pulls of every window, which
+    // find accounts they haven't seen yet (each on its own schedule, so no extra cost per page).
+    for (const r of ["24h", "3d", "7d"] as const) {
+      const c = { ...RANGES[r], ...lim.ranges[r] };
+      const job = ensureFresh(r, true, c.refreshMin).catch(() => null);
+      if (rt) rt.waitUntil(job);
+    }
   }
+  const favouriteIds = new Set(
+    rows.filter((v) => favouriteKind && kindOf(v) === favouriteKind[0]).map((v) => v.id),
+  );
+  // New accounts of the favourite kind: the most liked of them this device hasn't seen yet.
+  const discover = wantsAdult
+    ? [
+        ...new Set(
+          adultRows
+            .filter((v) => !seen.has(v.id) && !acted.liked.has(v.id))
+            .map((v) => v.author.handle),
+        ),
+      ].slice(0, 20)
+    : [];
+  const related = (vs: Video[]) =>
+    vs.filter((v) => (kindBoost[kindOf(v)] ?? 1) >= 1 || relatedCount([v], taste) > 0);
   if (
     unseen.length < FORYOU_LOW_WATER ||
     videos.length < limit ||
-    (taste.size > 0 && relatedCount(unseen, taste) < FORYOU_LOW_WATER)
+    (taste.size > 0 && relatedCount(related(unseen), taste) < FORYOU_LOW_WATER)
   ) {
-    // Running out: pull more from the accounts this device likes, for the next pages.
-    const job = topUpFromTaste(device).catch((e) => console.error("topup", String(e)));
-    const rt = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } })
-      .EdgeRuntime;
+    // Running out: pull more from the accounts this device likes (and new ones of its favourite
+    // kind). At the very end, wait for it once and rank again, instead of repeating videos.
+    const job = topUpFromTaste(device, favouriteIds, discover).catch((e) =>
+      console.error("topup", String(e)),
+    );
+    if (videos.length < limit && !retried) {
+      await job;
+      return forYou(req, p, true);
+    }
     if (rt) rt.waitUntil(job);
   }
   return json({
