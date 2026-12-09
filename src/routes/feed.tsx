@@ -260,12 +260,22 @@ function FeedItem({
       data-index={index}
       className="relative h-dvh w-full snap-start snap-always overflow-hidden"
     >
+      {/* The bars around a wide or short video glow with its own colours instead of staying black,
+          so a swipe never passes through an empty screen. Only nearby videos draw it (blur costs). */}
+      {near && video.video.poster && (
+        <img
+          src={video.video.poster}
+          alt=""
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 size-full scale-125 object-cover blur-3xl brightness-[0.45] saturate-150"
+        />
+      )}
       {near ? (
         <video
           ref={ref}
           src={video.video.url}
           poster={video.video.poster ?? undefined}
-          className="absolute inset-0 size-full object-contain"
+          className="feed-fade absolute inset-0 size-full object-contain"
           muted={muted}
           loop
           playsInline

@@ -265,10 +265,16 @@ private struct PlayerPage: View {
     var body: some View {
         ZStack {
             Color.black
-            if let looper {
-                PlayerLayerView(player: looper.player, gravity: gravity)
-            } else {
-                AsyncImage(url: video.video.poster) { $0.resizable().scaledToFit() } placeholder: { ProgressView().tint(.white) }
+            AmbientBackdrop(url: video.video.poster)
+            Group {
+                if let looper {
+                    PlayerLayerView(player: looper.player, gravity: gravity, background: .clear)
+                } else {
+                    AsyncImage(url: video.video.poster) { $0.resizable().scaledToFit() } placeholder: { ProgressView().tint(.white) }
+                }
+            }
+            .scrollTransition(.interactive, axis: .vertical) { content, phase in
+                content.opacity(1 - min(abs(phase.value), 1) * 0.5)
             }
 
             // The whole screen is the tap target: one tap pauses or plays, two taps like.

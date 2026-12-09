@@ -252,6 +252,15 @@ export function PlayerDialog({ videos, index, onIndex }: Props) {
           setPull(0);
         }}
       >
+        {video.video.poster && (
+          <img
+            key={`glow-${video.id}`}
+            src={video.video.poster}
+            alt=""
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 size-full scale-125 object-cover blur-3xl brightness-[0.45] saturate-150"
+          />
+        )}
         <video
           key={video.id}
           ref={ref}

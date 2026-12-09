@@ -184,12 +184,17 @@ private struct FeedCell: View {
     var body: some View {
         ZStack {
             Color.black
+            AmbientBackdrop(url: video.video.poster)
             Group {
                 if let looper {
-                    PlayerLayerView(player: looper.player)
+                    PlayerLayerView(player: looper.player, background: .clear)
                 } else {
-                    AsyncImage(url: video.video.poster) { $0.resizable().scaledToFit() } placeholder: { Color.black }
+                    AsyncImage(url: video.video.poster) { $0.resizable().scaledToFit() } placeholder: { Color.clear }
                 }
+            }
+            // As a swipe brings this video in it fades up; leaving, it dims a little.
+            .scrollTransition(.interactive, axis: .vertical) { content, phase in
+                content.opacity(1 - min(abs(phase.value), 1) * 0.5)
             }
             .contentShape(Rectangle())
             .onTapGesture(perform: onTap)
@@ -318,5 +323,29 @@ private struct SideActions: View {
                 .background(.white.opacity(0.12), in: Circle())
             Text(text).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
         }
+    }
+}
+
+/// The video's poster, blurred and darkened, filling the bars around a wide or short video so a
+/// swipe never passes through an empty black screen.
+struct AmbientBackdrop: View {
+    let url: URL?
+
+    var body: some View {
+        Color.clear
+            .overlay {
+                AsyncImage(url: url) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Color.clear
+                }
+                .scaleEffect(1.25)
+                .blur(radius: 40, opaque: true)
+                .saturation(1.4)
+                .brightness(-0.3)
+            }
+            .clipped()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
