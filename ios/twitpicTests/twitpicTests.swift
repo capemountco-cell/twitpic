@@ -160,6 +160,14 @@ final class APIClientTests: XCTestCase {
         d.removePersistentDomain(forName: "age-gate-test")
     }
 
+    func testNetworkErrors() {
+        XCTAssertEqual(APIClient.error(for: URLError(.notConnectedToInternet)) as? APIError, .offline)
+        // A dropped or slow connection isn't "you're offline".
+        XCTAssertEqual(APIClient.error(for: URLError(.networkConnectionLost)) as? APIError, .dropped)
+        XCTAssertEqual(APIClient.error(for: URLError(.timedOut)) as? APIError, .dropped)
+        XCTAssertNil(APIClient.error(for: URLError(.cancelled)) as? APIError)
+    }
+
     func testActionURL() {
         let url = APIClient().actionURL("wallet")
         XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems, [URLQueryItem(name: "action", value: "wallet")])
