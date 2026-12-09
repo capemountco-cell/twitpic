@@ -973,7 +973,8 @@ async function feed(req: Request, p: URLSearchParams): Promise<Response> {
   const range = parseRange(p.get("range"));
   const sort = parseSort(p.get("sort"));
   const limit = Math.min(Math.max(Number(p.get("limit")) || 30, 1), 60);
-  const offset = Math.min(Math.max(Number(p.get("offset")) || 0, 0), 1200);
+  // No end: past the ranking, pages keep going through every stored video (see below).
+  const offset = Math.min(Math.max(Number(p.get("offset")) || 0, 0), 1_000_000);
   const plan = contentPlan(parseSafety(p.get("safe")), parseAdult(p.get("adult")));
   const people = await peopleFilterFor(req, p);
   const where = [plan.where, people === "all" ? "" : `people=eq.${people}`]
@@ -1036,7 +1037,24 @@ async function feed(req: Request, p: URLSearchParams): Promise<Response> {
     if (lim.feed.dedupe) sorted = dedupeVideos(sorted);
   }
   sorted = capDiversity(sorted, lim.feed);
-  const page = sorted.slice(offset, offset + limit);
+  let page = sorted.slice(offset, offset + limit);
+  // Past the end of the ranking the list keeps going, in the same order, through every other stored
+  // video of any age, so the viewer decides when they're done. No TwitterAPI.io credits.
+  let more = false;
+  if (page.length < limit) {
+    // Exact positions in the full list, so pages never overlap; a video already in the ranking can
+    // turn up again here, and apps keep only its first appearance.
+    const tailOffset = Math.max(0, offset - sorted.length);
+    const want = limit - page.length;
+    const tail = await loadRows(
+      ["select=*", where, `order=${order},tweet_id.desc`, `limit=${want}`, `offset=${tailOffset}`]
+        .filter(Boolean)
+        .join("&"),
+    ).catch(() => [] as Video[]);
+    more = tail.length === want;
+    page = [...page, ...tail];
+  }
+  const nextOffset = offset + limit < sorted.length || more ? offset + limit : null;
   // A spent daily budget isn't an outage: apps keep showing the last ranking.
   const failed = !!fresh?.error && !fresh.error.startsWith("budget");
   return json(
@@ -1045,7 +1063,7 @@ async function feed(req: Request, p: URLSearchParams): Promise<Response> {
       sort,
       total: sorted.length,
       videos: page,
-      nextOffset: offset + limit < sorted.length ? offset + limit : null,
+      nextOffset,
       refreshedAt: lastRefresh(fresh),
       // The raw provider error stays in twitpic_fetches.error; apps get a plain message.
       error: failed && !page.length ? "The live video source is unavailable right now." : null,
@@ -1874,7 +1892,10 @@ async function topUpFromTaste(
   );
 }
 
-const FORYOU_DAYS = 45;
+/** Stored videos read per extra page when a device has seen most of what's loaded. */
+const FORYOU_DEEP_PAGE = 1000;
+/** At most this many stored videos are read for one page (the rest come on later pages). */
+const FORYOU_DEEP_MAX = 12_000;
 /** Per-account spacing in For you: at most SPACING_MAX videos per window, SPACING_GAP_MIN apart. */
 const SPACING_WINDOW_MIN = 30;
 const SPACING_MAX = 3;
@@ -1972,9 +1993,8 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
   const pulls = plan.pull === "safe" ? [false] : plan.pull === "only" ? [true] : [false, true];
   if (plan.pull !== "safe") await checkPendingAdult();
   const states = await Promise.all(pulls.map((s) => ensureFresh("live", s, cfg.refreshMin)));
-  const since = new Date(Date.now() - FORYOU_DAYS * 86400_000).toISOString();
+  // Videos of any age: the viewer decides when they're done, not a date.
   const filter = [
-    `tweeted_at=gte.${encodeURIComponent(since)}`,
     plan.where,
     people === "all" ? "" : `people=eq.${people}`,
   ]
@@ -2004,7 +2024,22 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
         ).catch(() => [] as Video[])
       : Promise.resolve([] as Video[]),
   ]);
-  const rows = mergeUnique(mergeUnique(mergeUnique(general, adultRows), byAuthors), newest);
+  let rows = mergeUnique(mergeUnique(mergeUnique(general, adultRows), byAuthors), newest);
+  // Seen most of those? Read further into the stored videos (most liked first) until there are
+  // enough this device hasn't seen, so the feed keeps going for as long as anything is stored.
+  const fresh = (vs: Video[]) =>
+    vs.filter((v) => !seen.has(v.id) && !acted.liked.has(v.id) && !exclude.has(v.id)).length;
+  for (
+    let offset = FORYOU_DEEP_PAGE;
+    fresh(rows) < FORYOU_LOW_WATER && offset < FORYOU_DEEP_MAX;
+    offset += FORYOU_DEEP_PAGE
+  ) {
+    const more = await loadRows(
+      `select=*&${filter}&order=like_count.desc&limit=${FORYOU_DEEP_PAGE}&offset=${offset}`,
+    ).catch(() => [] as Video[]);
+    rows = mergeUnique(rows, more);
+    if (more.length < FORYOU_DEEP_PAGE) break;
+  }
   // The long-run taste plus what the device did in the last few minutes, counted double.
   const taste = new Map(longTaste);
   for (const [f, d] of await sessionTaste(device, new Map(rows.map((v) => [v.id, v])))) {
@@ -2058,7 +2093,7 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
     gravity: lim.feed.gravity,
     kindBoost,
   };
-  // Never a repeat: a video already seen or liked doesn't come back, even when nothing new is left.
+  // Unseen videos first, always; a video already seen comes back only once nothing unseen is left.
   const videos = rankForYou(unseen, taste, opts);
   const rt = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime;
   if (wantsAdult) {
@@ -2100,6 +2135,15 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
       return forYou(req, p, true);
     }
     if (rt) rt.waitUntil(job);
+  }
+  if (videos.length < limit) {
+    // Everything stored has been seen. Rather than end the feed, bring back the videos seen longest
+    // ago (liked ones stay on the Likes page); the top-ups above keep adding new ones meanwhile.
+    const taken = new Set(videos.map((v) => v.id));
+    const again = pool
+      .filter((v) => seen.has(v.id) && !taken.has(v.id))
+      .sort((a, b) => (seen.get(a.id) ?? 0) - (seen.get(b.id) ?? 0));
+    videos.push(...notRepeatsOf(again, videos).slice(0, limit - videos.length));
   }
   return json({
     videos,

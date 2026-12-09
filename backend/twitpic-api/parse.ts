@@ -1567,8 +1567,10 @@ export function tasteStrength(taste: Map<string, number>): number {
 /**
  * Ranks unseen videos by popularity × taste match × novelty. Once the viewer has a taste, the page is
  * made of related videos (match ≥ `related`); only about one slot in twenty, or slots left when no
- * related video remains, go to popular videos the taste is neutral on, and never to ones it dislikes.
- * Each author gets at most `maxPerAuthor` videos on the page, and `blocked` authors none.
+ * related video remains, go to popular videos the taste is neutral on. Each author gets at most
+ * `maxPerAuthor` videos on the page, and `blocked` authors none, while anything else is left.
+ * None of this ever ends the feed: when nothing else is left, the page is filled from every
+ * candidate (disliked kinds and spaced-out authors included), best first.
  */
 export function rankForYou(
   candidates: Video[],
@@ -1582,7 +1584,7 @@ export function rankForYou(
   const minMatch = o.related ?? RELATED_MATCH;
   const pops = candidates.map((v) => Math.log10(1 + trendScore(v, o.nowMs, o.weights, o.gravity)));
   const top = Math.max(1e-9, ...pops);
-  const scored = candidates
+  const all = candidates
     .map((v, i) => {
       const pop = 0.15 + 0.85 * ((pops[i] ?? 0) / top);
       const hours = Math.max(0, (o.nowMs - Date.parse(v.createdAt)) / 3_600_000);
@@ -1597,8 +1599,8 @@ export function rankForYou(
         match,
         score: pop * match * novelty,
       };
-    })
-    .filter((s) => !blocked.has(s.handle));
+    });
+  const scored = all.filter((s) => !blocked.has(s.handle));
   const strong = tasteStrength(taste) >= TASTE_ESTABLISHED;
   const byScore = (a: { score: number }, b: { score: number }) => b.score - a.score;
   const related = strong
@@ -1611,9 +1613,9 @@ export function rankForYou(
   const used = new Set<string>();
   const perPage = new Map<string, number>();
   const out: Video[] = [];
-  const take = (pool: typeof scored) => {
+  const take = (pool: typeof scored, anyAuthor = false) => {
     for (const s of pool) {
-      if (used.has(s.v.id) || (perPage.get(s.handle) ?? 0) >= perAuthor) continue;
+      if (used.has(s.v.id) || (!anyAuthor && (perPage.get(s.handle) ?? 0) >= perAuthor)) continue;
       used.add(s.v.id);
       perPage.set(s.handle, (perPage.get(s.handle) ?? 0) + 1);
       out.push(s.v);
@@ -1624,10 +1626,13 @@ export function rankForYou(
   // Last resort, so the feed never ends while anything unseen is left: the rest the taste itself
   // doesn't dislike (a kind the viewer engages with less still counts), best first.
   const rest = strong ? scored.filter((s) => s.raw >= 0.95).sort(byScore) : [];
+  // Then, so the viewer decides when they're done: everything else, any author, best first.
+  const anything = [...all].sort(byScore);
   while (out.length < o.limit) {
     const exploring = strong && random() < explore;
     if (take(exploring ? neutral : related) || take(exploring ? related : neutral)) continue;
     if (take(rest)) continue;
+    if (take(anything, true)) continue;
     break;
   }
   return out;

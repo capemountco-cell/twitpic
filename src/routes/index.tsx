@@ -57,7 +57,13 @@ function Ranking() {
     staleTime: 30_000,
   });
 
-  const all = useMemo(() => q.data?.pages.flatMap((p) => p.videos) ?? [], [q.data]);
+  // Past the ranking, pages go on through every stored video, so one can appear twice: keep the first.
+  const all = useMemo(() => {
+    const ids = new Set<string>();
+    return (q.data?.pages.flatMap((p) => p.videos) ?? []).filter(
+      (v) => !ids.has(v.id) && !!ids.add(v.id),
+    );
+  }, [q.data]);
   // "Tall videos only": just the vertical ones.
   const videos = useMemo(() => (tallOnly ? all.filter((v) => isTall(v)) : all), [all, tallOnly]);
   const first = q.data?.pages[0];
