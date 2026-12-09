@@ -246,13 +246,10 @@ function FeedItem({
   const togglePause = () => {
     const el = ref.current;
     if (!el) return;
-    if (el.paused) {
-      void el.play();
-      setPaused(false);
-    } else {
-      el.pause();
-      setPaused(true);
-    }
+    // The button shows what the video is really doing: the element's play and pause events set it,
+    // so a play the browser refuses (Low Power Mode, no autoplay) leaves a single play button.
+    if (el.paused) el.play().catch(() => setPaused(true));
+    else el.pause();
   };
 
   const side = "flex flex-col items-center gap-1 text-[12px] font-semibold";
@@ -275,6 +272,7 @@ function FeedItem({
           preload={active ? "auto" : "metadata"}
           onClick={onToggleChrome}
           onPlay={() => setPaused(false)}
+          onPause={() => active && setPaused(true)}
         />
       ) : (
         video.video.poster && (
