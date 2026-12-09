@@ -45,17 +45,28 @@ struct RootView: View {
             page(LiveFeedView(isActive: tab == .live && !searching, chrome: $feedChrome), shown: tab == .live && !searching)
             page(LibraryView(), shown: tab == .like && !searching)
             page(SearchView(query: $query, request: request), shown: searching)
+            if typing {
+                // While typing, the page under the header fades away behind the field and suggestions.
+                Color(.systemBackground)
+                    .padding(.top, 48)
+                    .ignoresSafeArea(edges: .bottom)
+                    .transition(.opacity)
+                    .onTapGesture { fieldFocused = false }
+            }
         }
         .environment(\.bottomBarHeight, barHeight)
         // An overlay, not a safe-area inset: the inset did not reach the scroll views inside each
         // NavigationStack, so their last row stayed hidden behind the bar. They add barHeight themselves.
-        .overlay(alignment: .bottom) {
+        // Once something is typed the same bar (one field, so the keyboard stays up) rises to just
+        // under the header and its suggestions drop down from it; the tabs fade away meanwhile.
+        .overlay(alignment: typing ? .top : .bottom) {
             bottomBar
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if !typing { barHeight = $0 } }
                 .opacity(immersive ? 0 : 1)
                 .allowsHitTesting(!immersive)
                 .accessibilityHidden(immersive)
         }
+        .animation(.easeOut(duration: 0.22), value: typing)
         .statusBarHidden(immersive)
         .animation(.easeInOut(duration: 0.2), value: immersive)
         .overlay(alignment: .top) { TopNoticeView(notice: notice) }
@@ -99,18 +110,13 @@ struct RootView: View {
             .environment(\.previewsPaused, !shown)
     }
 
-    /// The search field sits on top; the three tabs, icons only, sit under it.
+    /// Typing in the field: the bar sits at the top with its suggestions below it.
+    private var typing: Bool { fieldFocused && !query.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// The search field sits on top; the three tabs, icons only, sit under it. While typing, the
+    /// whole bar moves to the top: field and Cancel, then the suggestions dropping down.
     private var bottomBar: some View {
         VStack(spacing: 10) {
-            if fieldFocused, !suggestions.isEmpty, !query.trimmingCharacters(in: .whitespaces).isEmpty {
-                SuggestionList(items: suggestions, typed: query) { s in
-                    query = s
-                    submit()
-                } onFill: { s in
-                    query = s + " "
-                }
-                .transition(.opacity)
-            }
             HStack(spacing: 10) {
                 HStack(spacing: 12) {
                     Image(systemName: "magnifyingglass")
@@ -138,21 +144,39 @@ struct RootView: View {
                 .overlay(Capsule().strokeBorder(fieldFocused ? Theme.accent : onFeed ? Color.white.opacity(0.2) : Color(.separator)))
                 .contentShape(Capsule())
                 .onTapGesture { fieldFocused = true }
+                if typing {
+                    Button("Cancel") { fieldFocused = false }
+                        .frame(minHeight: 44)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
             }
-            // The tabs stay under the field while searching: tapping one leaves search, so the bar
-            // needs no close button of its own. The field's own X only clears what was typed.
-            HStack(spacing: 8) {
-                tabButton(.ranking, icon: .flame, label: "Top")
-                tabButton(.live, icon: .sparkles, label: "For you")
-                tabButton(.like, icon: .heart, label: "Like")
+            if typing, !suggestions.isEmpty {
+                SuggestionList(items: suggestions, typed: query) { s in
+                    query = s
+                    submit()
+                } onFill: { s in
+                    query = s + " "
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
-            // A little lower, closer to the edge, with the bar's height unchanged.
-            .padding(.top, 8)
+            if !typing {
+                // The tabs stay under the field while searching: tapping one leaves search, so the
+                // bar needs no close button of its own. The field's own X only clears what was typed.
+                HStack(spacing: 8) {
+                    tabButton(.ranking, icon: .flame, label: "Top")
+                    tabButton(.live, icon: .sparkles, label: "For you")
+                    tabButton(.like, icon: .heart, label: "Like")
+                }
+                // A little lower, closer to the edge, with the bar's height unchanged.
+                .padding(.top, 8)
+                .transition(.opacity)
+            }
         }
         .padding(.horizontal, 16)
-        .padding(.top, 12)
+        // At the top it sits under the header (the inline title bar plus its extra room).
+        .padding(.top, typing ? 58 : 12)
         // Tucks the tab row a little into the home-indicator area so it sits closer to the edge.
-        .padding(.bottom, -14)
+        .padding(.bottom, typing ? 0 : -14)
         // Over For you the bar has no panel or edge: a shadow fades up from the bottom so the video
         // runs behind it, and the field is frosted glass. Elsewhere it stays the usual bar.
         .background {
@@ -166,11 +190,13 @@ struct RootView: View {
                 .padding(.top, -40)
                 .ignoresSafeArea(edges: .bottom)
                 .allowsHitTesting(false)
+            } else if typing {
+                Color.clear
             } else {
                 Rectangle().fill(.bar).ignoresSafeArea(edges: .bottom)
             }
         }
-        .overlay(alignment: .top) { if !onFeed { Divider() } }
+        .overlay(alignment: .top) { if !onFeed && !typing { Divider() } }
         .environment(\.colorScheme, onFeed ? .dark : colorScheme)
     }
 

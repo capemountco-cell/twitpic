@@ -54,7 +54,7 @@ export function SuggestionList({
               type="button"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => onPick(s)}
-              className="flex min-h-11 flex-1 items-center gap-3 px-4 text-left text-[16px] hover:bg-white/5"
+              className="flex min-h-11 min-w-0 flex-1 items-center gap-3 px-4 text-left text-[16px] hover:bg-white/5"
             >
               <Search className="size-4 shrink-0 text-[#8b98a5]" aria-hidden />
               <span className="min-w-0 truncate">
