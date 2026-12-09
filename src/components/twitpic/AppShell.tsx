@@ -32,7 +32,7 @@ export function AppShell({
     <div className="min-h-dvh bg-background font-sans text-foreground">
       {!bare && (
         <header className="sticky top-0 z-30 border-b bg-background/90 backdrop-blur">
-          <div className="mx-auto grid h-14 max-w-6xl grid-cols-[1fr_auto_1fr] items-center px-4">
+          <div className="mx-auto grid h-14 max-w-6xl max-md:h-[68px] max-md:pb-3 max-md:pt-1 grid-cols-[1fr_auto_1fr] items-center px-4">
             {headerLeft && <div className="flex items-center md:hidden">{headerLeft}</div>}
             <nav className="hidden items-center gap-1 md:flex">
               {DESKTOP_NAV.map(({ to, label, icon: Icon }) => (

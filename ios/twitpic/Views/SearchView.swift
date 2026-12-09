@@ -86,6 +86,7 @@ struct SearchView: View {
                 ToolbarItem(placement: .topBarTrailing) { CoinBadge() }
             }
             .navigationBarTitleDisplayMode(.inline)
+            .roomyHeader()
             .scrollDismissesKeyboard(.immediately)
             .onChange(of: request) { _, r in if let r { run(r.text) } }
             .onChange(of: query) { _, q in

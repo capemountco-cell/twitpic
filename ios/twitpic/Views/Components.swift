@@ -463,3 +463,17 @@ struct HeartShape: Shape {
         return p.scaled24(to: rect)
     }
 }
+
+extension View {
+    /// The top header, 12 pt taller than the navigation bar: one frosted band from the top of the
+    /// screen to a little below the bar's buttons, so the content never runs up against them.
+    func roomyHeader() -> some View {
+        safeAreaInset(edge: .top, spacing: 0) {
+            Color.clear
+                .frame(height: 12)
+                .overlay(alignment: .bottom) { Divider() }
+                .background(.bar, ignoresSafeAreaEdges: .top)
+        }
+        .toolbarBackground(.hidden, for: .navigationBar)
+    }
+}
