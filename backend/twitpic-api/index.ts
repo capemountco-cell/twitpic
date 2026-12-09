@@ -1342,10 +1342,7 @@ async function search(req: Request): Promise<Response> {
           videos = [...sensitive, ...plain.filter((v) => !taken.has(v.id))];
         } else {
           videos = mergeUnique(
-            mergeUnique(
-              mergeUnique(interleave(plainTop, sensitive), latest),
-              fromCreators.videos,
-            ),
+            mergeUnique(mergeUnique(interleave(plainTop, sensitive), latest), fromCreators.videos),
             mergeUnique(wideSensitive, widePlain),
           );
         }
@@ -1449,7 +1446,22 @@ async function search(req: Request): Promise<Response> {
     ),
     raw,
   );
-  const ordered = sensual ? sensualFirst(relevant) : relevant;
+  // For a sensual search the picture decides: a video stays only if the image check rated its poster
+  // 18+ or at least suggestive. A caption alone ("sloppy toppy ACE #Valorant") isn't enough. One the
+  // check hasn't reached yet stays only if X itself marks it sensitive (it is checked meanwhile).
+  // Within that, videos the look check tagged with a word of the search ("lingerie", "shower",
+  // "pov" …) come first.
+  const asked = new Set(raw.toLowerCase().split(/[^a-z-]+/));
+  const looksRight = (v: Video) => (v.tags ?? []).some((t) => asked.has(t));
+  const ordered = sensual
+    ? sensualFirst(
+        relevant
+          .filter((v) => v.adult === true || v.suggestive || (v.adult === undefined && v.sensitive))
+          .map((v, i) => ({ v, i, k: looksRight(v) ? 0 : 1 }))
+          .sort((a, b) => a.k - b.k || a.i - b.i)
+          .map((x) => x.v),
+      )
+    : relevant;
   const videos = lim.feed.dedupe ? dedupeVideos(ordered) : ordered;
   return json({ query: raw, videos, ...meta, ...(fallback ? { saved: true } : {}) });
 }
@@ -2052,10 +2064,7 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
   if (plan.pull !== "safe") await checkPendingAdult();
   const states = await Promise.all(pulls.map((s) => ensureFresh("live", s, cfg.refreshMin)));
   // Videos of any age: the viewer decides when they're done, not a date.
-  const filter = [
-    plan.where,
-    people === "all" ? "" : `people=eq.${people}`,
-  ]
+  const filter = [plan.where, people === "all" ? "" : `people=eq.${people}`]
     .filter(Boolean)
     .join("&");
   // 18+ videos are loaded on their own as well, so a taste for them isn't cut off by the row limit
