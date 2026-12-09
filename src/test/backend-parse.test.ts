@@ -18,6 +18,10 @@ import {
   cleanText,
   fromRow,
   fxStatusToVideo,
+  mergeSuggestions,
+  parseGoogleSuggest,
+  searchesFromKeys,
+  suggestInput,
   truncatedIdRanges,
   isVoterId,
   fxVideo,
@@ -642,5 +646,30 @@ describe("share links", () => {
     expect(v?.createdAt).toBe(new Date(1765000000 * 1000).toISOString());
     expect(fxStatusToVideo({ tweet: { ...body.tweet, media: {} } })).toBeNull();
     expect(fxStatusToVideo({})).toBeNull();
+  });
+});
+
+describe("search autocomplete", () => {
+  it("reads Google's answer", () => {
+    expect(parseGoogleSuggest(["bus", ["busty", "bus times", 3, ""]])).toEqual([
+      "busty",
+      "bus times",
+    ]);
+    expect(parseGoogleSuggest({})).toEqual([]);
+  });
+  it("reads past searches from cache keys", () => {
+    expect(searchesFromKeys(["search:busty|sensitive", "search:bus driver", "trends"])).toEqual([
+      "busty",
+      "bus driver",
+    ]);
+  });
+  it("puts xvideo searches first, drops repeats and the typed text", () => {
+    expect(mergeSuggestions("bus", ["busty", "bus"], ["Busty", "bus times", "bus 12"], 3)).toEqual([
+      "busty",
+      "bus times",
+      "bus 12",
+    ]);
+    expect(suggestInput("  hello   world ")).toBe("hello world");
+    expect(suggestInput("   ")).toBeNull();
   });
 });

@@ -28,6 +28,7 @@ struct RootView: View {
     @State private var query = ""
     @State private var request: SearchRequest?
     @State private var searching = false
+    @State private var suggestions: [String] = []
     /// Height of the search field and tabs, so scrolling screens can end above them.
     @State private var barHeight: CGFloat = 140
     @FocusState private var fieldFocused: Bool
@@ -67,6 +68,16 @@ struct RootView: View {
             if phase == .active { Task { await coins.load() } }
             if phase == .background { Taste.flush() }
         }
+        // Autocomplete, a beat after typing stops.
+        .task(id: fieldFocused ? query : "") {
+            let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard fieldFocused, !q.isEmpty else { suggestions = []; return }
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            if let s = try? await APIClient.shared.suggestions(for: q), !Task.isCancelled {
+                withAnimation(.easeOut(duration: 0.15)) { suggestions = s }
+            }
+        }
         .onChange(of: fieldFocused) { _, focused in
             if focused { withAnimation(.easeOut(duration: 0.2)) { searching = true } }
         }
@@ -84,6 +95,15 @@ struct RootView: View {
     /// The search field sits on top; the three tabs, icons only, sit under it.
     private var bottomBar: some View {
         VStack(spacing: 10) {
+            if fieldFocused, !suggestions.isEmpty, !query.trimmingCharacters(in: .whitespaces).isEmpty {
+                SuggestionList(items: suggestions, typed: query) { s in
+                    query = s
+                    submit()
+                } onFill: { s in
+                    query = s + " "
+                }
+                .transition(.opacity)
+            }
             HStack(spacing: 10) {
                 HStack(spacing: 12) {
                     Image(systemName: "magnifyingglass")
@@ -163,6 +183,7 @@ struct RootView: View {
         guard !q.isEmpty else { return }
         request = SearchRequest(text: q)
         fieldFocused = false
+        suggestions = []
     }
 
     private func endSearch() {

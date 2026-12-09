@@ -6,6 +6,7 @@
 //   GET  ?action=video&id=<tweet id>
 //   GET  ?action=health
 //   GET  ?action=topics                                         → {"topics": [names], "refreshedAt"}
+//   GET  ?action=suggest&q=…                                    → {"suggestions": [text]} (autocomplete, free)
 //   POST ?action=vote      {"id", "voter", "on"}               → {"votes"}
 //   Coins (header X-Twitpic-Device: <install uuid>, the device's wallet key):
 //   GET  ?action=wallet                                         → {"balance", "costs", "packs", ...}
@@ -62,6 +63,10 @@ import {
   tinyPoster,
   interleave,
   toRow,
+  mergeSuggestions,
+  parseGoogleSuggest,
+  searchesFromKeys,
+  suggestInput,
   truncatedIdRanges,
   trendingQuery,
   trendNames,
@@ -229,6 +234,37 @@ async function refreshTrends(): Promise<void> {
       }),
     });
   }
+}
+
+/**
+ * Search autocomplete, free: past xvideo searches that found videos, then Google's suggestions.
+ * Spends no coins and no TwitterAPI.io credits.
+ */
+async function suggest(p: URLSearchParams): Promise<Response> {
+  const q = suggestInput(p.get("q"));
+  if (!q) return json({ suggestions: [] }, 200, 3600);
+  const like = q
+    .toLowerCase()
+    .replace(/[%_*,()"\\]/g, " ")
+    .trim();
+  const [ours, google] = await Promise.all([
+    like
+      ? db(
+          `twitpic_fetches?select=fetch_key&fetch_key=like.${encodeURIComponent(`search:${like}*`)}` +
+            `&tweet_ids=neq.%7B%7D&order=fetched_at.desc&limit=12`,
+        )
+          .then(async (r) => (r.ok ? ((await r.json()) as { fetch_key: string }[]) : []))
+          .then((rows) => searchesFromKeys(rows.map((r) => r.fetch_key)))
+          .catch(() => [] as string[])
+      : Promise.resolve([] as string[]),
+    fetch(
+      `https://suggestqueries.google.com/complete/search?client=firefox&hl=en&ie=utf-8&oe=utf-8&q=${encodeURIComponent(q)}`,
+      { headers: { "User-Agent": "twitpic-api/1.0" }, signal: AbortSignal.timeout(2500) },
+    )
+      .then(async (r) => (r.ok ? parseGoogleSuggest(JSON.parse(await r.text())) : []))
+      .catch(() => [] as string[]),
+  ]);
+  return json({ suggestions: mergeSuggestions(q, ours, google) }, 200, 3600);
 }
 
 async function topics(): Promise<Response> {
@@ -1673,6 +1709,8 @@ Deno.serve(async (req) => {
         return await video(p);
       case "topics":
         return await topics();
+      case "suggest":
+        return await suggest(p);
       case "health":
         return json({
           ok: true,

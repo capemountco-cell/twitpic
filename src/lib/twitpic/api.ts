@@ -147,6 +147,14 @@ export async function fetchTopics(signal?: AbortSignal): Promise<string[]> {
   return (await get<{ topics: string[] }>(u.toString(), signal)).topics ?? [];
 }
 
+/** Autocomplete for the search field: past xvideo searches, then Google's. Free. */
+export async function fetchSuggestions(q: string, signal?: AbortSignal): Promise<string[]> {
+  const u = new URL(API_BASE);
+  u.searchParams.set("action", "suggest");
+  u.searchParams.set("q", q);
+  return (await get<{ suggestions: string[] }>(u.toString(), signal)).suggestions ?? [];
+}
+
 export async function fetchVideo(id: string, signal?: AbortSignal): Promise<Video> {
   const u = new URL(API_BASE);
   u.searchParams.set("action", "video");

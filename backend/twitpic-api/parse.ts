@@ -1353,3 +1353,44 @@ export function coinUsage(rows: LedgerRow[], now: number, lastTopUp = 0): CoinUs
     lastTopUp: Math.max(0, lastTopUp),
   };
 }
+
+// ---------- search autocomplete ----------
+
+/** The text a viewer has typed, tidied for autocomplete; null when there is nothing to complete. */
+export function suggestInput(q: unknown): string | null {
+  if (typeof q !== "string") return null;
+  const t = q.replace(/\s+/g, " ").trim().slice(0, 100);
+  return t ? t : null;
+}
+
+/** Google's free suggest endpoint (client=firefox) answers ["typed", ["one", "two", …]]. */
+export function parseGoogleSuggest(body: unknown): string[] {
+  if (!Array.isArray(body) || !Array.isArray(body[1])) return [];
+  return body[1].filter((s: unknown): s is string => typeof s === "string" && !!s.trim());
+}
+
+/** Past xvideo searches from their cache keys ("search:busty|sensitive" → "busty"). */
+export function searchesFromKeys(keys: string[]): string[] {
+  return keys
+    .filter((k) => k.startsWith("search:"))
+    .map((k) => k.slice("search:".length).split("|")[0]?.trim() ?? "")
+    .filter(Boolean);
+}
+
+/**
+ * Autocomplete for what the viewer typed: searches that already found videos on xvideo first,
+ * then Google's. No repeats (letter case ignored), never the typed text itself, at most `max`.
+ */
+export function mergeSuggestions(typed: string, ours: string[], google: string[], max = 8) {
+  const seen = new Set([typed.toLowerCase()]);
+  const out: string[] = [];
+  for (const raw of [...ours, ...google]) {
+    const s = raw.replace(/\s+/g, " ").trim().slice(0, 100);
+    const k = s.toLowerCase();
+    if (!s || seen.has(k)) continue;
+    seen.add(k);
+    out.push(s);
+    if (out.length >= max) break;
+  }
+  return out;
+}

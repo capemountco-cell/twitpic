@@ -67,6 +67,15 @@ struct APIClient: Sendable {
         return t.topics
     }
 
+    /// Autocomplete for the search field: past xvideo searches, then Google's. Free.
+    func suggestions(for query: String) async throws -> [String] {
+        struct Suggestions: Decodable { let suggestions: [String] }
+        var c = URLComponents(url: actionURL("suggest"), resolvingAgainstBaseURL: false)!
+        c.queryItems = (c.queryItems ?? []) + [URLQueryItem(name: "q", value: String(query.prefix(100)))]
+        let s: Suggestions = try await get(c.url!)
+        return s.suggestions
+    }
+
     func wallet() async throws -> Wallet {
         try await get(actionURL("wallet"))
     }

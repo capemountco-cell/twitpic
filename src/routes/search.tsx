@@ -10,6 +10,7 @@ import { StatusMessage } from "@/components/twitpic/StatusMessage";
 import { TileSkeleton, VideoTile } from "@/components/twitpic/VideoTile";
 import { pillButton } from "@/components/twitpic/StatusMessage";
 import { ApiError, fetchTopics, searchVideos } from "@/lib/twitpic/api";
+import { SuggestionList, useSuggestions } from "@/components/twitpic/Suggestions";
 import { useQueryClient } from "@tanstack/react-query";
 import { openCoins, setSearchResult, useWallet } from "@/lib/twitpic/coins";
 import { contentKey, readSettings, useSettings } from "@/lib/twitpic/settings";
@@ -61,6 +62,8 @@ function SearchPage() {
   const navigate = useNavigate({ from: "/search" });
   const [text, setText] = useState(q);
   const [open, setOpen] = useState<number | null>(null);
+  const [focused, setFocused] = useState(false);
+  const suggestions = useSuggestions(text, focused);
   // Only searches the user asked for in this session spend a coin; a shared ?q= link waits for a tap.
   const [requested, setRequested] = useState<string | null>(null);
   const wallet = useWallet();
@@ -125,12 +128,29 @@ function SearchPage() {
             e.preventDefault();
             go(text);
           }}
-          className="hidden h-12 items-center gap-2 rounded-full bg-secondary px-4 focus-within:bg-background focus-within:ring-2 focus-within:ring-primary md:flex"
+          className="relative hidden h-12 items-center gap-2 rounded-full bg-secondary px-4 focus-within:bg-background focus-within:ring-2 focus-within:ring-primary md:flex"
         >
+          <SuggestionList
+            items={suggestions}
+            typed={text}
+            onPick={(v) => {
+              setText(v);
+              (document.activeElement as HTMLElement | null)?.blur();
+              go(v);
+            }}
+            onFill={(v) => setText(`${v} `)}
+            className="absolute inset-x-0 top-full z-30 mt-2"
+          />
           <SearchIcon className="size-5 text-muted-foreground" />
           <input
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              setFocused(true);
+            }}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            autoComplete="off"
             placeholder="Search videos on X"
             aria-label="Search videos"
             enterKeyHint="search"
