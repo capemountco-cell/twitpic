@@ -1,6 +1,6 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { CircleX, Search } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { AgeGate } from "./AgeGate";
 import { CoinButton, CoinsDialog, useCheckoutReturn } from "./Coins";
 import { Logo } from "./icons";
@@ -79,9 +79,16 @@ function MobileBar({ dark, hidden = false }: { dark: boolean; hidden?: boolean }
   const [text, setText] = useState("");
   const [focused, setFocused] = useState(false);
   const suggestions = useSuggestions(text, focused);
-  // Once something is typed the bar rises to just under the header, its suggestions drop down from
-  // it, and the page behind fades out. The same input stays mounted, so the keyboard stays up.
-  const typing = focused && text.trim().length > 0;
+  const input = useRef<HTMLInputElement>(null);
+  // Once the field is tapped the bar rises to the top of the screen, its suggestions drop down from
+  // it, and the page behind is covered. The same input stays mounted, so the keyboard stays up.
+  const typing = focused && !hidden;
+  const view = useVisibleArea(typing);
+  // With the keyboard up, iPhones scroll the page so a field at the bottom stays in sight; "the top
+  // of the page" is then off screen. The search screen fills the area actually visible instead.
+  const place: CSSProperties | undefined = typing
+    ? { top: view.top, height: view.height, bottom: "auto" }
+    : undefined;
   const search = (value: string) => {
     const q = value.trim();
     if (!q) return;
@@ -92,9 +99,16 @@ function MobileBar({ dark, hidden = false }: { dark: boolean; hidden?: boolean }
     <div
       inert={hidden}
       aria-hidden={hidden || undefined}
-      className={`fixed inset-x-0 z-40 space-y-2.5 px-4 transition-opacity duration-200 md:hidden ${
+      style={place}
+      // A tap on the empty area under the suggestions closes search, as on any phone search screen.
+      // On touch-down, not click: the tap that focuses the field moves it to the top, and its click
+      // then lands on this empty area.
+      onPointerDown={(e) => {
+        if (typing && e.target === e.currentTarget) input.current?.blur();
+      }}
+      className={`fixed inset-x-0 z-40 space-y-2.5 overflow-y-auto px-4 transition-opacity duration-200 md:hidden ${
         typing
-          ? "top-[calc(68px+env(safe-area-inset-top))] bottom-0 bg-background pt-2 animate-in fade-in slide-in-from-bottom-6 duration-200"
+          ? "bg-background pt-[calc(env(safe-area-inset-top)+0.75rem)] animate-in fade-in duration-200"
           : `bottom-0 border-t pt-3 pb-[max(0px,calc(env(safe-area-inset-bottom)-16px))] ${
               // Over the feed the bar has no edge: a shadow fades up from the bottom so the video runs behind it.
               dark
@@ -131,6 +145,7 @@ function MobileBar({ dark, hidden = false }: { dark: boolean; hidden?: boolean }
           />
           <Search className="size-5 shrink-0" aria-hidden />
           <input
+            ref={input}
             value={text}
             onChange={(e) => {
               setText(e.target.value);
@@ -185,6 +200,35 @@ function MobileBar({ dark, hidden = false }: { dark: boolean; hidden?: boolean }
       </nav>
     </div>
   );
+}
+
+/**
+ * The part of the screen the user can see (above the keyboard, at the page's scroll), in px from the
+ * top of the layout viewport. Tracked only while `on`; otherwise the whole window.
+ */
+function useVisibleArea(on: boolean): { top: number; height: number } {
+  const read = () => {
+    const vv = typeof window === "undefined" ? null : window.visualViewport;
+    return vv
+      ? { top: vv.offsetTop, height: vv.height }
+      : { top: 0, height: typeof window === "undefined" ? 0 : window.innerHeight };
+  };
+  const [area, setArea] = useState(read);
+  useEffect(() => {
+    if (!on) return;
+    const vv = window.visualViewport;
+    const update = () => setArea(read());
+    update();
+    vv?.addEventListener("resize", update);
+    vv?.addEventListener("scroll", update);
+    window.addEventListener("resize", update);
+    return () => {
+      vv?.removeEventListener("resize", update);
+      vv?.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+    };
+  }, [on]);
+  return area;
 }
 
 type IconProps = { className?: string | undefined };

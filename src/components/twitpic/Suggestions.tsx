@@ -18,7 +18,13 @@ export function useSuggestions(text: string, enabled = true): string[] {
     placeholderData: keepPreviousData,
     retry: false,
   });
-  return enabled && text.trim() ? (res.data ?? []) : [];
+  if (!enabled || !text.trim()) return [];
+  const list = res.data ?? [];
+  // While the new list loads, the last one shows only where it still fits what's typed, so typing
+  // "a" never shows the suggestions for "s".
+  if (!res.isPlaceholderData && q === text.replace(/\s+/g, " ").trim()) return list;
+  const typed = text.replace(/\s+/g, " ").trim().toLowerCase();
+  return list.filter((s) => s.toLowerCase().startsWith(typed));
 }
 
 /**
