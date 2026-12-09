@@ -138,33 +138,19 @@ struct RootView: View {
                 .overlay(Capsule().strokeBorder(fieldFocused ? Theme.accent : onFeed ? Color.white.opacity(0.2) : Color(.separator)))
                 .contentShape(Capsule())
                 .onTapGesture { fieldFocused = true }
-
-                if searching {
-                    Button(action: endSearch) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .frame(width: 50, height: 50)
-                            .background(Color(.secondarySystemBackground), in: Circle())
-                            .overlay(Circle().strokeBorder(Color(.separator)))
-                    }
-                    .accessibilityLabel("Close search")
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
-                }
             }
-            if !searching {
-                HStack(spacing: 8) {
-                    tabButton(.ranking, icon: .flame, label: "Top")
-                    tabButton(.live, icon: .sparkles, label: "For you")
-                    tabButton(.like, icon: .heart, label: "Like")
-                }
-                .transition(.opacity)
+            // The tabs stay under the field while searching: tapping one leaves search, so the bar
+            // needs no close button of its own. The field's own X only clears what was typed.
+            HStack(spacing: 8) {
+                tabButton(.ranking, icon: .flame, label: "Top")
+                tabButton(.live, icon: .sparkles, label: "For you")
+                tabButton(.like, icon: .heart, label: "Like")
             }
         }
         .padding(.horizontal, 16)
         .padding(.top, 12)
         // Tucks the tab row a little into the home-indicator area so it sits closer to the edge.
-        .padding(.bottom, searching ? 8 : -6)
+        .padding(.bottom, -6)
         // Over For you the bar has no panel or edge: a shadow fades up from the bottom so the video
         // runs behind it, and the field is frosted glass. Elsewhere it stays the usual bar.
         .background {
@@ -191,6 +177,7 @@ struct RootView: View {
     private func tabButton(_ t: Tab, icon: TabIcon.Kind, label: String) -> some View {
         let on = tab == t
         return Button {
+            if searching { endSearch() }
             tab = t
         } label: {
             TabIcon(kind: icon, filled: on)

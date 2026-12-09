@@ -110,14 +110,6 @@ struct SearchView: View {
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Button { query = "" } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 15, weight: .bold))
-                    .frame(width: 44, height: 44)
-                    .background(Color(.secondarySystemBackground), in: Circle())
-            }
-            .foregroundStyle(.primary)
-            .accessibilityLabel("Clear search")
         }
     }
 
