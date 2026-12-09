@@ -118,6 +118,11 @@ function Feed() {
   return (
     <AppShell bare hideBar={!showChrome}>
       <div className="relative h-dvh bg-black text-white">
+        {/* A soft shadow behind the header instead of a band, so the video runs to the top edge. */}
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-x-0 top-0 z-10 h-40 bg-gradient-to-b from-black/60 to-transparent transition-opacity duration-200 ${hidden}`}
+        />
         <div
           inert={!showChrome}
           className={`absolute inset-x-3 top-[max(0.5rem,env(safe-area-inset-top))] z-20 grid grid-cols-[1fr_auto_1fr] items-center transition-opacity duration-200 ${hidden}`}
@@ -126,7 +131,7 @@ function Feed() {
             type="button"
             aria-label={muted ? "Unmute" : "Mute"}
             onClick={() => setSound(muted)}
-            className="grid size-11 place-items-center justify-self-start rounded-full bg-black/40"
+            className="grid size-11 place-items-center justify-self-start rounded-full border border-white/20 bg-white/15 backdrop-blur-md"
           >
             {muted ? <VolumeX className="size-5" /> : <Volume2 className="size-5" />}
           </button>
@@ -252,6 +257,11 @@ function FeedItem({
     else el.pause();
   };
 
+  // Vertical videos fill the screen (a sliver off the sides) so a swipe shows picture meeting
+  // picture; only wide ones, which would lose too much, sit in the middle on their glow.
+  const { width: w, height: h } = video.video;
+  const fit = (w && h ? w / h : 9 / 16) <= 0.62 ? "object-cover" : "object-contain";
+
   const side = "flex flex-col items-center gap-1 text-[12px] font-semibold";
   const sideBtn = "grid size-12 place-items-center rounded-full bg-white/10 backdrop-blur";
 
@@ -260,12 +270,27 @@ function FeedItem({
       data-index={index}
       className="relative h-dvh w-full snap-start snap-always overflow-hidden"
     >
+      {/* A 3-pixel line between one video and the next, the only gap a swipe shows. */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 z-[5] h-[3px] bg-black"
+      />
+      {/* The bars around a wide or short video glow with its own colours instead of staying black,
+          so a swipe never passes through an empty screen. Only nearby videos draw it (blur costs). */}
+      {near && video.video.poster && (
+        <img
+          src={video.video.poster}
+          alt=""
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 size-full scale-125 object-cover blur-3xl brightness-[0.45] saturate-150"
+        />
+      )}
       {near ? (
         <video
           ref={ref}
           src={video.video.url}
           poster={video.video.poster ?? undefined}
-          className="absolute inset-0 size-full object-contain"
+          className={`feed-fade absolute inset-0 size-full ${fit}`}
           muted={muted}
           loop
           playsInline
@@ -279,7 +304,7 @@ function FeedItem({
           <img
             src={video.video.poster}
             alt=""
-            className="absolute inset-0 size-full object-contain"
+            className={`absolute inset-0 size-full ${fit}`}
             onClick={onToggleChrome}
           />
         )

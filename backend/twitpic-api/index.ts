@@ -1155,6 +1155,9 @@ async function search(req: Request): Promise<Response> {
     ids = await savedResults(state, raw, safety);
     fallback = ids.length > 0;
   }
+  // Videos already stored that contain every word join in after X's: X hides many adult posts from
+  // search, and the feeds have often saved them anyway. They cost nothing.
+  ids = mergeIds(ids, await storedMatches(raw, safety));
   if (!ids.length) return json({ query: raw, videos: [], ...meta });
   const idList = `tweet_id=in.(${ids.map((i) => `"${i}"`).join(",")})`;
   let rows = await loadRows(`select=*&${idList}${safety === "safe" ? "&sensitive=eq.false" : ""}`);
@@ -1201,13 +1204,24 @@ const SEARCH_BUDGET_MS = 22_000;
 /** An older result for the same search, else stored videos whose text or author matches. */
 async function savedResults(state: Fetch | null, raw: string, safety: Safety): Promise<string[]> {
   if (state?.tweet_ids.length) return state.tweet_ids;
+  return await storedMatches(raw, safety);
+}
+
+/** Stored videos whose text, author name or handle holds every word of the search, newest first. */
+async function storedMatches(raw: string, safety: Safety): Promise<string[]> {
   const filter = localSearchFilter(raw);
   if (!filter) return [];
   const r = await db(
-    `twitpic_videos?select=tweet_id&${filter}&hidden=is.false${safety === "safe" ? "&sensitive=eq.false" : ""}&order=tweeted_at.desc&limit=60`,
+    `twitpic_videos?select=tweet_id&${filter}&hidden=is.false${safety === "safe" ? "&sensitive=eq.false" : safety === "only" ? "&sensitive=eq.true" : ""}&order=tweeted_at.desc&limit=200`,
   ).catch(() => null);
   if (!r?.ok) return [];
   return ((await r.json()) as { tweet_id: string }[]).map((x) => x.tweet_id);
+}
+
+/** `a`, then whatever of `b` isn't already in it. */
+function mergeIds(a: string[], b: string[]): string[] {
+  const seen = new Set(a);
+  return [...a, ...b.filter((i) => !seen.has(i) && seen.add(i))];
 }
 
 /** A paid refresh of one window. Free if it's refused (cooldown, budget, failure). */

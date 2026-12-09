@@ -269,17 +269,6 @@ function SearchPage() {
                   {SEARCH_SORTS.find((x) => x.id === sort)?.heading}
                 </p>
               </div>
-              <button
-                type="button"
-                aria-label="Clear search"
-                className="grid size-11 shrink-0 place-items-center rounded-full bg-secondary transition hover:bg-secondary/80"
-                onClick={() => {
-                  setText("");
-                  go("");
-                }}
-              >
-                <X className="size-[18px]" />
-              </button>
             </div>
             <div
               role="group"

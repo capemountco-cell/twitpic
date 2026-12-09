@@ -244,3 +244,24 @@ video::-webkit-media-controls {
   display: none !important;
   -webkit-appearance: none;
 }
+
+/* For you: as a swipe brings the next video in, it fades up and the one leaving dims a little. */
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .feed-fade {
+      animation: feed-fade linear both;
+      animation-timeline: view();
+    }
+  }
+}
+@keyframes feed-fade {
+  0% {
+    opacity: 0.75;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.75;
+  }
+}

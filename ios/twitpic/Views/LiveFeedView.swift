@@ -154,7 +154,8 @@ struct LiveFeedView: View {
                         .font(.system(size: 17))
                         .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
-                        .background(.black.opacity(0.35), in: Circle())
+                        .background(.ultraThinMaterial, in: Circle())
+                        .overlay(Circle().strokeBorder(.white.opacity(0.2)))
                 }
                 .accessibilityLabel(soundOn ? "Mute" : "Unmute")
                 Spacer()
@@ -164,6 +165,14 @@ struct LiveFeedView: View {
             }
         }
         .padding(.horizontal, 16)
+        // A soft shadow behind the header instead of a band, so the video runs to the top edge.
+        .background(alignment: .top) {
+            LinearGradient(colors: [.black.opacity(0.6), .black.opacity(0)], startPoint: .top, endPoint: .bottom)
+                .frame(height: 160)
+                .padding(.top, -60)
+                .ignoresSafeArea(edges: .top)
+                .allowsHitTesting(false)
+        }
     }
 }
 
@@ -181,15 +190,29 @@ private struct FeedCell: View {
     @State private var tracker: WatchTracker?
     @State private var paused = false
 
+    /// Vertical videos fill the screen (a sliver off the sides) so a swipe shows picture meeting
+    /// picture; only wide ones, which would lose too much, sit in the middle on their glow.
+    private var fills: Bool { video.video.aspectRatio <= 0.62 }
+
     var body: some View {
         ZStack {
             Color.black
+            AmbientBackdrop(url: video.video.poster)
             Group {
                 if let looper {
-                    PlayerLayerView(player: looper.player)
+                    PlayerLayerView(player: looper.player, gravity: fills ? .resizeAspectFill : .resizeAspect, background: .clear)
                 } else {
-                    AsyncImage(url: video.video.poster) { $0.resizable().scaledToFit() } placeholder: { Color.black }
+                    Color.clear.overlay {
+                        AsyncImage(url: video.video.poster) { image in
+                            if fills { image.resizable().scaledToFill() } else { image.resizable().scaledToFit() }
+                        } placeholder: { Color.clear }
+                    }
                 }
+            }
+            .clipped()
+            // As a swipe brings this video in it fades up a little; leaving, it dims a little.
+            .scrollTransition(.interactive, axis: .vertical) { content, phase in
+                content.opacity(1 - min(abs(phase.value), 1) * 0.25)
             }
             .contentShape(Rectangle())
             .onTapGesture(perform: onTap)
@@ -215,6 +238,10 @@ private struct FeedCell: View {
                     .foregroundStyle(.white.opacity(0.85))
                     .allowsHitTesting(false)
             }
+        }
+        // A 3-point line between one video and the next, the only gap a swipe shows.
+        .overlay(alignment: .top) {
+            Color.black.frame(height: 3).allowsHitTesting(false).accessibilityHidden(true)
         }
         .onChange(of: isNear, initial: true) { _, near in
             if near, looper == nil { looper = LoopingPlayer(url: video.video.url) }
@@ -318,5 +345,29 @@ private struct SideActions: View {
                 .background(.white.opacity(0.12), in: Circle())
             Text(text).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
         }
+    }
+}
+
+/// The video's poster, blurred and darkened, filling the bars around a wide or short video so a
+/// swipe never passes through an empty black screen.
+struct AmbientBackdrop: View {
+    let url: URL?
+
+    var body: some View {
+        Color.clear
+            .overlay {
+                AsyncImage(url: url) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Color.clear
+                }
+                .scaleEffect(1.25)
+                .blur(radius: 40, opaque: true)
+                .saturation(1.4)
+                .brightness(-0.3)
+            }
+            .clipped()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
