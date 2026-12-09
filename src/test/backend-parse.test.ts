@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   hashSecret,
   interleave,
+  localSearchFilter,
   verifySecret,
   newSessionToken,
   tokenHash,
@@ -565,6 +566,21 @@ describe("trendNames", () => {
 
     expect(sizedPoster("https://pbs.twimg.com/amplify_video_thumb/1/img/abc.jpg", "small")).toBe(
       "https://pbs.twimg.com/amplify_video_thumb/1/img/abc?format=jpg&name=small",
+    );
+  });
+});
+
+describe("saved-video search (when X can't be reached)", () => {
+  it("needs every word in the text, author name or handle", () => {
+    expect(localSearchFilter("Busty  Blonde!")).toBe(
+      "and=(or(text.ilike.*busty*,author_name.ilike.*busty*,author_handle.ilike.*busty*)," +
+        "or(text.ilike.*blonde*,author_name.ilike.*blonde*,author_handle.ilike.*blonde*))",
+    );
+  });
+  it("drops characters that would break the filter, and empty searches", () => {
+    expect(localSearchFilter("a,b)(*.")).toBeNull();
+    expect(localSearchFilter("é_x),(")).toBe(
+      "and=(or(text.ilike.*é_x*,author_name.ilike.*é_x*,author_handle.ilike.*é_x*))",
     );
   });
 });

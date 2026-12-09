@@ -414,6 +414,23 @@ export function trendNames(list: unknown[]): string[] {
   return out.sort((a, b) => a.rank - b.rank).map((x) => x.name);
 }
 
+/**
+ * A PostgREST filter that finds stored videos for a search when X can't be reached: every word must
+ * appear in the post's text, author name or handle. Null if nothing searchable is left.
+ */
+export function localSearchFilter(q: string): string | null {
+  const words = q
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}_ ]+/gu, " ")
+    .split(/\s+/)
+    .filter((w) => w.length >= 2)
+    .slice(0, 5);
+  if (!words.length) return null;
+  const any = (w: string) =>
+    `or(text.ilike.*${w}*,author_name.ilike.*${w}*,author_handle.ilike.*${w}*)`;
+  return `and=(${words.map(any).join(",")})`;
+}
+
 export function searchKey(q: string): string {
   return "search:" + q.toLowerCase().replace(/\s+/g, " ").trim().slice(0, 100);
 }
