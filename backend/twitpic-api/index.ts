@@ -315,6 +315,10 @@ type J = any;
 
 /** How many matching accounts a search reads; each costs one timeline page (up to 20 posts). */
 const CREATOR_ACCOUNTS = 6;
+/** A sensual search reads more: X keeps most adult accounts' posts out of search. */
+const SENSUAL_CREATOR_ACCOUNTS = 12;
+/** After the image check, the authors of passing results not read yet whose profiles are read too. */
+const PROFILE_READS = 8;
 
 /** One GET to TwitterAPI.io, retried briefly on 503/429, never past the deadline. Null on failure. */
 async function twitterGet(
@@ -352,6 +356,8 @@ async function twitterGet(
 async function creatorVideos(
   raw: string,
   deadline: number,
+  /** A sensual search's forms: stored 18+ videos holding any of them name more accounts to read. */
+  terms: string[] = [],
 ): Promise<{ videos: Video[]; handles: Set<string> }> {
   const handles = new Set<string>();
   const lim = await getLimits();
@@ -359,7 +365,8 @@ async function creatorVideos(
     return { videos: [], handles };
   }
   const filter = localSearchFilter(raw);
-  const [people, stored] = await Promise.all([
+  const words = terms.filter((t) => /^[\p{L}\p{N}]{5,30}$/u.test(t)).slice(0, 12);
+  const [people, stored, themed] = await Promise.all([
     twitterGet("/twitter/user/search", { query: raw.slice(0, 100), cursor: "" }, deadline),
     filter
       ? db(
@@ -368,25 +375,49 @@ async function creatorVideos(
           .then((r) => (r.ok ? (r.json() as Promise<{ author_handle: string }[]>) : []))
           .catch(() => [])
       : Promise.resolve([] as { author_handle: string }[]),
+    words.length
+      ? db(
+          `twitpic_videos?select=author_handle&adult=is.true&hidden=is.false` +
+            `&or=(${words.map((w) => `text.ilike.*${w}*`).join(",")})&order=like_count.desc&limit=80`,
+        )
+          .then((r) => (r.ok ? (r.json() as Promise<{ author_handle: string }[]>) : []))
+          .catch(() => [])
+      : Promise.resolve([] as { author_handle: string }[]),
   ]);
+  const most = words.length ? SENSUAL_CREATOR_ACCOUNTS : CREATOR_ACCOUNTS;
   const users: J[] = Array.isArray(people?.users) ? people.users : [];
   if (people) await addCredits(creditsFor(users.length));
   const picks: { userId?: string; userName: string }[] = [];
   const seen = new Set<string>();
   const add = (pick: { userId?: string; userName: string }) => {
     const h = pick.userName.toLowerCase();
-    if (!h || seen.has(h) || picks.length >= CREATOR_ACCOUNTS) return;
+    if (!h || seen.has(h) || picks.length >= most) return;
     seen.add(h);
     picks.push(pick);
   };
   // Stored adult authors first (known to post videos), then X's people matches by followers.
   for (const r of stored) add({ userName: r.author_handle });
+  for (const r of themed) add({ userName: r.author_handle });
   const ranked = users
     .filter((u) => (u?.screen_name || u?.userName) && u?.id)
     .sort((a, b) => (Number(b.followers_count) || 0) - (Number(a.followers_count) || 0));
   for (const u of ranked)
     add({ userId: String(u.id), userName: String(u.screen_name || u.userName) });
 
+  const videos = await readTimelines(picks, deadline, handles);
+  console.log(
+    `creators q=${raw.slice(0, 60)} people=${users.length} stored=${stored.length} read=${picks.length} ` +
+      `videos=${videos.length} with=${[...handles].join(",").slice(0, 200)}`,
+  );
+  return { videos, handles };
+}
+
+/** Reads one timeline page of each account; the handles of those with videos go into `handles`. */
+async function readTimelines(
+  picks: { userId?: string; userName: string }[],
+  deadline: number,
+  handles: Set<string>,
+): Promise<Video[]> {
   const pages = await Promise.all(
     picks.map(async (pick) => {
       const body = pick.userId
@@ -411,12 +442,7 @@ async function creatorVideos(
       return page.videos;
     }),
   );
-  const videos = pages.flat();
-  console.log(
-    `creators q=${raw.slice(0, 60)} people=${users.length} stored=${stored.length} read=${picks.length} ` +
-      `videos=${videos.length} with=${[...handles].join(",").slice(0, 200)}`,
-  );
-  return { videos, handles };
+  return pages.flat();
 }
 
 // ---------- trending topics (search suggestions) ----------
@@ -1288,8 +1314,9 @@ async function search(req: Request): Promise<Response> {
     (lim.searchPages > 1 ? `|p${lim.searchPages}l` : "") +
     (safety === "safe" ? "" : "|c") +
     (sensual ? "|x" : "") +
-    // "d": pulled with digging back in time, so a thinner pull from before isn't reused.
-    "|d";
+    // "d2": pulled digging back in time and reading the profiles of adult results, so a thinner pull
+    // from before isn't reused.
+    "|d2";
   const cost = lim.searchCost;
 
   const state = await getFetch(key);
@@ -1318,6 +1345,8 @@ async function search(req: Request): Promise<Response> {
   let fallback = false;
   // Accounts whose videos count as matches though their posts don't spell out the search.
   let creators = new Set<string>();
+  // Whether this request pulled from X itself (not a cached or running result).
+  let pulled = false;
   // The same search already running (a double tap, or the app and the site at once): wait for it
   // instead of paying X twice.
   const running = await waitForRunning(key, state, deadline);
@@ -1328,6 +1357,7 @@ async function search(req: Request): Promise<Response> {
     ids = state.tweet_ids;
     creators = new Set(creatorsOf(state));
   } else {
+    pulled = true;
     await markRunning(key, state);
     try {
       let videos: Video[];
@@ -1349,10 +1379,12 @@ async function search(req: Request): Promise<Response> {
         // one by one (most accounts are flagged as a whole instead), so "-filter:safe" alone often finds
         // nothing for a search X itself answers with thousands of posts. Latest leaves sensitive posts
         // out, so the sensitive query stays on Top.
-        const creatorPull = creatorVideos(raw, deadline).catch((e) => {
-          console.error("creator search", e);
-          return { videos: [] as Video[], handles: new Set<string>() };
-        });
+        const creatorPull = creatorVideos(raw, deadline, sensual ? sensualTerms(raw) : []).catch(
+          (e) => {
+            console.error("creator search", e);
+            return { videos: [] as Video[], handles: new Set<string>() };
+          },
+        );
         // The widened queries, on Top only and with fewer pages: they find what the plain words miss.
         const widePages = Math.min(lim.searchPages, 5);
         const widePull = sensual
@@ -1493,6 +1525,58 @@ async function search(req: Request): Promise<Response> {
         new Promise((r) => setTimeout(r, Math.min(6000, left))),
       ]);
       rows = await loadRows(`select=*&${idList}`);
+    }
+  }
+  if (sensual && pulled && !fallback) {
+    // X keeps most adult accounts' posts out of search, but not their profiles: the authors of the
+    // results the image check passed are read too, once per fresh pull, and their videos that pass
+    // the same check join in (they are kept with the cached result).
+    const passed = new Map(rows.map((v) => [v.id, v]));
+    const authors = [
+      ...new Set(
+        ids
+          .map((i) => passed.get(i))
+          .filter((v): v is Video => !!v && (v.adult === true || !!v.suggestive))
+          .map((v) => v.author.handle.toLowerCase()),
+      ),
+    ]
+      .filter((h) => !creators.has(h))
+      .slice(0, PROFILE_READS);
+    if (authors.length) {
+      const read = new Set<string>();
+      const more = await readTimelines(
+        authors.map((userName) => ({ userName })),
+        Date.now() + 6000,
+        read,
+      ).catch(() => [] as Video[]);
+      const fresh = more.filter((v) => !passed.has(v.id));
+      if (fresh.length) {
+        await upsertVideos(fresh, false);
+        await Promise.race([
+          checkAdult(fresh.map((v) => v.id)),
+          new Promise((r) => setTimeout(r, 5000)),
+        ]);
+        ids = mergeIds(
+          ids,
+          fresh.map((v) => v.id),
+        );
+        for (const h of read) creators.add(h);
+        rows = [
+          ...rows,
+          ...(await loadRows(`select=*&tweet_id=in.(${fresh.map((v) => `"${v.id}"`).join(",")})`)),
+        ];
+        await db(`twitpic_fetches?fetch_key=eq.${encodeURIComponent(key)}`, {
+          method: "PATCH",
+          headers: { Prefer: "return=minimal" },
+          body: JSON.stringify({
+            tweet_ids: ids,
+            error: `creators:${[...creators].join(",")}`.slice(0, 2000),
+          }),
+        }).catch(() => null);
+      }
+      console.log(
+        `profiles q=${raw.slice(0, 60)} read=${authors.length} videos=${more.length} new=${fresh.length}`,
+      );
     }
   }
   rows = rows.filter((v) => allowedBy(v, choice.safety, choice.adult));
