@@ -516,14 +516,15 @@ export function relevanceMatch(
 }
 
 /**
- * Drops results that don't contain the search: at least half its words, rounded up, must appear in
- * the post, the author's name or handle. X also returns posts that only match through look-alike
- * words, the quoted post or the account's bio. A search with no plain words keeps everything.
+ * Drops results that don't contain the search: every word of a search of up to three words (all
+ * but one of a longer one) must appear in the post, the author's name or handle. X also returns
+ * posts that only match through look-alike words, the quoted post or the account's bio, and a post
+ * with only "sloppy" is no answer to "sloppy blowjob". A search with no plain words keeps everything.
  */
 export function relevantOnly<T extends Searchable>(videos: T[], q: string): T[] {
   return videos.filter((v) => {
     const m = relevanceMatch(v, q);
-    return m.terms === 0 || m.matched >= Math.ceil(m.terms / 2);
+    return m.terms === 0 || m.matched >= (m.terms <= 3 ? m.terms : m.terms - 1);
   });
 }
 

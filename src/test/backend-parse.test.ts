@@ -759,7 +759,10 @@ describe("search relevance filter", () => {
       "busty",
     ).map((v) => v.text);
     expect(out).toEqual(["busty edit", "hi"]);
-    expect(relevantOnly([vid("sloppy kiss")], "sloppy blowjob")).toHaveLength(1);
+    expect(relevantOnly([vid("sloppy kiss")], "sloppy blowjob")).toHaveLength(0);
+    expect(relevantOnly([vid("so sloppy, best blowjobs")], "sloppy blowjob")).toHaveLength(1);
+    expect(relevantOnly([vid("a b c")], "a1 b1 c1 d1")).toHaveLength(0);
+    expect(relevantOnly([vid("aa bb cc")], "aa bb cc dd")).toHaveLength(1);
     expect(relevantOnly([vid("random")], "sloppy blowjob")).toHaveLength(0);
     expect(relevantOnly([vid("random")], "🔥")).toHaveLength(1);
   });
