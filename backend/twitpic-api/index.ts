@@ -70,6 +70,7 @@ import {
   toRow,
   parsePeopleAnswer,
   parsePeopleFilter,
+  type People,
   type PeopleFilter,
   mergeSuggestions,
   parseGoogleSuggest,
@@ -89,6 +90,7 @@ import {
   videoFeatures,
   notRepeatsOf,
   rankForYou,
+  relatedCount,
   spacedOutAuthors,
   type Limits,
   type Range,
@@ -1651,17 +1653,26 @@ async function events(req: Request): Promise<Response> {
   const feats = new Map<string, string[]>();
   if (ids.length) {
     const r = await db(
-      `twitpic_videos?select=tweet_id,text,author_handle&tweet_id=in.(${ids.map((i) => `"${i}"`).join(",")})`,
+      `twitpic_videos?select=tweet_id,text,author_handle,sensitive,adult,people&tweet_id=in.(${ids.map((i) => `"${i}"`).join(",")})`,
     );
     if (r.ok) {
       for (const row of (await r.json()) as {
         tweet_id: string;
         text: string;
         author_handle: string;
+        sensitive: boolean | null;
+        adult: boolean | null;
+        people: People | null;
       }[]) {
         feats.set(
           row.tweet_id,
-          videoFeatures({ text: row.text, author: { handle: row.author_handle } }),
+          videoFeatures({
+            text: row.text,
+            author: { handle: row.author_handle },
+            sensitive: row.sensitive ?? undefined,
+            adult: row.adult ?? undefined,
+            people: row.people ?? undefined,
+          }),
         );
       }
     }
@@ -1836,11 +1847,19 @@ async function forYou(req: Request, p: URLSearchParams): Promise<Response> {
   ]
     .filter(Boolean)
     .join("&");
-  const [rows, taste, seen] = await Promise.all([
-    loadRows(`select=*&${filter}&order=like_count.desc&limit=2000`),
+  // 18+ videos are loaded on their own as well, so a taste for them isn't cut off by the row limit
+  // (the database returns at most 1000 rows per query, most liked first).
+  const [general, adultRows, taste, seen] = await Promise.all([
+    loadRows(`select=*&${filter}&order=like_count.desc&limit=1000`),
+    // With 18+ on "show" (on "only" every row is 18+ already).
+    parseAdult(p.get("adult")) !== "show"
+      ? Promise.resolve([] as Video[])
+      : loadRows(`select=*&${filter}&adult=eq.true&order=like_count.desc&limit=1000`),
     tasteOf(device),
     seenBy(device),
   ]);
+  const rowIds = new Set(general.map((v) => v.id));
+  const rows = [...general, ...adultRows.filter((v) => !rowIds.has(v.id))];
   // The admin's blocked words/handles, duration limits and de-duplication apply here too.
   const pool = sortVideos(rows, "likes", Date.now(), {
     ...lim.feed,
@@ -1885,7 +1904,11 @@ async function forYou(req: Request, p: URLSearchParams): Promise<Response> {
     ).sort((x, y) => (seen.get(x.id) ?? 0) - (seen.get(y.id) ?? 0));
     videos = [...videos, ...again];
   }
-  if (unseen.length < FORYOU_LOW_WATER || videos.length < limit) {
+  if (
+    unseen.length < FORYOU_LOW_WATER ||
+    videos.length < limit ||
+    (taste.size > 0 && relatedCount(unseen, taste) < FORYOU_LOW_WATER)
+  ) {
     // Running out: pull more from the accounts this device likes, for the next pages.
     const job = topUpFromTaste(device).catch((e) => console.error("topup", String(e)));
     const rt = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } })

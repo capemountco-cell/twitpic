@@ -7,6 +7,7 @@ import {
   parseEvents,
   queryFeatures,
   rankForYou,
+  relatedCount,
   spacedOutAuthors,
   tasteDeltas,
   videoFeatures,
@@ -152,6 +153,50 @@ describe("rankForYou", () => {
     ]);
     const out = rankForYou(vids, taste, { nowMs: NOW, limit: 3, explore: 1, random: () => 0 });
     expect(out[0]!.id).toBe("3");
+  });
+});
+
+describe("kind of video as taste", () => {
+  it("adds the kind and who it shows", () => {
+    const f = videoFeatures({
+      text: "x",
+      author: { handle: "a" },
+      sensitive: true,
+      adult: true,
+      people: "female",
+    });
+    expect(f).toContain("c:adult");
+    expect(f).toContain("p:female");
+    expect(videoFeatures({ text: "x", author: { handle: "a" }, sensitive: false })).toContain(
+      "c:general",
+    );
+  });
+
+  it("learns the kind from likes, and skips barely count against it", () => {
+    const like = tasteDeltas([{ kind: "like", id: "1", value: null, q: null }], () => ["c:adult"]);
+    const skip = tasteDeltas([{ kind: "skip", id: "1", value: null, q: null }], () => ["c:adult"]);
+    expect(like.get("c:adult")).toBeCloseTo(1.5);
+    expect(skip.get("c:adult")).toBeCloseTo(-0.06);
+  });
+
+  it("fills the page with the liked kind, from many different accounts", () => {
+    const adult = (id: string, h: string) => ({
+      ...vid(id, h, "random caption " + id, 100),
+      sensitive: true,
+      adult: true,
+    });
+    const general = (id: string, h: string) => ({
+      ...vid(id, h, "news " + id, 90000),
+      sensitive: false,
+    });
+    const vids = [adult("1", "a"), adult("2", "b"), general("3", "c"), adult("4", "d")];
+    const taste = new Map([
+      ["c:adult", 40],
+      ["c:general", -10],
+    ]);
+    const out = rankForYou(vids, taste, { nowMs: NOW, limit: 4, random: () => 1 });
+    expect(out.map((v) => v.id).sort()).toEqual(["1", "2", "4"]);
+    expect(relatedCount(vids, taste)).toBe(3);
   });
 });
 

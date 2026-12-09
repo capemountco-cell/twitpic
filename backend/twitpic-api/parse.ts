@@ -1304,9 +1304,21 @@ export function keywords(text: string, max = 6): string[] {
   return out;
 }
 
-/** A video's taste features: its author, hashtags and main keywords. */
-export function videoFeatures(v: Pick<Video, "text"> & { author: { handle: string } }): string[] {
+/**
+ * A video's taste features: its author, hashtags and main keywords, plus its kind (18+, other
+ * sensitive, or general) and who it shows. Adult creators rarely share a handle or a caption, so
+ * without the kind a taste for 18+ never builds up.
+ */
+export function videoFeatures(
+  v: Pick<Video, "text"> & { author: { handle: string } } & Partial<
+      Pick<Video, "sensitive" | "adult" | "people">
+    >,
+): string[] {
   const f = [`a:${v.author.handle.toLowerCase()}`];
+  if (v.adult === true) f.push("c:adult");
+  else if (v.sensitive === true) f.push("c:sensitive");
+  else if (v.sensitive === false) f.push("c:general");
+  if (v.people) f.push(`p:${v.people}`);
   for (const h of hashtags(v.text).slice(0, 6)) f.push(`h:${h}`);
   for (const k of keywords(v.text)) f.push(`k:${k}`);
   return f;
@@ -1332,8 +1344,18 @@ export function tasteDeltas(
     if (!d) continue;
     const fs = e.kind === "search" ? queryFeatures(e.q ?? "") : featuresOf(e.id ?? "");
     for (const f of fs ?? []) {
-      // The author is the strongest signal; each hashtag or keyword counts for less.
-      const w = f.startsWith("a:") ? d : f.startsWith("h:") ? d * 0.6 : d * 0.35;
+      // The author is the strongest signal; each hashtag or keyword counts for less. A video's kind
+      // learns from every like and watch, but a skip barely counts against it: skipping one video
+      // in a feed of the kind you want says little about the kind.
+      const w = f.startsWith("a:")
+        ? d
+        : f.startsWith("c:") || f.startsWith("p:")
+          ? d > 0
+            ? d * 0.5
+            : d * 0.1
+          : f.startsWith("h:")
+            ? d * 0.6
+            : d * 0.35;
       out.set(f, (out.get(f) ?? 0) + w);
     }
   }
@@ -1361,6 +1383,11 @@ export function matchScore(features: string[], taste: Map<string, number>): numb
   let s = 0;
   for (const f of features) s += taste.get(f) ?? 0;
   return Math.max(0.25, 1 + 2 * Math.tanh(s / 6));
+}
+
+/** How many of these videos the taste counts as related. */
+export function relatedCount(candidates: Video[], taste: Map<string, number>): number {
+  return candidates.filter((v) => matchScore(videoFeatures(v), taste) >= RELATED_MATCH).length;
 }
 
 /** A taste this strong (sum of its positive weights) is enough to keep unrelated videos out. */
