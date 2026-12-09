@@ -98,7 +98,7 @@ describe("rankForYou", () => {
     expect(out.map((v) => v.id)).toEqual(["2", "1"]);
   });
 
-  it("lifts matching videos and shows each author once per page", () => {
+  it("lifts matching videos and repeats an author on a page only when nothing else is left", () => {
     const vids = [
       vid("1", "cats", "cat #cats", 500),
       vid("2", "cats", "cat #cats", 400),
@@ -111,13 +111,15 @@ describe("rankForYou", () => {
     ]);
     const out = rankForYou(vids, taste, { nowMs: NOW, limit: 4, explore: 0, random: () => 1 });
     expect(out[0]!.author.handle).toBe("cats");
-    expect(out.filter((v) => v.author.handle === "cats")).toHaveLength(1);
+    expect(out.slice(0, 3).filter((v) => v.author.handle === "cats")).toHaveLength(1);
     expect(out.map((v) => v.id)).toContain("3");
+    // The feed never ends early: the author's second video fills the last slot.
+    expect(out[3]!.author.handle).toBe("cats");
     expect(matchScore(["a:cats"], taste)).toBeGreaterThan(2.5);
     expect(matchScore(["a:cats"], new Map([["a:cats", -50]]))).toBe(0.25);
   });
 
-  it("keeps unrelated videos out while related ones remain, and disliked ones always", () => {
+  it("keeps unrelated videos out while related ones remain, and disliked ones until the very end", () => {
     const vids = [
       vid("1", "cats", "kitten", 500),
       vid("2", "kitty", "kitten", 400),
@@ -131,16 +133,17 @@ describe("rankForYou", () => {
     const top2 = rankForYou(vids, taste, { nowMs: NOW, limit: 2, random: () => 1 });
     expect(top2.map((v) => v.id).sort()).toEqual(["1", "2"]);
     const all = rankForYou(vids, taste, { nowMs: NOW, limit: 4, random: () => 1 });
-    expect(all.map((v) => v.id)).not.toContain("4");
+    expect(all.map((v) => v.id)).toHaveLength(4);
+    expect(all[3]!.id).toBe("4");
   });
 
-  it("skips blocked authors", () => {
+  it("puts blocked authors last, only when nothing else is left", () => {
     const out = rankForYou([vid("1", "a", "x"), vid("2", "b", "y")], new Map(), {
       nowMs: NOW,
       limit: 2,
       blocked: new Set(["a"]),
     });
-    expect(out.map((v) => v.id)).toEqual(["2"]);
+    expect(out.map((v) => v.id)).toEqual(["2", "1"]);
   });
 
   it("gives exploration slots to unmatched popular videos", () => {
@@ -200,7 +203,14 @@ describe("kind of video as taste", () => {
       ["c:general", -10],
     ]);
     const out = rankForYou(vids, taste, { nowMs: NOW, limit: 4, random: () => 1 });
-    expect(out.map((v) => v.id).sort()).toEqual(["1", "2", "4"]);
+    expect(
+      out
+        .slice(0, 3)
+        .map((v) => v.id)
+        .sort(),
+    ).toEqual(["1", "2", "4"]);
+    // The disliked kind only fills what's left, so the feed doesn't end.
+    expect(out[3]!.id).toBe("3");
     expect(relatedCount(vids, taste)).toBe(3);
   });
 });
