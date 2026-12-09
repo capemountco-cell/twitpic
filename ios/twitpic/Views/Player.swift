@@ -183,7 +183,6 @@ struct PlayerScreen: View {
         .statusBarHidden()
         .onChange(of: position, initial: true) { _, i in
             if let i, videos.indices.contains(i) {
-                Library.recordWatch(videos[i], in: context)
                 APIClient.shared.recordView(videos[i].id)
             }
         }
@@ -322,7 +321,11 @@ private struct PlayerPage: View {
                 paused = false
                 AudioSession.useSound()
                 looper?.play()
-                if tracker == nil, let p = looper?.player { tracker = WatchTracker(video: video, player: p) }
+                if tracker == nil, let p = looper?.player {
+                    tracker = WatchTracker(video: video, player: p) { [video, context] in
+                        Library.recordWatch(video, in: context)
+                    }
+                }
             } else {
                 tracker?.finish()
                 tracker = nil

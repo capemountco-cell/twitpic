@@ -8,7 +8,7 @@ import { StatusMessage, pillButton } from "@/components/twitpic/StatusMessage";
 import { shareVideo, useLike } from "@/components/twitpic/VideoActions";
 import { fetchForYou, recordView } from "@/lib/twitpic/api";
 import { compact } from "@/lib/twitpic/format";
-import { addHistory, updateLibrary } from "@/lib/twitpic/library";
+import { useWatchedHistory } from "@/lib/twitpic/watched";
 import { mergeFeed } from "@/lib/twitpic/merge";
 import { contentKey, readSettings, updateSettings, useSettings } from "@/lib/twitpic/settings";
 import { track, useWatchTracking } from "@/lib/twitpic/taste";
@@ -220,6 +220,7 @@ function FeedItem({
   const { liked, toggle: toggleLike } = useLike(video);
   const { showOnX } = useSettings();
   useWatchTracking(ref, video.id, active && near);
+  useWatchedHistory(ref, video, active && near);
   const [paused, setPaused] = useState(false);
   const soundBlocked = useRef(onSoundBlocked);
   soundBlocked.current = onSoundBlocked;
@@ -235,7 +236,6 @@ function FeedItem({
         soundBlocked.current();
         el.play().catch(() => setPaused(true));
       });
-      updateLibrary((l) => addHistory(l, video));
       recordView(video.id);
     } else {
       el.pause();

@@ -6,7 +6,7 @@ import { AuthorRow, Stats } from "@/components/twitpic/PlayerDialog";
 import { StatusMessage, pillButton } from "@/components/twitpic/StatusMessage";
 import { VideoActions } from "@/components/twitpic/VideoActions";
 import { fetchVideo, recordView } from "@/lib/twitpic/api";
-import { addHistory, updateLibrary } from "@/lib/twitpic/library";
+import { useWatchedHistory } from "@/lib/twitpic/watched";
 import { canWatch, startPlayback, useSettings } from "@/lib/twitpic/settings";
 import { SoundOverlay } from "@/components/twitpic/TapForSound";
 import { showNotice } from "@/components/twitpic/TopNotice";
@@ -83,6 +83,7 @@ function VideoPage() {
   const blocked = !!q.data && !canWatch(q.data, settings);
   const video = blocked ? undefined : q.data;
   const player = useRef<HTMLVideoElement | null>(null);
+  useWatchedHistory(player, video, !!video);
   const navigate = useNavigate();
   const gone = q.isError;
   // A link to a video that can't be shown never dead-ends: back to the feed, with a short notice.
@@ -93,7 +94,6 @@ function VideoPage() {
   }, [gone, navigate]);
   useEffect(() => {
     if (video) {
-      updateLibrary((l) => addHistory(l, video));
       recordView(video.id);
     }
   }, [video]);
