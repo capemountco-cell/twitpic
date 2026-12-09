@@ -123,6 +123,7 @@ struct StatsLine: View {
 /// like. The close button sits top left.
 struct PlayerScreen: View {
     let videos: [Video]
+    let startIndex: Int
     @State private var position: Int?
     @State private var closing = false
     @Environment(\.dismiss) private var dismiss
@@ -130,12 +131,14 @@ struct PlayerScreen: View {
 
     init(videos: [Video], startIndex: Int) {
         self.videos = videos
+        self.startIndex = startIndex
         _position = State(initialValue: startIndex)
     }
 
     var body: some View {
         GeometryReader { geo in
             let insets = geo.safeAreaInsets
+            ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(videos.enumerated()), id: \.element.id) { i, video in
@@ -163,6 +166,17 @@ struct PlayerScreen: View {
             .scrollPosition(id: $position)
             .scrollIndicators(.hidden)
             .ignoresSafeArea()
+            // A lazy list ignores the starting position on its first layout and shows the first
+            // video, so a tap on any other tile seemed to open the first one. Jump to it explicitly.
+            .onAppear {
+                guard startIndex > 0 else { return }
+                proxy.scrollTo(startIndex, anchor: .top)
+                DispatchQueue.main.async {
+                    proxy.scrollTo(startIndex, anchor: .top)
+                    position = startIndex
+                }
+            }
+            }
         }
         .background(Color.black.ignoresSafeArea())
         .preferredColorScheme(.dark)

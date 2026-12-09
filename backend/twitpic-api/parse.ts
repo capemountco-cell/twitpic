@@ -433,19 +433,7 @@ export function searchQuery(
     .trim()
     .slice(0, 100);
   if (!cleaned) return null;
-  return `${exactWords(cleaned)} filter:native_video -filter:replies -filter:retweets${safetyFilter(safety)}${exclusions(feed)}`;
-}
-
-/**
- * Plain words go to X in quotes, so it matches them as typed: X otherwise also matches look-alike
- * words ("bussy" for "busty"). Operators, hashtags, mentions and quoted phrases pass as typed.
- */
-export function exactWords(q: string): string {
-  if (/"/.test(q)) return q;
-  return q
-    .split(" ")
-    .map((w) => (/^[\p{L}\p{N}_'’-]+$/u.test(w) && !/^(OR|AND)$/.test(w) ? `"${w}"` : w))
-    .join(" ");
+  return `${cleaned} filter:videos -filter:replies -filter:retweets${safetyFilter(safety)}${exclusions(feed)}`;
 }
 
 /** TwitterAPI.io /twitter/trends items → trend names in rank order, short, unique, no control characters. */

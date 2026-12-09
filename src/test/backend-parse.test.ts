@@ -19,7 +19,6 @@ import {
   cleanText,
   fromRow,
   fxStatusToVideo,
-  exactWords,
   rankByRelevance,
   relevantOnly,
   relevanceScore,
@@ -202,10 +201,10 @@ describe("twitpic backend parsing", () => {
       "filter:native_video min_faves:1500 -filter:replies -filter:retweets since_time:1699913600 filter:safe",
     );
     expect(searchQuery("  cats \n dogs ")).toBe(
-      '"cats" "dogs" filter:native_video -filter:replies -filter:retweets filter:safe',
+      "cats dogs filter:videos -filter:replies -filter:retweets filter:safe",
     );
     expect(searchQuery("   ")).toBeNull();
-    expect(searchQuery("x".repeat(300))!.startsWith(`"${"x".repeat(100)}" `)).toBe(true);
+    expect(searchQuery("x".repeat(300))!.startsWith("x".repeat(100) + " ")).toBe(true);
     expect(searchKey(" Cats  Dogs")).toBe("search:cats dogs");
   });
 
@@ -747,14 +746,7 @@ describe("search result sorting", () => {
   });
 });
 
-describe("exact search words", () => {
-  it("quotes plain words and leaves operators alone", () => {
-    expect(exactWords("busty")).toBe('"busty"');
-    expect(exactWords("sloppy kiss")).toBe('"sloppy" "kiss"');
-    expect(exactWords("#cats from:nasa")).toBe("#cats from:nasa");
-    expect(exactWords("cats OR dogs")).toBe('"cats" OR "dogs"');
-    expect(exactWords('"two words" cats')).toBe('"two words" cats');
-  });
+describe("search relevance filter", () => {
   it("drops results that don't contain the search", () => {
     const vid = (text: string, handle = "someone") => ({ text, author: { name: "A", handle } });
     const out = relevantOnly(
