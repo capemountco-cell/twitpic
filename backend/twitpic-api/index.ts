@@ -2051,6 +2051,20 @@ async function logSearch(q: string, device: string, free: boolean, cached: boole
   }).catch(() => {});
 }
 
+/** A feed video's start time as a viewer's browser measured it: logged only, nothing stored. */
+async function perf(req: Request): Promise<Response> {
+  const b = await readBody(req);
+  const s = Number(b["s"]);
+  if (!Number.isFinite(s)) return json({ ok: false }, 400);
+  const str = (k: string, n: number) =>
+    typeof b[k] === "string" ? (b[k] as string).slice(0, n) : "";
+  console.log(
+    `perf start=${s.toFixed(1)}s id=${str("id", 25)} host=${str("host", 40)} ` +
+      `size=${Number(b["w"]) || 0}x${Number(b["h"]) || 0} ua=${str("ua", 160)}`,
+  );
+  return json({ ok: true });
+}
+
 /** One view per device per video per UTC day. */
 async function view(req: Request): Promise<Response> {
   const device = deviceOf(req);
@@ -2837,6 +2851,8 @@ Deno.serve(async (req) => {
           return await claimCoins(req);
         case "view":
           return await view(req);
+        case "perf":
+          return await perf(req);
         case "events":
           return await events(req);
         case "taste_reset":
