@@ -12,7 +12,9 @@ import {
   updateSettings,
   useSettings,
   PEOPLE_FILTERS,
+  TOPICS,
   type ContentLevel,
+  type Topic,
   type PeopleFilter,
   type Settings,
 } from "@/lib/twitpic/settings";
@@ -85,6 +87,101 @@ export function ContentSettings() {
       </div>
       <p className="ml-1 mt-2 text-[13px] leading-[18px] text-muted-foreground">
         {contentFooter(s)}
+      </p>
+    </section>
+  );
+}
+
+/**
+ * Memes and Violence, from the vision model's tags: Show by default; Hide or Only is a one-time
+ * coin unlock per topic on this browser.
+ */
+export function TopicSettings() {
+  const s = useSettings();
+  const wallet = useWallet();
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const costOf = (t: Topic) => wallet.data?.costs[t] ?? 300;
+  const owns = (t: Topic) => costOf(t) === 0 || !!wallet.data?.unlocks?.includes(t);
+
+  const buy = async (t: Topic, label: string, v: ContentLevel) => {
+    if (busy) return;
+    const cost = costOf(t);
+    const balance = wallet.data?.balance ?? 0;
+    if (balance < cost) {
+      openCoins(
+        `The ${label} filter is a one-time unlock for ${cost.toLocaleString()} coins. You have ${balance.toLocaleString()}.`,
+        cost,
+      );
+      return;
+    }
+    if (
+      !window.confirm(
+        `Unlock the ${label} filter for ${cost.toLocaleString()} coins? It's a one-time purchase on this browser.`,
+      )
+    )
+      return;
+    setBusy(true);
+    try {
+      const r = await unlockFeature(t);
+      qc.setQueryData<Wallet>(WALLET_KEY, (w) =>
+        w ? { ...w, balance: r.balance, unlocks: r.unlocks } : w,
+      );
+      updateSettings({ [t]: v } as Partial<Settings>);
+      toast.success(`${label} filter unlocked`);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "coins")
+        openCoins("Not enough coins to unlock.", cost);
+      else toast.error(e instanceof Error ? e.message : "Couldn't unlock");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section aria-labelledby="topics-heading" className="mt-6 max-w-xl">
+      <h2
+        id="topics-heading"
+        className="ml-1 text-[12px] font-semibold uppercase tracking-[0.12em] text-muted-foreground"
+      >
+        Topics
+      </h2>
+      <div className="mt-2 divide-y divide-line overflow-hidden rounded-[20px] border border-line bg-card">
+        {TOPICS.map((t) => {
+          const owned = owns(t.key);
+          return (
+            <div key={t.key} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 text-[16px] font-semibold">
+                  {t.label}
+                  {!owned && <LockIcon className="size-3.5 text-muted-foreground" />}
+                </div>
+                <p className="mt-0.5 text-[13px] leading-[18px] text-muted-foreground">
+                  {owned
+                    ? t.hint
+                    : `${t.hint} Hide or Only: ${costOf(t.key).toLocaleString()} coins, once.`}
+                </p>
+              </div>
+              <fieldset disabled={busy} className="contents">
+                <Segmented
+                  compact
+                  label={t.label}
+                  options={LEVELS}
+                  value={owned ? s[t.key] : "show"}
+                  onChange={(v) =>
+                    v === "show" || owned
+                      ? updateSettings({ [t.key]: v } as Partial<Settings>)
+                      : void buy(t.key, t.label, v)
+                  }
+                />
+              </fieldset>
+            </div>
+          );
+        })}
+      </div>
+      <p className="ml-1 mt-2 text-[13px] leading-[18px] text-muted-foreground">
+        Sorted automatically from each video&apos;s picture, so a few may be off. Both show unless
+        you change them.
       </p>
     </section>
   );

@@ -42,6 +42,8 @@ function withContent(u: URL, content: Content = readSettings()) {
   if (c.safe) u.searchParams.set("safe", c.safe);
   if (c.adult) u.searchParams.set("adult", c.adult);
   if (c.people) u.searchParams.set("people", c.people);
+  if (c.memes) u.searchParams.set("memes", c.memes);
+  if (c.violence) u.searchParams.set("violence", c.violence);
 }
 
 /** The same choice in a POST body: safe true / false / "only", adult "hide" / "show" / "only". */
@@ -54,7 +56,8 @@ function contentBody(content: Content = readSettings()) {
 
 async function get<T>(url: string, signal?: AbortSignal): Promise<T> {
   // The Women / Men filter is checked against this browser's unlock, so it sends its wallet id.
-  const headers: Record<string, string> = url.includes("people=")
+  // The topic filters (Memes, Violence) are paid unlocks too.
+  const headers: Record<string, string> = /[?&](people|memes|violence)=/.test(url)
     ? { "X-Twitpic-Device": voterId() }
     : {};
   const res = await fetch(url, { headers, ...(signal ? { signal } : {}) });
@@ -96,7 +99,7 @@ export type Wallet = {
   freeSearchesLeft: number;
   /** Ranking refreshes this browser has left free today; after that a refresh costs coins. */
   freeRefreshesLeft?: number;
-  costs: { search: number; refresh: number; people?: number };
+  costs: { search: number; refresh: number; people?: number; memes?: number; violence?: number };
   /** One-time features this browser has bought, e.g. ["people"]. */
   unlocks?: string[];
   packs: Pack[];
@@ -150,7 +153,7 @@ export const startCheckout = (pack: string) =>
 
 /** Adds the coins of a paid Checkout session to this browser's wallet (once). */
 /** Buys a one-time feature (the Women / Men filter) with coins. */
-export const unlockFeature = (feature: "people") =>
+export const unlockFeature = (feature: "people" | "memes" | "violence") =>
   post<{ balance: number; unlocks: string[] }>("unlock", { feature });
 
 export const claimCoins = (sessionId: string) =>

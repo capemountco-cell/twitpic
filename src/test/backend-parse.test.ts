@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { sortSearchResults } from "@/lib/twitpic/types";
 import {
   looksRemoved,
+  parseTopics,
+  topicWhere,
   hashSecret,
   interleave,
   localSearchFilter,
@@ -835,5 +837,19 @@ describe("looksRemoved", () => {
     expect(looksRemoved({ poster_hash: "::", visual_tags: null })).toBe(false);
     expect(looksRemoved({ poster_hash: "::", visual_tags: ["sports"] })).toBe(false);
     expect(looksRemoved({ poster_hash: "a:b:c", visual_tags: [] })).toBe(false);
+  });
+});
+
+describe("topic filters", () => {
+  it("reads only hide and only from the request", () => {
+    const p = new URLSearchParams("memes=hide&violence=bogus");
+    expect(parseTopics(p)).toEqual({ memes: "hide" });
+  });
+  it("builds the database filter", () => {
+    expect(topicWhere({})).toBe("");
+    expect(topicWhere({ memes: "only" })).toBe("visual_tags=ov.{meme}");
+    expect(topicWhere({ memes: "hide", violence: "hide" })).toBe(
+      "and=(or(visual_tags.is.null,visual_tags.not.cs.{meme}),or(visual_tags.is.null,visual_tags.not.cs.{violence}))",
+    );
   });
 });

@@ -134,6 +134,10 @@ struct SettingsView: View {
     @AppStorage(Settings.adultKey) private var adultLevel = ContentLevel.hide.rawValue
     @AppStorage(Settings.ageConfirmedKey) private var ageConfirmed = false
     @AppStorage(Settings.peopleKey) private var peopleLevel = PeopleFilter.all.rawValue
+    @AppStorage(Settings.memesKey) private var memesLevel = ContentLevel.show.rawValue
+    @AppStorage(Settings.violenceKey) private var violenceLevel = ContentLevel.show.rawValue
+    /// A topic level waiting for the unlock confirmation.
+    @State private var pendingTopic: (key: String, label: String, level: ContentLevel)?
     private let coins = CoinStore.shared
     /// Women or men, waiting for the unlock confirmation.
     @State private var pendingPeople: PeopleFilter?
@@ -215,6 +219,7 @@ struct SettingsView: View {
                 } message: {
                     Text("Sensitive videos can include violence or shocking news. 18+ videos include nudity and sexual content.")
                 }
+                topicsSection
                 peopleSection
                 Section {
                     Button(resetLabel, role: .destructive) { askReset = true }
@@ -258,6 +263,72 @@ struct SettingsView: View {
             }
             // Settings is itself a sheet, so the coin sheet opens on top of it from here.
             .sheet(isPresented: Binding(get: { coins.showSheet }, set: { coins.showSheet = $0 })) { CoinsSheet() }
+        }
+    }
+
+    /// Memes and Violence: Show by default; Hide or Only is a one-time coin unlock per topic.
+    private var topicsSection: some View {
+        Section {
+            topicRow("Memes", key: "memes", value: $memesLevel)
+            topicRow("Violence", key: "violence", value: $violenceLevel)
+        } header: {
+            Text("Topics")
+        } footer: {
+            Text("Memes covers meme edits, captioned clips and reaction videos; Violence covers fights, weapons, shootings and injuries. Sorted automatically from each video's picture, so a few may be off. Hide or Only is a one-time unlock for \(coins.topicCost("memes").formatted()) coins each.")
+        }
+        .confirmationDialog("Unlock this filter?", isPresented: Binding(
+            get: { pendingTopic != nil },
+            set: { if !$0 { pendingTopic = nil } }
+        ), titleVisibility: .visible) {
+            if let t = pendingTopic {
+                Button("Unlock \(t.label) for \(coins.topicCost(t.key).formatted()) coins") {
+                    pendingTopic = nil
+                    Task {
+                        if await coins.unlockTopic(t.key, label: t.label) {
+                            if t.key == "memes" { memesLevel = t.level.rawValue } else { violenceLevel = t.level.rawValue }
+                        }
+                    }
+                }
+            }
+            Button("Cancel", role: .cancel) { pendingTopic = nil }
+        } message: {
+            Text("You have \(coins.balance.formatted()) coins. It's a one-time purchase on this device.")
+        }
+    }
+
+    private func topicRow(_ title: String, key: String, value: Binding<String>) -> some View {
+        let owned = coins.hasTopic(key)
+        let current = owned ? ContentLevel(rawValue: value.wrappedValue) ?? .show : .show
+        return LabeledContent {
+            Picker(title, selection: Binding(
+                get: { current },
+                set: { level in
+                    if level == .show || owned {
+                        value.wrappedValue = level.rawValue
+                    } else if coins.balance < coins.topicCost(key) {
+                        coins.open("Filtering \(title.lowercased()) is a one-time unlock for \(coins.topicCost(key).formatted()) coins.",
+                                   need: coins.topicCost(key))
+                    } else {
+                        pendingTopic = (key, title, level)
+                    }
+                }
+            )) {
+                ForEach(ContentLevel.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .disabled(coins.unlocking)
+        } label: {
+            HStack(spacing: 6) {
+                Text(title)
+                if !owned {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.muted)
+                        .accessibilityLabel("Locked")
+                }
+            }
         }
     }
 

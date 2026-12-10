@@ -18,7 +18,20 @@ export type Settings = {
   age: AgeAnswer;
   /** Paid filter (one-time coin unlock): everyone, or only videos mainly showing women or men. */
   people: PeopleFilter;
+  /** Paid topic filters (one-time coin unlock each), from the vision model's tags. Show by default. */
+  memes: ContentLevel;
+  violence: ContentLevel;
 };
+
+export type Topic = "memes" | "violence";
+export const TOPICS: { key: Topic; label: string; hint: string }[] = [
+  { key: "memes", label: "Memes", hint: "Meme edits, captioned clips and reaction videos." },
+  {
+    key: "violence",
+    label: "Violence",
+    hint: "Fights, weapons, shootings, injuries and accidents.",
+  },
+];
 
 export type PeopleFilter = "all" | "female" | "male";
 export const PEOPLE_FILTERS: { value: PeopleFilter; label: string }[] = [
@@ -27,7 +40,11 @@ export const PEOPLE_FILTERS: { value: PeopleFilter; label: string }[] = [
   { value: "male", label: "Men" },
 ];
 /** What a content choice includes: the sensitive / 18+ levels and, once unlocked, the people filter. */
-export type ContentChoice = Pick<Settings, "sensitive" | "adult"> & { people?: PeopleFilter };
+export type ContentChoice = Pick<Settings, "sensitive" | "adult"> & {
+  people?: PeopleFilter;
+  memes?: ContentLevel;
+  violence?: ContentLevel;
+};
 
 export type ContentLevel = "hide" | "show" | "only";
 export type AgeAnswer = "unasked" | "adult" | "minor";
@@ -42,6 +59,8 @@ export const DEFAULT_SETTINGS: Settings = {
   adult: "hide",
   age: "unasked",
   people: "all",
+  memes: "show",
+  violence: "show",
 };
 const KEY = "twitpic.settings.v1";
 
@@ -62,6 +81,8 @@ export function parseSettings(raw: string | null): Settings {
       adult: level(v.adult),
       age: v.age === "adult" || v.age === "minor" ? v.age : "unasked",
       people: v.people === "female" || v.people === "male" ? v.people : "all",
+      memes: v.memes === "hide" || v.memes === "only" ? v.memes : "show",
+      violence: v.violence === "hide" || v.violence === "only" ? v.violence : "show",
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -92,21 +113,29 @@ export function chooseContent(
 }
 
 /** The content choice as API parameters (the same ones the iOS app sends). */
-export function contentParams(s: ContentChoice): {
+export type ContentParams = {
   safe?: "0" | "only";
   adult?: "show" | "only";
   people?: "female" | "male";
-} {
+  memes?: "hide" | "only";
+  violence?: "hide" | "only";
+};
+
+export function contentParams(s: ContentChoice): ContentParams {
   return {
     ...(s.sensitive === "show" ? { safe: "0" } : s.sensitive === "only" ? { safe: "only" } : {}),
     ...(s.adult === "hide" ? {} : { adult: s.adult }),
     ...(s.people && s.people !== "all" ? { people: s.people } : {}),
-  } as { safe?: "0" | "only"; adult?: "show" | "only"; people?: "female" | "male" };
+    ...(s.memes && s.memes !== "show" ? { memes: s.memes } : {}),
+    ...(s.violence && s.violence !== "show" ? { violence: s.violence } : {}),
+  } as ContentParams;
 }
 
 /** A short key for caches that differ by content choice ("hide-hide" for safe videos only). */
 export const contentKey = (s: ContentChoice) =>
-  `${s.sensitive}-${s.adult}${s.people && s.people !== "all" ? `-${s.people}` : ""}`;
+  `${s.sensitive}-${s.adult}${s.people && s.people !== "all" ? `-${s.people}` : ""}` +
+  `${s.memes && s.memes !== "show" ? `-m${s.memes}` : ""}` +
+  `${s.violence && s.violence !== "show" ? `-v${s.violence}` : ""}`;
 
 /** The note under the Content settings, saying what the current choice shows. */
 export function contentFooter(s: Pick<Settings, "sensitive" | "adult">): string {
