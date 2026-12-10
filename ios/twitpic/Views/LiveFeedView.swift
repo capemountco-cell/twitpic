@@ -1,6 +1,7 @@
 import AVFoundation
 import SwiftData
 import SwiftUI
+import UIKit
 
 /// "For you": stored videos ranked for this install's taste, loaded in pages as the viewer swipes.
 @MainActor
@@ -319,8 +320,17 @@ private struct FeedCell: View {
             SideActions(video: video)
         }
         .padding(.horizontal, 16)
-        .padding(.bottom, bottomInset + 24)
+        // The feed runs under the home indicator, but the bar does not: it sits on the safe area,
+        // tucked 14 pt into it. Lift the caption and buttons past all of that, then a clear 24 pt.
+        .padding(.bottom, bottomInset + max(homeIndicator - 14, 0) + 24)
         .frame(maxHeight: .infinity, alignment: .bottom)
+    }
+
+    /// The window's bottom safe area (the home indicator), which this full-screen page ignores.
+    private var homeIndicator: CGFloat {
+        UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+            .first?.safeAreaInsets.bottom ?? 0
     }
 }
 
