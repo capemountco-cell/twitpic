@@ -214,7 +214,7 @@ function Feed() {
           className={`absolute inset-x-4 top-[max(0.75rem,env(safe-area-inset-top))] z-20 flex items-center gap-2 transition-opacity duration-200 ${hidden}`}
         >
           <Link to="/" aria-label="xvideo home" className="flex min-h-11 items-center drop-shadow">
-            <Logo className="h-5" />
+            <Logo className="h-5 opacity-70" />
           </Link>
           <div className="ml-auto flex items-center gap-2">
             <button
