@@ -203,7 +203,7 @@ struct SearchView: View {
             return
         }
         guard coins.canSearch else {
-            coins.open("Today's free searches are used up. Each search costs \(coins.costs.search) coin.")
+            coins.open("Today's free searches are used up. Each search costs \(coins.costs.search) coin.", need: coins.costs.search)
             return
         }
         submitted = q
@@ -219,7 +219,7 @@ struct SearchView: View {
             } catch APIError.notEnoughCoins(let balance, let cost) {
                 coins.set(balance: balance)
                 if submitted == q { submitted = ""; results = [] }
-                coins.open("Today's free searches are used up. Each search costs \(cost) coin.")
+                coins.open("Today's free searches are used up. Each search costs \(cost) coin.", need: cost)
             } catch {
                 if submitted == q { self.error = error.localizedDescription; results = [] }
             }

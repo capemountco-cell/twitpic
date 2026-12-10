@@ -71,7 +71,14 @@ struct CoinsSheet: View {
     @State private var pick: String?
 
     private var offers: [CoinOffer] { CoinOffer.offers(store.packs) }
-    private var popular: CoinOffer? { offers.first { $0.tag == "Most popular" } ?? offers.first }
+    /// The pack to recommend: the most popular one, unless it wouldn't cover what the blocked action
+    /// costs; then the smallest that would (or the largest there is).
+    private var popular: CoinOffer? {
+        let usual = offers.first { $0.tag == "Most popular" } ?? offers.first
+        let short = store.sheetNeed - store.balance
+        guard mode == .out, short > 0, let u = usual, u.pack.coins < short else { return usual }
+        return offers.first { $0.pack.coins >= short } ?? offers.max { $0.pack.coins < $1.pack.coins }
+    }
     private var chosen: CoinOffer? { offers.first { $0.id == pick } ?? popular }
     private var usage: CoinUsage { store.usage }
 
@@ -349,8 +356,10 @@ struct PaidRefreshButton: View {
     let range: TimeRange
     let refreshedAt: Date?
     var dark = false
-    /// Just the arrow (a green dot right after an update), for the toolbar.
+    /// Just the arrow (faded while a refresh isn't possible yet), for the toolbar.
     var iconOnly = false
+    /// The For you style (arrow, coin, price in one capsule) on the page's own colours.
+    var pill = false
     let onDone: () async -> Void
 
     private let store = CoinStore.shared
@@ -361,6 +370,12 @@ struct PaidRefreshButton: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 15)) { context in
             let cooling = refreshedAt.map { context.date.timeIntervalSince($0) < Double(store.cooldownMin * 60) } ?? false
+            let capsule = dark || pill
+            // Right after an update there is nothing to pay for: the capsule steps aside and takes no
+            // room, so the buttons beside it close up to the edge.
+            if capsule && cooling && !working {
+                EmptyView()
+            } else {
             Button(action: tap) {
                 if iconOnly {
                     ZStack(alignment: .topTrailing) {
@@ -370,43 +385,37 @@ struct PaidRefreshButton: View {
                             XIcon("IconRefresh", size: 20)
                                 .foregroundStyle(cooling ? Color.secondary : Color.primary)
                         }
-                        if cooling && !working {
-                            Circle().fill(Color.green).frame(width: 8, height: 8).offset(x: -9, y: 9)
-                        }
                     }
                     .frame(width: 44, height: 44)
                     .background(Theme.surface, in: Circle())
                     .overlay(Circle().strokeBorder(Theme.line))
                     .contentShape(Circle())
-                } else if dark {
+                } else if capsule {
                     HStack(spacing: 5) {
                         if working {
-                            ProgressView().controlSize(.small).tint(.white)
+                            ProgressView().controlSize(.small).tint(dark ? .white : nil)
                         } else {
-                            if cooling { Image(systemName: "checkmark") } else { XIcon("IconRefresh", size: 18) }
+                            XIcon("IconRefresh", size: 18)
                         }
-                        if cooling {
-                            Text("New")
+                        if store.refreshIsFree {
+                            Text("Free")
                         } else {
                             XIcon("Coin", size: 20)
                             Text("\(store.costs.refresh)").monospacedDigit()
                         }
                     }
                     .font(.system(size: 15, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(dark ? Color.white : Color.primary)
                     .padding(.horizontal, 13)
                     .frame(minHeight: 44)
-                    .background(.black.opacity(0.35), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.18)))
+                    .background(dark ? AnyShapeStyle(.black.opacity(0.35)) : AnyShapeStyle(Theme.surface), in: Capsule())
+                    .overlay(Capsule().strokeBorder(dark ? Color.white.opacity(0.18) : Theme.line))
                     .contentShape(Capsule())
-                    .opacity(cooling ? 0.6 : 1)
                 } else {
-                    // "Updated 1h ago": a green dot right after an update, a refresh arrow when a paid refresh is possible.
+                    // "Updated 1h ago", with a refresh arrow when a paid refresh is possible.
                     HStack(spacing: 8) {
                         if working {
                             ProgressView().controlSize(.small)
-                        } else if cooling {
-                            Circle().fill(Color.green).frame(width: 8, height: 8)
                         }
                         Text(Self.updatedText(refreshedAt, now: context.date))
                             .foregroundStyle(.secondary)
@@ -426,13 +435,14 @@ struct PaidRefreshButton: View {
             .buttonStyle(.plain)
             .disabled(working || cooling)
             .accessibilityLabel(cooling
-                ? "Ranking just updated"
-                : "\(Self.updatedText(refreshedAt, now: context.date)). Refresh now for \(store.costs.refresh) coins")
+                ? Self.updatedText(refreshedAt, now: context.date)
+                : "\(Self.updatedText(refreshedAt, now: context.date)). Refresh now \(priceText)")
+            }
         }
         .confirmationDialog("Refresh this ranking now?", isPresented: $confirm, titleVisibility: .visible) {
-            Button("Refresh for \(store.costs.refresh) coins") { Task { await run() } }
+            Button(store.refreshIsFree ? "Refresh for free" : "Refresh for \(store.costs.refresh) coins") { Task { await run() } }
         } message: {
-            Text("Rankings update on their own every few minutes. A refresh pulls the newest videos from X right away. You have \(store.balance) coins.")
+            Text("Rankings update on their own every few minutes. A refresh pulls the newest videos from X right away. \(store.refreshIsFree ? "Free refreshes left today: \(store.freeRefreshesLeft)." : "You have \(store.balance) coins.")")
         }
         .alert(message ?? "", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("OK", role: .cancel) {}
@@ -445,9 +455,13 @@ struct PaidRefreshButton: View {
         return ago == "now" ? "Updated just now" : "Updated \(ago) ago"
     }
 
+    private var priceText: String {
+        store.refreshIsFree ? "free" : "for \(store.costs.refresh) coins"
+    }
+
     private func tap() {
-        if store.balance < store.costs.refresh {
-            store.open("Refreshing a ranking costs \(store.costs.refresh) coins.")
+        if !store.refreshIsFree && store.balance < store.costs.refresh {
+            store.open("Refreshing a ranking costs \(store.costs.refresh) coins.", need: store.costs.refresh)
         } else {
             confirm = true
         }
@@ -459,10 +473,11 @@ struct PaidRefreshButton: View {
         do {
             let r = try await store.api.refresh(range: range, filter: Settings.contentFilter())
             store.set(balance: r.balance)
+            if let left = r.freeRefreshesLeft { store.set(freeRefreshesLeft: left) }
             await onDone()
         } catch APIError.notEnoughCoins(let balance, let cost) {
             store.set(balance: balance)
-            store.open("Refreshing a ranking costs \(cost) coins.")
+            store.open("Refreshing a ranking costs \(cost) coins.", need: cost)
         } catch APIError.cooldown {
             await onDone() // someone else just refreshed it; nothing was charged
         } catch {

@@ -3,7 +3,13 @@ import { ChevronLeft, Loader2, X } from "lucide-react";
 import { CoinIcon, RefreshIcon } from "./icons";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ApiError, claimCoins, refreshRanking, startCheckout } from "@/lib/twitpic/api";
+import {
+  ApiError,
+  claimCoins,
+  refreshRanking,
+  startCheckout,
+  type Wallet,
+} from "@/lib/twitpic/api";
 import {
   closeCoins,
   daysLeft,
@@ -11,8 +17,10 @@ import {
   packOffers,
   price,
   setBalance,
+  recommendedOffer,
   useCoinsDialog,
   useWallet,
+  WALLET_KEY,
 } from "@/lib/twitpic/coins";
 import { timeAgo } from "@/lib/twitpic/format";
 import type { Range } from "@/lib/twitpic/types";
@@ -69,7 +77,7 @@ type Mode = "usage" | "buy" | "out";
 
 /** The coin sheet: usage (default), packs (buy), or "out of coins" when an action was blocked. */
 export function CoinsDialog() {
-  const { open, reason } = useCoinsDialog();
+  const { open, reason, need } = useCoinsDialog();
   const w = useWallet();
   const [mode, setMode] = useState<Mode>("usage");
   const [pick, setPick] = useState<string | null>(null);
@@ -92,7 +100,7 @@ export function CoinsDialog() {
   const usage = wallet?.usage ?? { searches: 0, refreshes: 0, spent: 0, perDay: 0, lastTopUp: 0 };
   const costs = wallet?.costs ?? { search: 1, refresh: 2 };
   const offers = packOffers(wallet?.packs ?? []);
-  const popular = offers.find((o) => o.tag === "Most popular") ?? offers[0];
+  const popular = recommendedOffer(offers, mode === "out" ? need - balance : 0);
   const chosen = offers.find((o) => o.id === pick) ?? popular;
   const days = daysLeft(balance, usage.perDay);
   const payments = wallet?.payments !== false;
@@ -407,13 +415,19 @@ export function PaidRefresh({
   refreshedAt: string | null | undefined;
   onDone: () => void;
   dark?: boolean;
-  /** Just the refresh arrow (a green dot right after an update), for the header. */
+  /** Just the refresh arrow (faded while a refresh isn't possible yet), for the header. */
   iconOnly?: boolean;
 }) {
   const qc = useQueryClient();
   const w = useWallet();
   const [busy, setBusy] = useState(false);
   const cost = w.data?.costs.refresh ?? 2;
+  // The first refreshes of each day are free.
+  const freeLeft = cost > 0 ? (w.data?.freeRefreshesLeft ?? 0) : 0;
+  const priceText =
+    freeLeft > 0
+      ? `free (${freeLeft} free ${freeLeft === 1 ? "refresh" : "refreshes"} left today)`
+      : `for ${cost} coins`;
   const cooldownMs = (w.data?.refreshCooldownMin ?? 5) * 60_000;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -423,20 +437,29 @@ export function PaidRefresh({
   const fresh = !!refreshedAt && now - Date.parse(refreshedAt) < cooldownMs;
 
   const run = async () => {
-    if ((w.data?.balance ?? 0) < cost) {
-      openCoins(`Refreshing pulls the newest videos from X for everyone. It costs ${cost} coins.`);
+    if (freeLeft === 0 && (w.data?.balance ?? 0) < cost) {
+      openCoins(
+        `Refreshing pulls the newest videos from X for everyone. It costs ${cost} coins.`,
+        cost,
+      );
       return;
     }
     setBusy(true);
     try {
       const r = await refreshRanking(range);
       setBalance(qc, r.balance);
+      if (typeof r.freeRefreshesLeft === "number") {
+        const left = r.freeRefreshesLeft;
+        qc.setQueryData<Wallet>(WALLET_KEY, (old) =>
+          old ? { ...old, freeRefreshesLeft: left } : old,
+        );
+      }
       toast.success("Ranking updated");
       onDone();
     } catch (e) {
       if (e instanceof ApiError) {
         setBalance(qc, e.balance);
-        if (e.code === "coins") openCoins(`You need ${cost} coins to refresh.`);
+        if (e.code === "coins") openCoins(`You need ${cost} coins to refresh.`, cost);
         else toast(e.message);
         if (e.code === "cooldown") onDone();
       } else toast.error("Couldn't refresh");
@@ -446,6 +469,8 @@ export function PaidRefresh({
   };
 
   if (dark) {
+    // Right after an update there is nothing to pay for: the button steps aside until it can refresh.
+    if (fresh && !busy) return null;
     return (
       <button
         type="button"
@@ -456,8 +481,8 @@ export function PaidRefresh({
         <RefreshIcon className={`size-[18px] ${busy ? "animate-spin" : ""}`} />
         {busy ? (
           "Refreshing…"
-        ) : fresh ? (
-          "New"
+        ) : freeLeft > 0 ? (
+          "Free"
         ) : (
           <span className="flex items-center gap-0.5 tabular-nums">
             <CoinIcon className="size-[18px]" />
@@ -468,7 +493,7 @@ export function PaidRefresh({
     );
   }
 
-  // "Updated 1h ago ↻": a green dot right after an update; tapping refreshes for coins (after a confirm).
+  // "Updated 1h ago ↻": tapping refreshes for coins (after a confirm).
   const ago = refreshedAt ? timeAgo(refreshedAt, now) : "";
   const updated = !refreshedAt
     ? "Refresh"
@@ -478,7 +503,7 @@ export function PaidRefresh({
   const confirmRun = () => {
     if (
       window.confirm(
-        `${updated}. Refresh this ranking now for ${cost} coins? It pulls the newest videos from X for everyone.`,
+        `${updated}. Refresh this ranking now ${priceText}? It pulls the newest videos from X for everyone.`,
       )
     )
       void run();
@@ -490,7 +515,7 @@ export function PaidRefresh({
         onClick={confirmRun}
         disabled={busy || fresh}
         title={updated}
-        aria-label={fresh ? "Ranking just updated" : `${updated}. Refresh now for ${cost} coins`}
+        aria-label={fresh ? updated : `${updated}. Refresh now ${priceText}`}
         className="relative grid size-11 shrink-0 place-items-center rounded-full border border-line bg-surface transition-colors hover:bg-secondary disabled:cursor-default"
       >
         {busy ? (
@@ -498,12 +523,6 @@ export function PaidRefresh({
         ) : (
           <RefreshIcon
             className={`size-5 ${fresh ? "text-muted-foreground" : "text-foreground"}`}
-          />
-        )}
-        {fresh && !busy && (
-          <span
-            className="absolute right-2 top-2 size-2 rounded-full bg-emerald-500 ring-2 ring-background"
-            aria-hidden
           />
         )}
       </button>
@@ -515,20 +534,16 @@ export function PaidRefresh({
       onClick={() => {
         if (
           window.confirm(
-            `Refresh this ranking now for ${cost} coins? It pulls the newest videos from X for everyone.`,
+            `Refresh this ranking now ${priceText}? It pulls the newest videos from X for everyone.`,
           )
         )
           void run();
       }}
       disabled={busy || fresh}
-      aria-label={fresh ? "Ranking just updated" : `${updated}. Refresh now for ${cost} coins`}
+      aria-label={fresh ? updated : `${updated}. Refresh now ${priceText}`}
       className="flex min-h-11 shrink-0 items-center gap-2 rounded-full bg-secondary px-4 text-[14px] font-semibold transition-colors hover:bg-secondary/70 disabled:cursor-default disabled:hover:bg-secondary"
     >
-      {busy ? (
-        <Loader2 className="size-4 animate-spin" aria-hidden />
-      ) : fresh ? (
-        <span className="size-2 rounded-full bg-emerald-500" aria-hidden />
-      ) : null}
+      {busy && <Loader2 className="size-4 animate-spin" aria-hidden />}
       <span className="text-muted-foreground">{busy ? "Refreshing…" : updated}</span>
       {!fresh && !busy && <RefreshIcon className="size-4" />}
     </button>

@@ -213,7 +213,7 @@ describe("grid preview picker", () => {
   });
 });
 
-import { daysLeft, packOffers } from "@/lib/twitpic/coins";
+import { daysLeft, packOffers, recommendedOffer } from "@/lib/twitpic/coins";
 
 describe("coin packs", () => {
   it("labels popular and best value, with savings per coin", () => {
@@ -250,5 +250,25 @@ describe("people filter settings", () => {
     expect(parseSettings(null).people).toBe("all");
     expect(parseSettings('{"people":"male"}').people).toBe("male");
     expect(parseSettings('{"people":"robots"}').people).toBe("all");
+  });
+});
+
+describe("recommendedOffer", () => {
+  const offers = packOffers([
+    { id: "s", coins: 100, cents: 199 },
+    { id: "m", coins: 300, cents: 499 },
+    { id: "l", coins: 1200, cents: 1499 },
+    { id: "xl", coins: 3000, cents: 2999 },
+  ]);
+  it("keeps the most popular pack when it covers what's needed", () => {
+    expect(recommendedOffer(offers, 0)?.id).toBe("m");
+    expect(recommendedOffer(offers, 2)?.id).toBe("m");
+  });
+  it("picks the smallest pack that covers a bigger cost", () => {
+    expect(recommendedOffer(offers, 1000)?.id).toBe("l");
+    expect(recommendedOffer(offers, 1500)?.id).toBe("xl");
+  });
+  it("falls back to the largest pack", () => {
+    expect(recommendedOffer(offers, 99999)?.id).toBe("xl");
   });
 });

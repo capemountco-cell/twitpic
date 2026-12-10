@@ -108,6 +108,7 @@ export function PeopleSettings() {
     if (balance < cost) {
       openCoins(
         `The Women / Men filter is a one-time unlock for ${cost.toLocaleString()} coins. You have ${balance.toLocaleString()}.`,
+        cost,
       );
       return;
     }
@@ -128,7 +129,8 @@ export function PeopleSettings() {
         description: want === "female" ? "Showing videos of women." : "Showing videos of men.",
       });
     } catch (e) {
-      if (e instanceof ApiError && e.code === "coins") openCoins("Not enough coins to unlock.");
+      if (e instanceof ApiError && e.code === "coins")
+        openCoins("Not enough coins to unlock.", cost);
       else toast.error(e instanceof Error ? e.message : "Couldn't unlock");
     } finally {
       setBusy(false);

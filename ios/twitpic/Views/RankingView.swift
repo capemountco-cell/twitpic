@@ -85,7 +85,6 @@ struct RankingView: View {
                 ToolbarItem(placement: .topBarLeading) { BrandMark(height: 22) }
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 8) {
-                        CoinBadge()
                         Button { showSettings = true } label: {
                             XIcon("IconSliders", size: 20)
                                 .foregroundStyle(.primary)
@@ -95,7 +94,7 @@ struct RankingView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Settings")
-                        PaidRefreshButton(range: model.range, refreshedAt: model.refreshedAt, iconOnly: true) {
+                        PaidRefreshButton(range: model.range, refreshedAt: model.refreshedAt, pill: true) {
                             await model.load(filter: filter, force: true)
                         }
                     }
@@ -137,7 +136,7 @@ struct RankingView: View {
                     Picker("Sort by", selection: $model.sort) {
                         ForEach(SortOrder.menuCases) { Text($0.label).tag($0) }
                     }
-                    Toggle(isOn: $tallOnly) { Label("Tall videos only", systemImage: "rectangle.portrait") }
+                    Toggle(isOn: $tallOnly) { Label("Portrait Only", systemImage: "rectangle.portrait") }
                 } label: {
                     HStack(spacing: 6) {
                         if tallOnly {
@@ -163,7 +162,7 @@ struct RankingView: View {
         .padding(.top, 8)
     }
 
-    /// The ranking as shown: with "Tall videos only" on, just the portrait videos.
+    /// The ranking as shown: with "Portrait Only" on, just the portrait videos.
     private var shown: [Video] {
         tallOnly ? model.videos.filter { $0.video.aspectRatio < 0.9 } : model.videos
     }
@@ -191,7 +190,7 @@ struct RankingView: View {
             if list.isEmpty {
                 StatusView(
                     title: "No tall videos here yet",
-                    message: "None of the videos loaded so far are vertical. Try another time range, or turn off Tall videos only.",
+                    message: "None of the videos loaded so far are vertical. Try another time range, or turn off Portrait Only.",
                     systemImage: "rectangle.portrait",
                     actionTitle: "Show all videos"
                 ) { tallOnly = false }

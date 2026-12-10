@@ -11,6 +11,8 @@ final class CoinStore {
     private(set) var balance = 0
     /// Searches left today in the pool everyone shares before searches cost coins (nil until loaded).
     private(set) var freeSearchesLeft: Int?
+    /// Free ranking refreshes left today (0 once they're used, or on an older server).
+    private(set) var freeRefreshesLeft = 0
     private(set) var packs: [CoinPack] = [
         CoinPack(id: "small", coins: 50, cents: 99), CoinPack(id: "large", coins: 300, cents: 499),
         CoinPack(id: "xl", coins: 800, cents: 1199), CoinPack(id: "max", coins: 2000, cents: 2499),
@@ -30,6 +32,8 @@ final class CoinStore {
     var showSheet = false
     /// Why the coin sheet opened ("A refresh costs 2 coins."), shown at its top.
     private(set) var sheetReason: String?
+    /// The coins the blocked action costs, so the sheet recommends a pack that covers it.
+    private(set) var sheetNeed = 0
     /// A result to show in an alert ("Added 50 coins.").
     var message: String?
 
@@ -38,8 +42,9 @@ final class CoinStore {
 
     static let pendingKey = "twitpic.pendingCoinSession"
 
-    func open(_ reason: String? = nil) {
+    func open(_ reason: String? = nil, need: Int = 0) {
         sheetReason = reason
+        sheetNeed = need
         showSheet = true
     }
 
@@ -48,6 +53,7 @@ final class CoinStore {
         if let w = try? await api.wallet() {
             balance = w.balance
             freeSearchesLeft = w.freeSearchesLeft
+            freeRefreshesLeft = w.freeRefreshesLeft ?? 0
             packs = w.packs
             costs = w.costs
             cooldownMin = w.refreshCooldownMin
@@ -60,6 +66,10 @@ final class CoinStore {
     }
 
     func set(balance: Int) { self.balance = balance }
+    func set(freeRefreshesLeft: Int) { self.freeRefreshesLeft = freeRefreshesLeft }
+
+    /// The next refresh is one of today's free ones.
+    var refreshIsFree: Bool { costs.refresh > 0 && freeRefreshesLeft > 0 }
 
     /// The Women / Men filter's one-time price.
     var peopleCost: Int { costs.people ?? 1000 }
@@ -70,7 +80,7 @@ final class CoinStore {
         if hasPeopleFilter { return true }
         guard !unlocking else { return false }
         if balance < peopleCost {
-            open("Showing only women or only men is a one-time unlock for \(peopleCost) coins.")
+            open("Showing only women or only men is a one-time unlock for \(peopleCost) coins.", need: peopleCost)
             return false
         }
         unlocking = true
@@ -82,7 +92,7 @@ final class CoinStore {
             return unlocks.contains("people")
         } catch let APIError.notEnoughCoins(b, cost) {
             balance = b
-            open("Showing only women or only men is a one-time unlock for \(cost) coins.")
+            open("Showing only women or only men is a one-time unlock for \(cost) coins.", need: cost)
         } catch {
             message = error.localizedDescription
         }

@@ -14,6 +14,7 @@ struct LibraryView: View {
     @Environment(\.previewsPaused) private var tabHidden
     @Environment(\.bottomBarHeight) private var barHeight
     @State private var confirmClear = false
+    @State private var showSettings = false
     @Query(sort: \SavedVideo.savedAt, order: .reverse) private var saved: [SavedVideo]
     @Query(sort: \WatchedVideo.watchedAt, order: .reverse) private var history: [WatchedVideo]
     @Environment(\.modelContext) private var context
@@ -45,7 +46,27 @@ struct LibraryView: View {
                 }
                 .contentMargins(.bottom, barHeight)
             }
-            .toolbar(.hidden, for: .navigationBar)
+            // The same header as Top and For you: the logo, then coins and settings.
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { BrandMark(height: 22) }
+                ToolbarItem(placement: .topBarTrailing) {
+                    HStack(spacing: 8) {
+                        CoinBadge()
+                        Button { showSettings = true } label: {
+                            XIcon("IconSliders", size: 20)
+                                .foregroundStyle(.primary)
+                                .frame(width: 44, height: 44)
+                                .background(Theme.surface, in: Circle())
+                                .overlay(Circle().strokeBorder(Theme.line))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Settings")
+                    }
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .roomyHeader()
+            .sheet(isPresented: $showSettings) { SettingsView() }
             .confirmationDialog("Clear watch history?", isPresented: $confirmClear, titleVisibility: .visible) {
                 Button("Clear History", role: .destructive) { Library.clearHistory(in: context) }
             }
@@ -56,23 +77,10 @@ struct LibraryView: View {
 }
 
 extension LibraryView {
-    /// The "Library" title (Clear on its right for Watched), then Liked / Watched as one switcher
-    /// with counts.
+    /// Liked / Watched as one switcher with counts (Clear beside it for Watched). The page has no
+    /// title of its own: the header above it carries the logo, as on the other tabs.
     fileprivate var header: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Library")
-                    .font(.system(size: 30, weight: .semibold, design: .rounded))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-                if section == .history && !history.isEmpty {
-                    Button("Clear", role: .destructive) { confirmClear = true }
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Theme.like)
-                        .padding(.horizontal, 8)
-                        .frame(minHeight: 44)
-                }
-            }
+        HStack(spacing: 8) {
             HStack(spacing: 0) {
                 tab(.saved, "Liked", saved.count, icon: "TabHeart")
                 tab(.history, "Watched", history.count, icon: "IconEye")
@@ -81,9 +89,16 @@ extension LibraryView {
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Library")
+            if section == .history && !history.isEmpty {
+                Button("Clear", role: .destructive) { confirmClear = true }
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.like)
+                    .padding(.horizontal, 8)
+                    .frame(minHeight: 44)
+            }
         }
         .padding(.horizontal, 16)
-        .padding(.top, 8)
+        .padding(.top, 12)
         .padding(.bottom, 4)
     }
 
@@ -277,7 +292,7 @@ struct SettingsView: View {
                 if !coins.hasPeopleFilter {
                     Button {
                         if coins.balance < coins.peopleCost {
-                            coins.open("Showing only women or only men is a one-time unlock for \(coins.peopleCost.formatted()) coins.")
+                            coins.open("Showing only women or only men is a one-time unlock for \(coins.peopleCost.formatted()) coins.", need: coins.peopleCost)
                         } else {
                             pendingPeople = .female
                         }
@@ -326,7 +341,7 @@ struct SettingsView: View {
         if p == .all || coins.hasPeopleFilter {
             peopleLevel = p.rawValue
         } else if coins.balance < coins.peopleCost {
-            coins.open("Showing only women or only men is a one-time unlock for \(coins.peopleCost.formatted()) coins.")
+            coins.open("Showing only women or only men is a one-time unlock for \(coins.peopleCost.formatted()) coins.", need: coins.peopleCost)
         } else {
             pendingPeople = p
         }

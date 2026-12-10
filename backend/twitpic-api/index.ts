@@ -1504,6 +1504,19 @@ async function takeFreeSearch(): Promise<boolean> {
   return n <= (await getLimits()).freeSearchesPerDay;
 }
 
+/** The usage counter of a device's free refreshes (twitpic_usage, one row per day). */
+const freeRefreshKey = (device: string) => `free-refresh:${device}`;
+
+/** Free refreshes this device has left today. */
+async function freeRefreshesLeft(device: string): Promise<number> {
+  const day = new Date().toISOString().slice(0, 10);
+  const r = await db(
+    `twitpic_usage?caller=eq.${encodeURIComponent(freeRefreshKey(device))}&day=eq.${day}&select=calls`,
+  );
+  const used = r.ok ? Number(((await r.json()) as { calls: number }[])[0]?.calls ?? 0) : 0;
+  return Math.max(0, (await getLimits()).freeRefreshesPerDay - used);
+}
+
 async function wallet(req: Request): Promise<Response> {
   const device = deviceOf(req);
   if (!device) return noDevice();
@@ -1512,6 +1525,7 @@ async function wallet(req: Request): Promise<Response> {
   return json({
     balance: await balanceOf(device),
     freeSearchesLeft: await freeSearchesLeft(),
+    freeRefreshesLeft: await freeRefreshesLeft(device),
     costs: { search: lim.searchCost, refresh: lim.refreshCost, people: lim.peopleFilterCost },
     unlocks: await unlocksOf(device),
     packs: lim.packs,
@@ -1995,9 +2009,11 @@ async function paidRefresh(req: Request): Promise<Response> {
   }
   if (lim.paused || (await creditsToday()) >= lim.dailyCreditCap) return budgetSpent();
 
-  const charge = (reason: string) => (cost > 0 ? spend(device, cost, reason) : balanceOf(device));
-  const giveBack = (reason: string) =>
-    cost > 0 ? refund(device, cost, reason) : balanceOf(device);
+  // The first few refreshes of each day are free (counted only once one works).
+  const freeLeft = cost > 0 ? await freeRefreshesLeft(device) : 0;
+  const paid = cost > 0 && freeLeft === 0;
+  const charge = (reason: string) => (paid ? spend(device, cost, reason) : balanceOf(device));
+  const giveBack = (reason: string) => (paid ? refund(device, cost, reason) : balanceOf(device));
   const balance = await charge(`refresh: ${range}`);
   if (balance === null) return notEnough(await balanceOf(device), cost);
   if (!(await claim(key, cooldown))) {
@@ -2017,7 +2033,17 @@ async function paidRefresh(req: Request): Promise<Response> {
     );
   }
   forgetStates();
-  return json({ refreshedAt: lastRefresh(await getFetch(key)), balance });
+  let left = freeLeft;
+  if (!paid && cost > 0) {
+    const used = await rpcNumber("twitpic_bump_usage", { p_caller: freeRefreshKey(device) });
+    left = Math.max(0, lim.freeRefreshesPerDay - used);
+  }
+  return json({
+    refreshedAt: lastRefresh(await getFetch(key)),
+    balance,
+    free: !paid,
+    freeRefreshesLeft: left,
+  });
 }
 
 // ---------- Stripe ----------
@@ -2460,7 +2486,12 @@ async function recentShown(
 }
 
 /** Accounts this device likes most (by taste weight), for loading their stored videos. */
-const FAVOURITE_AUTHORS = 60;
+const FAVOURITE_AUTHORS = 25;
+/** How long one device's favourite-account videos are kept in memory, fresh then stale. */
+const AUTHORS_FRESH_MS = 5 * 60_000;
+const AUTHORS_STALE_MS = 60 * 60_000;
+/** How long For you waits for them once everything else is ready; later, they come next time. */
+const AUTHORS_WAIT_MS = 250;
 
 function favouriteAuthors(taste: Map<string, number>): string[] {
   return [...taste.entries()]
@@ -2474,9 +2505,14 @@ function favouriteAuthors(taste: Map<string, number>): string[] {
 async function forYou(req: Request, p: URLSearchParams, retried = false): Promise<Response> {
   const device = deviceOf(req);
   if (!device) return noDevice();
+  // How long each part of the answer took, logged at the end, so a slow For you can be traced.
+  const t0 = Date.now();
+  const took: Record<string, number> = {};
+  const timed = <T>(name: string, job: Promise<T>): Promise<T> =>
+    job.finally(() => (took[name] = Date.now() - t0));
   const limit = Math.min(Math.max(Number(p.get("limit")) || 30, 1), 60);
   const plan = contentPlan(parseSafety(p.get("safe")), parseAdult(p.get("adult")));
-  const people = await peopleFilterFor(req, p);
+  const people = await timed("people", peopleFilterFor(req, p));
   void classifyPendingPeople();
   const exclude = new Set(
     (p.get("exclude") ?? "")
@@ -2489,7 +2525,7 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
   const cfg = { ...RANGES.live, ...lim.ranges.live };
   const pulls = plan.pull === "safe" ? [false] : plan.pull === "only" ? [true] : [false, true];
   if (plan.pull !== "safe") background(checkPendingAdult().catch(() => {}));
-  const states = await pullStates("live", pulls, cfg.refreshMin);
+  const states = await timed("states", pullStates("live", pulls, cfg.refreshMin));
   // Videos of any age: the viewer decides when they're done, not a date.
   const filter = [plan.where, people === "all" ? "" : `people=eq.${people}`]
     .filter(Boolean)
@@ -2505,29 +2541,45 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
       : cached(`pool|${query}`, POOL_FRESH_MS, POOL_STALE_MS, () => loadRows(query));
   // This device's favourite accounts are read as soon as its taste is known, alongside the rest.
   const tasteP = tasteOf(device);
-  const byAuthorsP = tasteP.then((t) => {
-    const authors = favouriteAuthors(t);
-    return authors.length
-      ? loadRows(
-          `select=*&${filter}&author_handle=ilike(any).{${authors.join(",")}}` +
-            "&order=tweeted_at.desc&limit=1000",
-        ).catch(() => [] as Video[])
-      : ([] as Video[]);
-  });
-  const [general, adultRows, newest, longTaste, seen, acted, byAuthors] = await Promise.all([
-    shared(`select=*&${filter}&order=like_count.desc&limit=1000`),
+  // The match is by name without regard to case, which the database can only do row by row, so
+  // it is kept short (the closest accounts, their latest videos), kept in memory per device, and
+  // never allowed to hold up the page: if it's late, the page goes without it this time.
+  const byAuthorsP = tasteP
+    .then((t) => {
+      const authors = favouriteAuthors(t);
+      if (!authors.length) return [] as Video[];
+      const query =
+        `select=*&${filter}&author_handle=ilike(any).{${authors.join(",")}}` +
+        "&order=tweeted_at.desc&limit=400";
+      return cached(`authors|${device}|${query}`, AUTHORS_FRESH_MS, AUTHORS_STALE_MS, () =>
+        loadRows(query),
+      );
+    })
+    .catch(() => [] as Video[]);
+  background(byAuthorsP);
+  const [general, adultRows, newest, longTaste, seen, acted] = await Promise.all([
+    timed("general", shared(`select=*&${filter}&order=like_count.desc&limit=1000`)),
     // With 18+ on "show" (on "only" every row is 18+ already).
     parseAdult(p.get("adult")) !== "show"
       ? Promise.resolve([] as Video[])
-      : shared(`select=*&${filter}&adult=eq.true&order=like_count.desc&limit=1000`),
-    shared(`select=*&${filter}&order=tweeted_at.desc&limit=1000`).catch(() => [] as Video[]),
-    tasteP,
-    seenBy(device),
-    actedOn(device),
-    // The most liked alone leave out what this device is most likely to want: videos from the
-    // accounts it engages with (top-ups bring in many with few likes) and the newest ones.
-    byAuthorsP,
+      : timed("adult", shared(`select=*&${filter}&adult=eq.true&order=like_count.desc&limit=1000`)),
+    timed(
+      "newest",
+      shared(`select=*&${filter}&order=tweeted_at.desc&limit=1000`).catch(() => [] as Video[]),
+    ),
+    timed("taste", tasteP),
+    timed("seen", seenBy(device)),
+    timed("acted", actedOn(device)),
   ]);
+  // The most liked alone leave out what this device is most likely to want: videos from the
+  // accounts it engages with (top-ups bring in many with few likes) and the newest ones.
+  const byAuthors = await timed(
+    "authors",
+    Promise.race([
+      byAuthorsP,
+      new Promise<Video[]>((done) => setTimeout(() => done([]), AUTHORS_WAIT_MS)),
+    ]),
+  );
   let rows = mergeUnique(mergeUnique(mergeUnique(general, adultRows), byAuthors), newest);
   // Seen most of those? Read further into the stored videos (most liked first) until there are
   // enough this device hasn't seen, so the feed keeps going for as long as anything is stored.
@@ -2545,6 +2597,7 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
     if (more.length < FORYOU_DEEP_PAGE) break;
   }
   // The long-run taste plus what the device did in the last few minutes, counted double.
+  took["deep"] = Date.now() - t0;
   const taste = new Map(longTaste);
   for (const [f, d] of await sessionTaste(device, new Map(rows.map((v) => [v.id, v])))) {
     taste.set(f, (taste.get(f) ?? 0) + d * SESSION_BOOST);
@@ -2599,6 +2652,7 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
   };
   // Unseen videos first, always; a video already seen comes back only once nothing unseen is left.
   const videos = rankForYou(unseen, taste, opts);
+  took["ranked"] = Date.now() - t0;
   const rt = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime;
   if (wantsAdult) {
     // Someone who mostly engages with 18+ also gets the ranked 18+ pulls of every window, which
@@ -2649,6 +2703,12 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
       .sort((a, b) => (seen.get(a.id) ?? 0) - (seen.get(b.id) ?? 0));
     videos.push(...notRepeatsOf(again, videos).slice(0, limit - videos.length));
   }
+  console.log(
+    `foryou timing total=${Date.now() - t0}ms retried=${retried} seen=${seen.size} rows=${rows.length} ` +
+      Object.entries(took)
+        .map(([k, v]) => `${k}=${v}`)
+        .join(" "),
+  );
   return json({
     videos,
     personalized: taste.size > 0,

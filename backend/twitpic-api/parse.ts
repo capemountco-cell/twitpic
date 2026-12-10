@@ -242,6 +242,8 @@ export type Limits = {
   searchCost: number;
   /** Coins for a "refresh now" of a ranking (0 = free). */
   refreshCost: number;
+  /** Refreshes each device gets free per UTC day before a refresh costs coins. */
+  freeRefreshesPerDay: number;
   /** After any refresh, nobody can pay for another one of the same window for this long. */
   refreshCooldownMin: number;
   /** A repeated search within this many minutes reuses the stored results (no TwitterAPI.io call). */
@@ -322,6 +324,7 @@ export const DEFAULT_LIMITS: Limits = {
   freeSearchesPerDay: 100,
   searchCost: 1,
   refreshCost: 2,
+  freeRefreshesPerDay: 3,
   refreshCooldownMin: 5,
   searchCacheMin: 20,
   paused: false,
@@ -450,6 +453,7 @@ export function parseLimits(raw: unknown): Limits {
     freeSearchesPerDay: int(r["freeSearchesPerDay"], d.freeSearchesPerDay, 0, 1_000_000),
     searchCost: int(r["searchCost"], d.searchCost, 0, 1000),
     refreshCost: int(r["refreshCost"], d.refreshCost, 0, 1000),
+    freeRefreshesPerDay: int(r["freeRefreshesPerDay"], d.freeRefreshesPerDay, 0, 100),
     refreshCooldownMin: int(r["refreshCooldownMin"], d.refreshCooldownMin, 0, 1440),
     searchCacheMin: int(r["searchCacheMin"], d.searchCacheMin, 0, 1440),
     paused: typeof r["paused"] === "boolean" ? r["paused"] : d.paused,

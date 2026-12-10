@@ -278,6 +278,10 @@ describe("coins and credit guard", () => {
   it("reads admin limits safely", () => {
     expect(parseLimits(null)).toEqual(DEFAULT_LIMITS);
     expect(parseLimits({ bogus: 1 })).toEqual(DEFAULT_LIMITS);
+    // Three free refreshes a day unless the admin changes it; kept within 0–100.
+    expect(DEFAULT_LIMITS.freeRefreshesPerDay).toBe(3);
+    expect(parseLimits({ freeRefreshesPerDay: 0 }).freeRefreshesPerDay).toBe(0);
+    expect(parseLimits({ freeRefreshesPerDay: 999 }).freeRefreshesPerDay).toBe(100);
     const l = parseLimits({
       dailyCreditCap: "500000",
       freeSearchesPerDay: -5,

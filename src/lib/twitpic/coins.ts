@@ -31,18 +31,21 @@ export function useSetBalance() {
 
 // ---- buy dialog ----
 
-type DialogState = { open: boolean; reason: string | null };
-let dialog: DialogState = { open: false, reason: null };
+type DialogState = { open: boolean; reason: string | null; need: number };
+let dialog: DialogState = { open: false, reason: null, need: 0 };
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 
-/** Opens the coin shop, optionally saying why ("You need 2 coins to refresh"). */
-export function openCoins(reason: string | null = null) {
-  dialog = { open: true, reason };
+/**
+ * Opens the coin shop, optionally saying why ("You need 2 coins to refresh") and what the blocked
+ * action costs, so the pack it recommends covers it.
+ */
+export function openCoins(reason: string | null = null, need = 0) {
+  dialog = { open: true, reason, need };
   emit();
 }
 export function closeCoins() {
-  dialog = { open: false, reason: null };
+  dialog = { open: false, reason: null, need: 0 };
   emit();
 }
 export function useCoinsDialog(): DialogState {
@@ -71,6 +74,22 @@ export function packOffers(packs: Pack[]) {
       packs.length > 2 && i === packs.length - 1 ? "Best value" : i === 1 ? "Most popular" : null;
     return { ...p, full, save: save >= 5 ? save : 0, tag };
   });
+}
+
+/**
+ * The pack to recommend: the most popular one, unless it wouldn't cover the coins still needed;
+ * then the smallest that would (or the largest there is).
+ */
+export function recommendedOffer<T extends { coins: number; tag: string | null }>(
+  offers: T[],
+  short: number,
+): T | undefined {
+  const usual = offers.find((o) => o.tag === "Most popular") ?? offers[0];
+  if (!usual || short <= 0 || usual.coins >= short) return usual;
+  return (
+    offers.find((o) => o.coins >= short) ??
+    offers.reduce((a, b) => (b.coins > a.coins ? b : a), usual)
+  );
 }
 
 /** "About 14 days" at the current pace, or null without a pace. */

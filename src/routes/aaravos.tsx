@@ -950,6 +950,13 @@ function LimitsForm({
             help="For the visible “refresh now” button. 0 = free."
           />
           <NumberField
+            label="Free refreshes"
+            value={form.freeRefreshesPerDay ?? 3}
+            onChange={(n) => set("freeRefreshesPerDay", n)}
+            suffix="per day"
+            help="Each device's refreshes before one costs coins. Resets at midnight UTC."
+          />
+          <NumberField
             label="People filter unlock"
             value={form.peopleFilterCost ?? 1000}
             onChange={(n) => set("peopleFilterCost", n)}
