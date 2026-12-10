@@ -1064,9 +1064,10 @@ const MODERATION_MODEL = "omni-moderation-latest";
  * 18+ is judged on the picture, not the caption: a podcast clip *about* sex scores 0.98 on its text
  * alone, while its poster (people talking) scores near 0. A poster scoring at least POSTER_ADULT counts
  * as 18+; one between POSTER_MAYBE and that counts only when the caption is clearly sexual too
- * (X's teasers often crop the poster). Text alone never makes a video 18+.
+ * (X's teasers often crop the poster). Text alone never makes a video 18+. At 0.3, cosplay, music
+ * snippets and red-carpet clips (scoring 0.37 to 0.38) filled the Newest 18+ list, so the bar is 0.5.
  */
-const POSTER_ADULT = 0.3;
+const POSTER_ADULT = 0.5;
 const POSTER_MAYBE = 0.08;
 const TEXT_ADULT = 0.6;
 /** Kept low on purpose: a possible minor hides the video for everyone. */
