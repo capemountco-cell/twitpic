@@ -3,6 +3,7 @@ import { AppShell } from "@/components/twitpic/AppShell";
 import { BackIcon, CoinIcon } from "@/components/twitpic/icons";
 import {
   ContentSettings,
+  TopicSettings,
   PeopleSettings,
   PlaybackSettings,
   RecommendationSettings,
@@ -54,6 +55,7 @@ function SettingsPage() {
           </button>
         </div>
         <ContentSettings />
+        <TopicSettings />
         <PeopleSettings />
         <PlaybackSettings />
         <RecommendationSettings />

@@ -136,6 +136,8 @@ describe("playback settings", () => {
       adult: "hide",
       age: "unasked",
       people: "all",
+      memes: "show",
+      violence: "show",
     });
     expect(parseSettings("{oops")).toEqual(DEFAULT_SETTINGS);
     expect(parseSettings(JSON.stringify({ autoplayPreviews: false, soundOnOpen: "x" }))).toEqual({
@@ -147,6 +149,8 @@ describe("playback settings", () => {
       adult: "hide",
       age: "unasked",
       people: "all",
+      memes: "show",
+      violence: "show",
     });
   });
 });
@@ -238,6 +242,9 @@ describe("coin packs", () => {
 describe("people filter settings", () => {
   it("adds people to the API params and cache key only when filtering", () => {
     expect(contentParams({ sensitive: "hide", adult: "hide", people: "all" })).toEqual({});
+    expect(
+      contentParams({ sensitive: "hide", adult: "hide", memes: "hide", violence: "show" }),
+    ).toEqual({ memes: "hide" });
     expect(contentParams({ sensitive: "show", adult: "show", people: "female" })).toEqual({
       safe: "0",
       adult: "show",

@@ -93,6 +93,9 @@ struct Wallet: Codable, Sendable {
         let refresh: Int
         /// The one-time price of the Women / Men filter (older servers leave it out).
         var people: Int?
+        /// The one-time price of each topic filter (older servers leave them out).
+        var memes: Int?
+        var violence: Int?
     }
     let balance: Int
     var freeSearchesLeft: Int?

@@ -75,6 +75,38 @@ final class CoinStore {
     var peopleCost: Int { costs.people ?? 1000 }
     var hasPeopleFilter: Bool { peopleCost == 0 || unlocks.contains("people") }
 
+    /// A topic filter's one-time price ("memes", "violence").
+    func topicCost(_ topic: String) -> Int {
+        (topic == "memes" ? costs.memes : costs.violence) ?? 300
+    }
+
+    func hasTopic(_ topic: String) -> Bool { topicCost(topic) == 0 || unlocks.contains(topic) }
+
+    /// Buys a topic filter. Opens the coin sheet when the balance is short. True once unlocked.
+    func unlockTopic(_ topic: String, label: String) async -> Bool {
+        if hasTopic(topic) { return true }
+        guard !unlocking else { return false }
+        let cost = topicCost(topic)
+        if balance < cost {
+            open("Filtering \(label.lowercased()) is a one-time unlock for \(cost) coins.", need: cost)
+            return false
+        }
+        unlocking = true
+        defer { unlocking = false }
+        do {
+            let r = try await api.unlock(topic)
+            balance = r.balance
+            unlocks = Set(r.unlocks)
+            return unlocks.contains(topic)
+        } catch let APIError.notEnoughCoins(b, cost) {
+            balance = b
+            open("Filtering \(label.lowercased()) is a one-time unlock for \(cost) coins.", need: cost)
+        } catch {
+            message = error.localizedDescription
+        }
+        return false
+    }
+
     /// Buys the Women / Men filter. Opens the coin sheet when the balance is short. True once unlocked.
     func unlockPeople() async -> Bool {
         if hasPeopleFilter { return true }

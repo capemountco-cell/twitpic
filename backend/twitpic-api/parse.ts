@@ -133,6 +133,8 @@ export const VISUAL_TAGS = [
   "nature",
   "text-on-screen",
   "cartoon",
+  "meme",
+  "violence",
   // not a real video: X's "video not displayed / removed / unavailable" card (hidden from every list)
   "removed-notice",
 ] as const;
@@ -202,6 +204,37 @@ export function parseSafety(v: unknown): Safety {
  */
 export type Adult = "hide" | "show" | "only";
 
+/** Topics a viewer can hide or keep to (each a paid unlock), and the vision tag behind each. */
+export const TOPICS = { memes: "meme", violence: "violence" } as const;
+export type Topic = keyof typeof TOPICS;
+export type TopicLevels = Partial<Record<Topic, Adult>>;
+
+/** Hide / Show / Only for each topic from the request (anything else is "show"). */
+export function parseTopics(p: URLSearchParams): TopicLevels {
+  const out: TopicLevels = {};
+  for (const t of Object.keys(TOPICS) as Topic[]) {
+    const v = p.get(t);
+    if (v === "hide" || v === "only") out[t] = v;
+  }
+  return out;
+}
+
+/**
+ * The database filter for topic levels. "Only" keeps videos tagged with any of those topics;
+ * "Hide" drops tagged ones but keeps videos the vision model hasn't looked at yet.
+ */
+export function topicWhere(levels: TopicLevels): string {
+  const only = (Object.keys(levels) as Topic[]).filter((t) => levels[t] === "only");
+  const hide = (Object.keys(levels) as Topic[]).filter((t) => levels[t] === "hide");
+  const parts: string[] = [];
+  if (only.length) parts.push(`visual_tags=ov.{${only.map((t) => TOPICS[t]).join(",")}}`);
+  if (hide.length) {
+    const terms = hide.map((t) => `or(visual_tags.is.null,visual_tags.not.cs.{${TOPICS[t]}})`);
+    parts.push(`and=(${terms.join(",")})`);
+  }
+  return parts.join("&");
+}
+
 export function parseAdult(v: unknown): Adult {
   return v === "show" || v === "only" ? v : "hide";
 }
@@ -270,6 +303,8 @@ export type Limits = {
   paused: boolean;
   /** One-time coins to unlock the Women / Men filter (0 = free for everyone). */
   peopleFilterCost: number;
+  /** One-time coins to unlock each topic filter (Memes, Violence) (0 = free for everyone). */
+  topicFilterCost: number;
   /** Pages of X results a search pulls (about 20 posts each, each costing credits). */
   searchPages: number;
   packs: Pack[];
@@ -347,6 +382,7 @@ export const DEFAULT_LIMITS: Limits = {
   searchCacheMin: 20,
   paused: false,
   peopleFilterCost: 1000,
+  topicFilterCost: 300,
   searchPages: 10,
   packs: [
     { id: "small", coins: 50, cents: 99 },
@@ -476,6 +512,7 @@ export function parseLimits(raw: unknown): Limits {
     searchCacheMin: int(r["searchCacheMin"], d.searchCacheMin, 0, 1440),
     paused: typeof r["paused"] === "boolean" ? r["paused"] : d.paused,
     peopleFilterCost: int(r["peopleFilterCost"], d.peopleFilterCost, 0, 100_000),
+    topicFilterCost: int(r["topicFilterCost"], d.topicFilterCost, 0, 100_000),
     searchPages: int(r["searchPages"], d.searchPages, 1, 10),
     packs,
     ranges,

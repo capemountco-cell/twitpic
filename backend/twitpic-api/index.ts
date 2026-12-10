@@ -89,6 +89,11 @@ import {
   parseLookAnswer,
   VISUAL_TAGS,
   REMOVED_TAG,
+  TOPICS,
+  parseTopics,
+  topicWhere,
+  type Topic,
+  type TopicLevels,
   parsePeopleFilter,
   type People,
   type PeopleFilter,
@@ -1134,6 +1139,31 @@ const classifyingPeople = new Set<string>();
 let peoplePausedUntil = 0;
 const peopleReady = () => !!adultKey() && Date.now() >= peoplePausedUntil;
 
+/** Videos tagged before this time get one more look, for the tags added since (meme, violence). */
+const RELOOK_KEY = "look:topics";
+const TOPIC_TAGS_SINCE = "2026-12-10T14:30:00Z";
+let relookRunning = false;
+
+/**
+ * The next batch of videos to look at again, older than the stored cursor (newest first). The
+ * cursor moves past the batch at once, so two instances don't look at the same videos twice.
+ */
+async function relookBatch(): Promise<{ tweet_id: string; poster_url: string }[]> {
+  if (relookRunning) return [];
+  const before = (await getFetch(RELOOK_KEY).catch(() => null))?.tweet_ids?.[0] ?? TOPIC_TAGS_SINCE;
+  if (before === "done") return [];
+  const r = await db(
+    "twitpic_videos?select=tweet_id,poster_url,tweeted_at&hidden=is.false&poster_url=not.is.null" +
+      `&visual_tags=not.is.null&tweeted_at=lt.${encodeURIComponent(before)}` +
+      `&order=tweeted_at.desc&limit=${PEOPLE_BATCH}`,
+  );
+  if (!r.ok) return [];
+  const rows = (await r.json()) as { tweet_id: string; poster_url: string; tweeted_at: string }[];
+  await saveFetchIds(RELOOK_KEY, [rows.length ? rows[rows.length - 1]!.tweeted_at : "done"]);
+  relookRunning = rows.length > 0;
+  return rows;
+}
+
 /** Classifies a batch of not-yet-classified videos after the response is sent. */
 async function classifyPendingPeople(): Promise<void> {
   if (!peopleReady() || classifyingPeople.size >= PEOPLE_BATCH) return;
@@ -1143,9 +1173,16 @@ async function classifyPendingPeople(): Promise<void> {
       `&order=tweeted_at.desc&limit=${PEOPLE_BATCH}`,
   );
   if (!r.ok) return;
-  const rows = ((await r.json()) as { tweet_id: string; poster_url: string }[]).filter(
+  let rows = ((await r.json()) as { tweet_id: string; poster_url: string }[]).filter(
     (x) => !classifyingPeople.has(x.tweet_id),
   );
+  // Nothing new to look at: look again at videos tagged before the meme and violence tags existed,
+  // newest first, so the topic filters cover them too.
+  let relook = false;
+  if (!rows.length) {
+    rows = await relookBatch();
+    relook = rows.length > 0;
+  }
   if (!rows.length) return;
   for (const x of rows) classifyingPeople.add(x.tweet_id);
   const job = (async () => {
@@ -1170,7 +1207,10 @@ async function classifyPendingPeople(): Promise<void> {
     await hideDeadPosters();
   })()
     .catch((e) => console.error("people", String(e)))
-    .finally(() => rows.forEach((x) => classifyingPeople.delete(x.tweet_id)));
+    .finally(() => {
+      rows.forEach((x) => classifyingPeople.delete(x.tweet_id));
+      if (relook) relookRunning = false;
+    });
   const rt = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime;
   if (rt) rt.waitUntil(job);
   else void job;
@@ -1245,7 +1285,10 @@ async function lookOf(poster: string): Promise<{ people: People; tags: string[] 
               'women or girls, "male" if men or boys, "mixed" if both clearly appear, "none" if no ' +
               "person is clearly visible. tags: up to 8 that clearly fit, only from this list: " +
               VISUAL_TAGS.join(", ") +
-              '. Use "removed-notice" (alone) when the picture is a notice instead of footage, such ' +
+              '. Use "meme" for a meme or reaction/joke edit (captioned image or clip, ' +
+              'impact text, a known meme template). Use "violence" for fighting, assault, weapons ' +
+              "used on people, shootings, blood or injuries, accidents with people hurt." +
+              ' Use "removed-notice" (alone) when the picture is a notice instead of footage, such ' +
               'as "Video not displayed", "This media has been removed", "unavailable" or a ' +
               "copyright-report message.",
           },
@@ -1291,7 +1334,21 @@ async function peopleFilterFor(req: Request, p: URLSearchParams): Promise<People
   return (await unlocksOf(device)).includes("people") ? want : "all";
 }
 
-const UNLOCKABLE = new Set(["people"]);
+/** The topic filters a request asked for, keeping only those its device has unlocked. */
+async function topicFilterFor(req: Request, p: URLSearchParams): Promise<TopicLevels> {
+  const want = parseTopics(p);
+  const asked = Object.keys(want) as Topic[];
+  if (!asked.length) return {};
+  if ((await getLimits()).topicFilterCost === 0) return want;
+  const device = deviceOf(req);
+  if (!device) return {};
+  const owned = new Set(await unlocksOf(device));
+  const out: TopicLevels = {};
+  for (const t of asked) if (owned.has(t)) out[t] = want[t];
+  return out;
+}
+
+const UNLOCKABLE = new Set(["people", ...Object.keys(TOPICS)]);
 
 /** Buys a one-time feature with coins (only once per device, even if tapped twice at once). */
 async function unlock(req: Request): Promise<Response> {
@@ -1299,7 +1356,8 @@ async function unlock(req: Request): Promise<Response> {
   if (!device) return noDevice();
   const feature = String((await readBody(req))["feature"] ?? "");
   if (!UNLOCKABLE.has(feature)) return json({ error: "Unknown feature" }, 400);
-  const cost = (await getLimits()).peopleFilterCost;
+  const lim = await getLimits();
+  const cost = feature === "people" ? lim.peopleFilterCost : lim.topicFilterCost;
   // Claim the unlock first: a second request at the same moment finds the row and pays nothing.
   const claimed = await db("twitpic_unlocks?on_conflict=device_id,feature", {
     method: "POST",
@@ -1329,8 +1387,8 @@ async function feed(req: Request, p: URLSearchParams): Promise<Response> {
   // No end: past the ranking, pages keep going through every stored video (see below).
   const offset = Math.min(Math.max(Number(p.get("offset")) || 0, 0), 1_000_000);
   const plan = contentPlan(parseSafety(p.get("safe")), parseAdult(p.get("adult")));
-  const people = await peopleFilterFor(req, p);
-  const where = [plan.where, people === "all" ? "" : `people=eq.${people}`]
+  const [people, topics] = await Promise.all([peopleFilterFor(req, p), topicFilterFor(req, p)]);
+  const where = [plan.where, people === "all" ? "" : `people=eq.${people}`, topicWhere(topics)]
     .filter(Boolean)
     .join("&");
   void classifyPendingPeople();
@@ -1363,7 +1421,8 @@ async function feed(req: Request, p: URLSearchParams): Promise<Response> {
         )
       : await build();
   // A filtered page depends on the device's unlock, so shared caches must not keep it.
-  return json(body, 200, people === "all" ? 30 : 0);
+  const personal = people !== "all" || Object.keys(parseTopics(p)).length > 0;
+  return json(body, 200, personal ? 0 : 30);
 }
 
 /** How long a ranking page is served from memory as it is… */
@@ -1596,7 +1655,13 @@ async function wallet(req: Request): Promise<Response> {
     balance: await balanceOf(device),
     freeSearchesLeft: await freeSearchesLeft(),
     freeRefreshesLeft: await freeRefreshesLeft(device),
-    costs: { search: lim.searchCost, refresh: lim.refreshCost, people: lim.peopleFilterCost },
+    costs: {
+      search: lim.searchCost,
+      refresh: lim.refreshCost,
+      people: lim.peopleFilterCost,
+      memes: lim.topicFilterCost,
+      violence: lim.topicFilterCost,
+    },
     unlocks: await unlocksOf(device),
     packs: lim.packs,
     refreshCooldownMin: lim.refreshCooldownMin,
@@ -2582,7 +2647,10 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
     job.finally(() => (took[name] = Date.now() - t0));
   const limit = Math.min(Math.max(Number(p.get("limit")) || 30, 1), 60);
   const plan = contentPlan(parseSafety(p.get("safe")), parseAdult(p.get("adult")));
-  const people = await timed("people", peopleFilterFor(req, p));
+  const [people, topics] = await timed(
+    "people",
+    Promise.all([peopleFilterFor(req, p), topicFilterFor(req, p)]),
+  );
   void classifyPendingPeople();
   // The client's list, in order: sent already (most recent last), not necessarily watched yet.
   const excludeList = (p.get("exclude") ?? "")
@@ -2597,7 +2665,7 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
   if (plan.pull !== "safe") background(checkPendingAdult().catch(() => {}));
   const states = await timed("states", pullStates("live", pulls, cfg.refreshMin));
   // Videos of any age: the viewer decides when they're done, not a date.
-  const filter = [plan.where, people === "all" ? "" : `people=eq.${people}`]
+  const filter = [plan.where, people === "all" ? "" : `people=eq.${people}`, topicWhere(topics)]
     .filter(Boolean)
     .join("&");
   // 18+ videos are loaded on their own as well, so a taste for them isn't cut off by the row limit
