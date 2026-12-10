@@ -358,6 +358,8 @@ struct PaidRefreshButton: View {
     var dark = false
     /// Just the arrow (faded while a refresh isn't possible yet), for the toolbar.
     var iconOnly = false
+    /// The For you style (arrow, coin, price in one capsule) on the page's own colours.
+    var pill = false
     let onDone: () async -> Void
 
     private let store = CoinStore.shared
@@ -368,6 +370,12 @@ struct PaidRefreshButton: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 15)) { context in
             let cooling = refreshedAt.map { context.date.timeIntervalSince($0) < Double(store.cooldownMin * 60) } ?? false
+            let capsule = dark || pill
+            // Right after an update there is nothing to pay for: the capsule steps aside and takes no
+            // room, so the buttons beside it close up to the edge.
+            if capsule && cooling && !working {
+                EmptyView()
+            } else {
             Button(action: tap) {
                 if iconOnly {
                     ZStack(alignment: .topTrailing) {
@@ -382,10 +390,10 @@ struct PaidRefreshButton: View {
                     .background(Theme.surface, in: Circle())
                     .overlay(Circle().strokeBorder(Theme.line))
                     .contentShape(Circle())
-                } else if dark {
+                } else if capsule {
                     HStack(spacing: 5) {
                         if working {
-                            ProgressView().controlSize(.small).tint(.white)
+                            ProgressView().controlSize(.small).tint(dark ? .white : nil)
                         } else {
                             XIcon("IconRefresh", size: 18)
                         }
@@ -397,14 +405,12 @@ struct PaidRefreshButton: View {
                         }
                     }
                     .font(.system(size: 15, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(dark ? Color.white : Color.primary)
                     .padding(.horizontal, 13)
                     .frame(minHeight: 44)
-                    .background(.black.opacity(0.35), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.18)))
+                    .background(dark ? AnyShapeStyle(.black.opacity(0.35)) : AnyShapeStyle(Theme.surface), in: Capsule())
+                    .overlay(Capsule().strokeBorder(dark ? Color.white.opacity(0.18) : Theme.line))
                     .contentShape(Capsule())
-                    // Right after an update there is nothing to pay for: the button steps aside.
-                    .opacity(cooling && !working ? 0 : 1)
                 } else {
                     // "Updated 1h ago", with a refresh arrow when a paid refresh is possible.
                     HStack(spacing: 8) {
@@ -428,10 +434,10 @@ struct PaidRefreshButton: View {
             }
             .buttonStyle(.plain)
             .disabled(working || cooling)
-            .accessibilityHidden(dark && cooling && !working)
             .accessibilityLabel(cooling
                 ? Self.updatedText(refreshedAt, now: context.date)
                 : "\(Self.updatedText(refreshedAt, now: context.date)). Refresh now \(priceText)")
+            }
         }
         .confirmationDialog("Refresh this ranking now?", isPresented: $confirm, titleVisibility: .visible) {
             Button(store.refreshIsFree ? "Refresh for free" : "Refresh for \(store.costs.refresh) coins") { Task { await run() } }

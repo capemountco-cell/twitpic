@@ -85,7 +85,6 @@ struct RankingView: View {
                 ToolbarItem(placement: .topBarLeading) { BrandMark(height: 22) }
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 8) {
-                        CoinBadge()
                         Button { showSettings = true } label: {
                             XIcon("IconSliders", size: 20)
                                 .foregroundStyle(.primary)
@@ -95,7 +94,7 @@ struct RankingView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Settings")
-                        PaidRefreshButton(range: model.range, refreshedAt: model.refreshedAt, iconOnly: true) {
+                        PaidRefreshButton(range: model.range, refreshedAt: model.refreshedAt, pill: true) {
                             await model.load(filter: filter, force: true)
                         }
                     }
