@@ -328,6 +328,10 @@ export function topicWhere(levels: TopicLevels, pairing: Pairing = "all"): strin
   const terms = hide.map((t) => `or(visual_tags.is.null,visual_tags.not.cs.{${TOPICS[t]}})`);
   const pairs = pairingHides(pairing);
   if (pairs.length) terms.push(`or(visual_tags.is.null,visual_tags.not.ov.{${pairs.join(",")}})`);
+  // The vision model seldom tags who is together in an explicit picture, so for Straight and Lesbian
+  // an 18+ video that shows only men counts as two men too.
+  if (pairs.includes(PAIR_TAGS.gay))
+    terms.push("or(adult.is.null,adult.is.false,people.is.null,people.neq.male)");
   if (terms.length) parts.push(`and=(${terms.join(",")})`);
   return parts.join("&");
 }

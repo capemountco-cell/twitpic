@@ -1000,10 +1000,14 @@ describe("couples filter", () => {
     expect(parsePairing("gay")).toBe("gay");
     expect(topicWhere({}, "all")).toBe("");
     expect(topicWhere({}, "straight")).toBe(
-      "and=(or(visual_tags.is.null,visual_tags.not.ov.{pair-mm,pair-ff}))",
+      "and=(or(visual_tags.is.null,visual_tags.not.ov.{pair-mm,pair-ff}),or(adult.is.null,adult.is.false,people.is.null,people.neq.male))",
     );
     expect(topicWhere({ memes: "hide" }, "lesbian")).toBe(
-      "and=(or(visual_tags.is.null,visual_tags.not.cs.{meme}),or(visual_tags.is.null,visual_tags.not.ov.{pair-mf,pair-mm}))",
+      "and=(or(visual_tags.is.null,visual_tags.not.cs.{meme}),or(visual_tags.is.null,visual_tags.not.ov.{pair-mf,pair-mm}),or(adult.is.null,adult.is.false,people.is.null,people.neq.male))",
+    );
+    // Gay viewers keep 18+ videos of men; only mixed and women-only pairings are hidden.
+    expect(topicWhere({}, "gay")).toBe(
+      "and=(or(visual_tags.is.null,visual_tags.not.ov.{pair-mf,pair-ff}))",
     );
   });
 });
