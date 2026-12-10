@@ -1,6 +1,7 @@
-import { Heart, Play } from "lucide-react";
+import { Play } from "lucide-react";
 import { useRef } from "react";
 import { useLike } from "./VideoActions";
+import { HeartIcon, rankBadgeClass } from "./icons";
 import { usePreviewActive } from "@/lib/twitpic/preview";
 import { useSettings } from "@/lib/twitpic/settings";
 import type { Video } from "@/lib/twitpic/types";
@@ -13,9 +14,7 @@ export function XLogo({ className = "" }: { className?: string }) {
   );
 }
 
-const glass = "bg-[rgba(70,70,70,0.55)] text-white backdrop-blur-[2px]";
-
-/** Ranking card: tall 9:16 thumbnail, a small "No.N" pill and a heart to like it. */
+/** Ranking card: tall 9:16 thumbnail, a "#N" rank pill (podium colours for the top three) and a heart. */
 export function VideoTile({
   video,
   rank,
@@ -31,10 +30,7 @@ export function VideoTile({
   const previewing = usePreviewActive(video.id, box, autoplayPreviews);
 
   return (
-    <div
-      ref={box}
-      className="relative aspect-[9/16] w-full overflow-hidden rounded-md bg-secondary"
-    >
+    <div ref={box} className="relative aspect-[9/16] w-full overflow-hidden rounded-2xl bg-surface">
       <button
         type="button"
         onClick={onOpen}
@@ -58,11 +54,13 @@ export function VideoTile({
 
       {previewing && <GridPreview src={video.video.url} />}
 
+      <span className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/60 to-transparent" />
+
       {rank !== undefined && (
         <span
-          className={`pointer-events-none absolute left-1 top-1 flex h-[18px] items-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums sm:left-1.5 sm:top-1.5 ${glass}`}
+          className={`pointer-events-none absolute left-2 top-2 flex h-6 items-center rounded-lg px-2 font-display text-[13px] font-bold tabular-nums ${rankBadgeClass(rank)}`}
         >
-          No.{rank}
+          #{rank}
         </span>
       )}
 
@@ -73,9 +71,9 @@ export function VideoTile({
         onClick={toggle}
         className="absolute bottom-0.5 right-0.5 grid size-11 place-items-center"
       >
-        <Heart
-          className={`size-[22px] drop-shadow-[0_1px_2px_rgba(0,0,0,0.55)] ${liked ? "fill-like text-like" : "text-white"}`}
-          strokeWidth={2.25}
+        <HeartIcon
+          className={`size-6 drop-shadow-[0_1px_2px_rgba(0,0,0,0.55)] ${liked ? "text-like" : "text-white"}`}
+          filled={liked}
         />
       </button>
     </div>
@@ -113,5 +111,5 @@ function GridPreview({ src }: { src: string }) {
 }
 
 export function TileSkeleton() {
-  return <div className="aspect-[9/16] w-full animate-pulse rounded-md bg-secondary" />;
+  return <div className="aspect-[9/16] w-full animate-pulse rounded-2xl bg-surface" />;
 }

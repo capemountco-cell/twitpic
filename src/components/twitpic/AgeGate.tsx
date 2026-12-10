@@ -79,28 +79,14 @@ export function AgeGate() {
 function PlayMascot({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 150 150" className={className} aria-hidden>
-      <g transform="rotate(-8 75 75)">
-        <rect
-          x="18"
-          y="22"
-          width="114"
-          height="106"
-          rx="30"
-          fill="#1d9bf0"
-          stroke="#0f1419"
-          strokeWidth="4"
-        />
-        <rect x="30" y="30" width="44" height="12" rx="6" fill="#fff" opacity="0.35" />
-        <path
-          d="M64 52 L104 75 L64 98 Z"
-          fill="#fff"
-          stroke="#0f1419"
-          strokeWidth="4"
-          strokeLinejoin="round"
-        />
-      </g>
-      <circle cx="128" cy="36" r="14" fill="#ffb800" stroke="#0f1419" strokeWidth="4" />
-      <circle cx="128" cy="36" r="5" fill="none" stroke="#0f1419" strokeWidth="3" />
+      <rect x="20" y="26" width="110" height="110" rx="32" fill="#5B8CFF" />
+      <path
+        d="M60 60c0-5 5.4-8.1 9.7-5.6l35 20.3c4.3 2.5 4.3 8.7 0 11.2l-35 20.3C65.4 108.7 60 105.6 60 100.6z"
+        fill="#fff"
+      />
+      <circle cx="126" cy="30" r="16" fill="#FFC247" />
+      <circle cx="126" cy="30" r="11" fill="none" stroke="#E0A020" strokeWidth="2" />
+      <path d="M123 24.5v11l9-5.5z" fill="#7A4E00" />
     </svg>
   );
 }
@@ -109,7 +95,7 @@ function PlayMascot({ className }: { className?: string }) {
 function Badge18({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 56 56" className={className} role="img" aria-label="18 plus">
-      <path d="M17 2 H39 L54 17 V39 L39 54 H17 L2 39 V17 Z" fill="#1d9bf0" />
+      <path d="M17 2 H39 L54 17 V39 L39 54 H17 L2 39 V17 Z" fill="#5B8CFF" />
       <text
         x="28"
         y="35"

@@ -16,7 +16,7 @@ export function Segmented<T extends string>({
     <div
       role="tablist"
       aria-label={label}
-      className={`no-scrollbar flex min-w-0 overflow-x-auto ${compact ? "gap-0.5" : "gap-1"}`}
+      className="no-scrollbar flex min-w-0 overflow-x-auto rounded-xl bg-surface p-[3px]"
     >
       {options.map((o) => (
         <button
@@ -25,7 +25,7 @@ export function Segmented<T extends string>({
           type="button"
           aria-selected={o.value === value}
           onClick={() => onChange(o.value)}
-          className={`min-h-11 shrink-0 rounded-full ${compact ? "px-3" : "px-4"} text-[15px] font-semibold text-muted-foreground transition-colors hover:bg-secondary aria-selected:bg-foreground aria-selected:text-background`}
+          className={`min-h-[38px] shrink-0 rounded-[9px] ${compact ? "px-3" : "px-4"} text-[14px] font-semibold text-muted-foreground transition-colors hover:text-foreground aria-selected:bg-foreground aria-selected:text-background`}
         >
           {o.label}
         </button>

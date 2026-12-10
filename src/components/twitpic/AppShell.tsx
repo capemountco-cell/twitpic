@@ -1,18 +1,18 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { CircleX, Search } from "lucide-react";
+import { CircleX } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { AgeGate } from "./AgeGate";
 import { CoinButton, CoinsDialog, useCheckoutReturn } from "./Coins";
-import { Logo } from "./icons";
+import { ForYouIcon, HeartIcon, Logo, SearchIcon, TopIcon, type IconProps } from "./icons";
 import { SuggestionList, useSuggestions } from "./Suggestions";
 
 const TABS = [
-  { to: "/", label: "Top", icon: FlameIcon },
-  { to: "/feed", label: "For you", icon: SparklesIcon },
-  { to: "/saved", label: "Like", icon: HeartIcon },
+  { to: "/", label: "Top", icon: TopIcon },
+  { to: "/feed", label: "For You", icon: ForYouIcon },
+  { to: "/saved", label: "Library", icon: HeartIcon },
 ] as const;
 
-const DESKTOP_NAV = [...TABS, { to: "/search", label: "Search", icon: Search }] as const;
+const DESKTOP_NAV = [...TABS, { to: "/search", label: "Search", icon: SearchIcon }] as const;
 
 export function AppShell({
   children,
@@ -24,25 +24,24 @@ export function AppShell({
   bare?: boolean;
   /** Hides the phone's bottom bar (search and tabs), as the full-screen For you feed does. */
   hideBar?: boolean;
-  /** A control for the header's left side on phones (desktop shows it by the coins instead). */
+  /** Controls for the header's right side, after the coins (settings, refresh). */
   headerLeft?: ReactNode;
 }) {
   useCheckoutReturn();
   return (
     <div className="min-h-dvh bg-background font-sans text-foreground">
       {!bare && (
-        <header className="sticky top-0 z-30 border-b bg-background/90 backdrop-blur">
-          <div className="mx-auto grid h-14 max-w-6xl max-md:h-[68px] max-md:pb-3 max-md:pt-1 grid-cols-[1fr_auto_1fr] items-center px-4">
-            {headerLeft && <div className="flex items-center md:hidden">{headerLeft}</div>}
+        <header className="sticky top-0 z-30 border-b border-line/60 bg-background/85 backdrop-blur-xl">
+          <div className="mx-auto flex h-16 max-w-6xl items-center gap-2 px-4 md:grid md:grid-cols-[1fr_auto_1fr]">
             <nav className="hidden items-center gap-1 md:flex">
               {DESKTOP_NAV.map(({ to, label, icon: Icon }) => (
                 <Link
                   key={to}
                   to={to}
                   activeOptions={{ exact: to === "/" }}
-                  className="flex min-h-11 items-center gap-2 rounded-full px-3 text-[15px] font-semibold text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground data-[status=active]:text-foreground"
+                  className="group flex min-h-11 items-center gap-2 rounded-xl px-3 text-[15px] font-semibold text-muted-foreground transition-colors hover:bg-surface hover:text-foreground data-[status=active]:text-foreground"
                 >
-                  <Icon className="size-[18px]" />
+                  <Icon className="size-5 group-data-[status=active]:text-primary" />
                   {label}
                 </Link>
               ))}
@@ -50,19 +49,19 @@ export function AppShell({
             <Link
               to="/"
               aria-label="xvideo home"
-              className="col-start-2 flex min-h-11 items-center justify-center"
+              className="flex min-h-11 items-center md:col-start-2 md:justify-center"
             >
-              <Logo />
+              <Logo className="max-md:h-[22px]" />
             </Link>
-            <div className="col-start-3 flex items-center justify-end gap-1">
-              {headerLeft && <div className="hidden items-center md:flex">{headerLeft}</div>}
+            <div className="ml-auto flex items-center justify-end gap-2 md:col-start-3">
               <CoinButton />
+              {headerLeft && <div className="flex items-center gap-2">{headerLeft}</div>}
             </div>
           </div>
         </header>
       )}
       <main
-        className={bare ? "" : "pb-[calc(117px+max(0px,env(safe-area-inset-bottom)-8px))] md:pb-10"}
+        className={bare ? "" : "pb-[calc(150px+max(0px,env(safe-area-inset-bottom)-8px))] md:pb-10"}
       >
         {children}
       </main>
@@ -109,11 +108,11 @@ function MobileBar({ dark, hidden = false }: { dark: boolean; hidden?: boolean }
       className={`fixed inset-x-0 z-40 space-y-2.5 overflow-y-auto px-4 transition-opacity duration-200 md:hidden ${
         typing
           ? "bg-background pt-[calc(env(safe-area-inset-top)+0.75rem)] animate-in fade-in duration-200"
-          : `bottom-0 border-t pt-3 pb-[max(0px,calc(env(safe-area-inset-bottom)-16px))] ${
-              // Over the feed the bar has no edge: a shadow fades up from the bottom so the video runs behind it.
+          : `bottom-0 pt-8 pb-[max(10px,calc(env(safe-area-inset-bottom)-8px))] ${
+              // No hard edge: a shade fades up from the bottom so the page (or the video) runs behind.
               dark
-                ? "border-transparent bg-gradient-to-t bg-origin-border from-black/85 via-black/55 to-transparent pt-8 text-white"
-                : "bg-background/95 backdrop-blur"
+                ? "bg-gradient-to-t from-black/85 via-black/55 to-transparent text-white"
+                : "bg-gradient-to-t from-background via-background/90 to-transparent"
             }`
       } ${hidden ? "pointer-events-none opacity-0" : ""}`}
     >
@@ -124,8 +123,8 @@ function MobileBar({ dark, hidden = false }: { dark: boolean; hidden?: boolean }
             e.preventDefault();
             search(text);
           }}
-          className={`relative flex h-[50px] min-w-0 flex-1 items-center gap-3 rounded-full border px-[18px] focus-within:ring-2 focus-within:ring-primary ${
-            dark ? "border-white/20 bg-white/15 backdrop-blur-md" : "bg-secondary"
+          className={`relative flex h-12 min-w-0 flex-1 items-center gap-2.5 rounded-2xl border px-4 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/30 ${
+            dark ? "border-white/15 bg-black/35 backdrop-blur-xl" : "border-line bg-surface"
           }`}
         >
           <SuggestionList
@@ -143,7 +142,7 @@ function MobileBar({ dark, hidden = false }: { dark: boolean; hidden?: boolean }
                 : "absolute inset-x-0 bottom-full mb-2"
             }
           />
-          <Search className="size-5 shrink-0" aria-hidden />
+          <SearchIcon className={`size-5 ${dark ? "text-white/80" : "text-muted-foreground"}`} />
           <input
             ref={input}
             value={text}
@@ -154,11 +153,11 @@ function MobileBar({ dark, hidden = false }: { dark: boolean; hidden?: boolean }
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
             autoComplete="off"
-            placeholder="Search videos"
+            placeholder="Search videos, people, tags"
             aria-label="Search videos"
             enterKeyHint="search"
             maxLength={100}
-            className={`h-full min-w-0 flex-1 bg-transparent text-[16px] outline-none ${
+            className={`h-full min-w-0 flex-1 bg-transparent text-[16px] text-foreground outline-none ${
               dark ? "placeholder:text-white/60" : "placeholder:text-muted-foreground"
             }`}
           />
@@ -179,23 +178,15 @@ function MobileBar({ dark, hidden = false }: { dark: boolean; hidden?: boolean }
           )}
         </form>
       </div>
-      <nav aria-label="Tabs" hidden={typing} className="grid grid-cols-3 gap-2 pt-2">
+      <nav
+        aria-label="Tabs"
+        hidden={typing}
+        className={`grid h-[66px] grid-cols-3 items-center rounded-3xl border shadow-[0_12px_40px_rgba(0,0,0,0.5)] backdrop-blur-xl ${
+          dark ? "border-white/12 bg-[rgba(18,18,24,0.72)]" : "border-line bg-[rgba(24,24,31,0.88)]"
+        }`}
+      >
         {TABS.map(({ to, label, icon: Icon }) => (
-          <Link
-            key={to}
-            to={to}
-            activeOptions={{ exact: to === "/" }}
-            aria-label={label}
-            className={`group flex min-h-[44px] items-center justify-center rounded-2xl ${
-              dark
-                ? "text-white/60 data-[status=active]:text-white"
-                : "text-muted-foreground data-[status=active]:text-primary"
-            }`}
-          >
-            <span className="grid h-8 w-[60px] place-items-center">
-              <Icon className="size-[26px] group-data-[status=active]:fill-current" />
-            </span>
-          </Link>
+          <TabLink key={to} to={to} label={label} Icon={Icon} dark={dark} />
         ))}
       </nav>
     </div>
@@ -231,57 +222,36 @@ function useVisibleArea(on: boolean): { top: number; height: number } {
   return area;
 }
 
-type IconProps = { className?: string | undefined };
-
-function Glyph({ className, children }: IconProps & { children: ReactNode }) {
+/** One bottom-bar tab: the icon (filled once selected) over a short label. */
+function TabLink({
+  to,
+  label,
+  Icon,
+  dark,
+}: {
+  to: (typeof TABS)[number]["to"];
+  label: string;
+  Icon: (p: IconProps) => ReactNode;
+  dark: boolean;
+}) {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinejoin="round"
-      strokeLinecap="round"
-      className={className}
-      aria-hidden
+    <Link
+      to={to}
+      activeOptions={{ exact: to === "/" }}
+      className={`group flex min-h-[54px] flex-col items-center justify-center gap-[3px] text-[11px] font-semibold ${
+        dark
+          ? "text-white/70 data-[status=active]:text-white"
+          : "text-muted-foreground data-[status=active]:text-primary"
+      }`}
     >
-      {children}
-    </svg>
-  );
-}
-
-/** "Top": a single flame. Outline; the active tab fills it. */
-function FlameIcon({ className }: IconProps) {
-  return (
-    <Glyph className={className}>
-      <path
-        transform="translate(12 12) scale(1.1) translate(-12 -10.5)"
-        d="M12 3c1 4 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1.5-3.5 2-5 1 1 1.5 2 1.5 3 1-2 1.5-5 1.5-8z"
-      />
-    </Glyph>
-  );
-}
-
-/** "For you": a large and a small four-point star. */
-function SparklesIcon({ className }: IconProps) {
-  return (
-    <Glyph className={className}>
-      <g transform="translate(0 3)">
-        <path d="M10 3l1.8 5.2L17 10l-5.2 1.8L10 17l-1.8-5.2L3 10l5.2-1.8z" />
-        <path d="M18 2l.9 2.1L21 5l-2.1.9L18 8l-.9-2.1L15 5l2.1-.9z" />
-      </g>
-    </Glyph>
-  );
-}
-
-/** "Like": a heart. */
-function HeartIcon({ className }: IconProps) {
-  return (
-    <Glyph className={className}>
-      <path
-        transform="translate(0 -0.7)"
-        d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"
-      />
-    </Glyph>
+      {({ isActive }) => (
+        <>
+          <span className={dark && isActive ? "text-primary" : ""}>
+            <Icon className="size-[26px]" filled={isActive} />
+          </span>
+          {label}
+        </>
+      )}
+    </Link>
   );
 }

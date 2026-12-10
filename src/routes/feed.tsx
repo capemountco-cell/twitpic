@@ -1,10 +1,18 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ExternalLink, Heart, Pause, Play, Share, Volume2, VolumeX } from "lucide-react";
+import { Pause, Play, Volume2, VolumeX } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppShell } from "@/components/twitpic/AppShell";
 import { PaidRefresh } from "@/components/twitpic/Coins";
 import { AuthorRow } from "@/components/twitpic/PlayerDialog";
-import { StatusMessage, pillButton } from "@/components/twitpic/StatusMessage";
+import { StatusMessage, ghostButton, pillButton } from "@/components/twitpic/StatusMessage";
+import {
+  HeartIcon,
+  Logo,
+  OfflineIcon,
+  OpenIcon,
+  RefreshIcon,
+  ShareIcon,
+} from "@/components/twitpic/icons";
 import { shareVideo, useLike } from "@/components/twitpic/VideoActions";
 import { fetchForYou, recordView, reportStart } from "@/lib/twitpic/api";
 import { compact } from "@/lib/twitpic/format";
@@ -145,20 +153,20 @@ function Feed() {
         />
         <div
           inert={!showChrome}
-          className={`absolute inset-x-3 top-[max(0.5rem,env(safe-area-inset-top))] z-20 grid grid-cols-[1fr_auto_1fr] items-center transition-opacity duration-200 ${hidden}`}
+          className={`absolute inset-x-4 top-[max(0.75rem,env(safe-area-inset-top))] z-20 flex items-center gap-2 transition-opacity duration-200 ${hidden}`}
         >
-          <button
-            type="button"
-            aria-label={muted ? "Unmute" : "Mute"}
-            onClick={() => setSound(muted)}
-            className="grid size-11 place-items-center justify-self-start rounded-full border border-white/20 bg-white/15 backdrop-blur-md"
-          >
-            {muted ? <VolumeX className="size-5" /> : <Volume2 className="size-5" />}
-          </button>
-          <Link to="/" className="text-[20px] font-extrabold drop-shadow">
-            x<span className="text-primary">video</span>
+          <Link to="/" aria-label="xvideo home" className="flex min-h-11 items-center drop-shadow">
+            <Logo className="h-5" />
           </Link>
-          <div className="justify-self-end">
+          <div className="ml-auto flex items-center gap-2">
+            <button
+              type="button"
+              aria-label={muted ? "Unmute" : "Mute"}
+              onClick={() => setSound(muted)}
+              className="grid size-11 place-items-center rounded-full border border-white/18 bg-black/45 backdrop-blur-md"
+            >
+              {muted ? <VolumeX className="size-5" /> : <Volume2 className="size-5" />}
+            </button>
             <PaidRefresh
               range="live"
               refreshedAt={meta.refreshedAt}
@@ -175,25 +183,28 @@ function Feed() {
         ) : !list.length ? (
           <div className="grid h-full place-items-center [&_p]:text-white/70">
             <StatusMessage
+              icon={<OfflineIcon className="size-10" />}
               title={
                 meta.error
-                  ? "Couldn't load your feed"
+                  ? "Your feed is taking a while"
                   : meta.sourceError
                     ? "The video source is offline"
                     : "Nothing here yet"
               }
               action={
-                <button
-                  type="button"
-                  className={`${pillButton} bg-white text-black`}
-                  onClick={() => void load(true)}
-                >
-                  Try again
-                </button>
+                <>
+                  <button type="button" className={pillButton} onClick={() => void load(true)}>
+                    <RefreshIcon className="size-[18px]" />
+                    Try again
+                  </button>
+                  <Link to="/" className={ghostButton}>
+                    Browse Top instead
+                  </Link>
+                </>
               }
             >
               {(meta.error ?? meta.sourceError)
-                ? "Check your connection, then try again."
+                ? "The server didn't answer in time. Your coins and likes are safe."
                 : "New videos appear here as they take off."}
             </StatusMessage>
           </div>
@@ -317,7 +328,8 @@ function FeedItem({
   const fit = (w && h ? w / h : 9 / 16) <= 0.62 ? "object-cover" : "object-contain";
 
   const side = "flex flex-col items-center gap-1 text-[12px] font-semibold";
-  const sideBtn = "grid size-12 place-items-center rounded-full bg-white/10 backdrop-blur";
+  const sideBtn =
+    "grid size-12 place-items-center rounded-full border border-white/12 bg-black/45 backdrop-blur-md";
 
   return (
     <section
@@ -409,7 +421,7 @@ function FeedItem({
 
       <div
         inert={!chrome}
-        className={`absolute bottom-[calc(9rem+env(safe-area-inset-bottom))] right-3 flex flex-col gap-4 transition-opacity duration-200 md:bottom-8 ${chrome ? "" : "pointer-events-none opacity-0"}`}
+        className={`absolute bottom-[calc(11.5rem+env(safe-area-inset-bottom))] right-3 flex flex-col gap-4 transition-opacity duration-200 md:bottom-8 ${chrome ? "" : "pointer-events-none opacity-0"}`}
       >
         <button
           type="button"
@@ -419,13 +431,13 @@ function FeedItem({
           onClick={toggleLike}
         >
           <span className={sideBtn}>
-            <Heart className={`size-6 ${liked ? "fill-like text-like" : ""}`} />
+            <HeartIcon className={`size-[26px] ${liked ? "text-like" : ""}`} filled={liked} />
           </span>
           {compact(video.stats.likes)}
         </button>
         <button type="button" className={side} onClick={() => shareVideo(video)}>
           <span className={sideBtn}>
-            <Share className="size-6" />
+            <ShareIcon className="size-6" />
           </span>
           Share
         </button>
@@ -438,16 +450,16 @@ function FeedItem({
             onClick={() => track({ kind: "open_x", id: video.id })}
           >
             <span className={sideBtn}>
-              <ExternalLink className="size-6" />
+              <OpenIcon className="size-[22px]" />
             </span>
-            X
+            Open
           </a>
         )}
       </div>
 
       <div
         inert={!chrome}
-        className={`absolute bottom-[calc(9rem+env(safe-area-inset-bottom))] left-4 right-20 space-y-2 transition-opacity duration-200 md:bottom-8 ${chrome ? "" : "pointer-events-none opacity-0"}`}
+        className={`absolute bottom-[calc(11.5rem+env(safe-area-inset-bottom))] left-4 right-20 space-y-2 transition-opacity duration-200 md:bottom-8 ${chrome ? "" : "pointer-events-none opacity-0"}`}
       >
         <AuthorRow video={video} dark />
         {video.text && (

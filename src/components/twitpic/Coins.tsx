@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, Loader2, RotateCw, X } from "lucide-react";
-import { CoinIcon } from "./icons";
+import { ChevronLeft, Loader2, X } from "lucide-react";
+import { CoinIcon, RefreshIcon } from "./icons";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ApiError, claimCoins, refreshRanking, startCheckout } from "@/lib/twitpic/api";
@@ -25,12 +25,14 @@ export function CoinButton({ dark = false }: { dark?: boolean }) {
       type="button"
       onClick={() => openCoins()}
       aria-label={`Coins: ${w.data?.balance ?? 0}. Buy coins`}
-      className={`flex min-h-11 items-center gap-1.5 rounded-full px-3 text-[15px] font-bold tabular-nums ${
-        dark ? "bg-white/10 text-white" : "bg-secondary text-foreground hover:bg-accent"
+      className={`flex h-11 items-center gap-1.5 rounded-full border pl-1.5 pr-3.5 font-display text-[15px] font-semibold tabular-nums transition-colors ${
+        dark
+          ? "border-white/18 bg-black/45 text-white backdrop-blur-md"
+          : "border-line bg-surface text-foreground hover:bg-secondary"
       }`}
     >
-      <CoinIcon className="size-5" />
-      {w.data?.balance ?? "–"}
+      <CoinIcon className="size-[26px]" />
+      {w.data?.balance?.toLocaleString() ?? "–"}
     </button>
   );
 }
@@ -449,16 +451,16 @@ export function PaidRefresh({
         type="button"
         onClick={run}
         disabled={busy || fresh}
-        className="flex min-h-11 shrink-0 items-center gap-2 rounded-full bg-white/15 px-4 text-[14px] font-bold text-white transition-colors disabled:opacity-60"
+        className="flex h-11 shrink-0 items-center gap-2 rounded-full border border-white/18 bg-black/45 px-4 font-display text-[14px] font-semibold text-white backdrop-blur-md transition-colors disabled:opacity-60"
       >
-        <RotateCw className={`size-4 ${busy ? "animate-spin" : ""}`} aria-hidden />
+        <RefreshIcon className={`size-[18px] ${busy ? "animate-spin" : ""}`} />
         {busy ? (
           "Refreshing…"
         ) : fresh ? (
           "New"
         ) : (
           <span className="flex items-center gap-0.5 tabular-nums">
-            <CoinIcon className="size-3.5" />
+            <CoinIcon className="size-[18px]" />
             {cost}
           </span>
         )}
@@ -489,14 +491,13 @@ export function PaidRefresh({
         disabled={busy || fresh}
         title={updated}
         aria-label={fresh ? "Ranking just updated" : `${updated}. Refresh now for ${cost} coins`}
-        className="relative grid size-11 shrink-0 place-items-center rounded-full transition-colors hover:bg-secondary disabled:cursor-default disabled:hover:bg-transparent"
+        className="relative grid size-11 shrink-0 place-items-center rounded-full border border-line bg-surface transition-colors hover:bg-secondary disabled:cursor-default"
       >
         {busy ? (
           <Loader2 className="size-5 animate-spin" aria-hidden />
         ) : (
-          <RotateCw
-            className={`size-[22px] ${fresh ? "text-muted-foreground" : "text-primary"}`}
-            aria-hidden
+          <RefreshIcon
+            className={`size-5 ${fresh ? "text-muted-foreground" : "text-foreground"}`}
           />
         )}
         {fresh && !busy && (
@@ -529,7 +530,7 @@ export function PaidRefresh({
         <span className="size-2 rounded-full bg-emerald-500" aria-hidden />
       ) : null}
       <span className="text-muted-foreground">{busy ? "Refreshing…" : updated}</span>
-      {!fresh && !busy && <RotateCw className="size-4" aria-hidden />}
+      {!fresh && !busy && <RefreshIcon className="size-4" />}
     </button>
   );
 }

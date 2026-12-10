@@ -1,4 +1,4 @@
-import { ExternalLink, Heart, Share } from "lucide-react";
+import { HeartIcon, OpenIcon, ShareIcon } from "./icons";
 import { vote } from "@/lib/twitpic/api";
 import { compact } from "@/lib/twitpic/format";
 import { setVoted, toggleSaved, updateLibrary, useLibrary, voterId } from "@/lib/twitpic/library";
@@ -56,7 +56,9 @@ export function VideoActions({
   const { liked, toggle } = useLike(video);
   const showOnX = useSettings().showOnX && onX;
   const round = `grid size-12 shrink-0 place-items-center rounded-full transition-colors ${
-    dark ? "bg-white/15 text-white hover:bg-white/25" : "bg-secondary hover:bg-secondary/70"
+    dark
+      ? "border border-white/12 bg-black/45 text-white backdrop-blur-md hover:bg-black/60"
+      : "border border-line bg-surface hover:bg-secondary"
   }`;
   return (
     <div className="flex gap-2.5">
@@ -64,7 +66,7 @@ export function VideoActions({
         type="button"
         aria-pressed={liked}
         onClick={toggle}
-        className={`flex min-h-12 flex-1 items-center justify-center gap-2 rounded-full text-[16px] font-bold transition-colors ${
+        className={`flex min-h-12 flex-1 items-center justify-center gap-2 rounded-2xl text-[16px] font-semibold transition-colors ${
           liked
             ? "bg-like text-white"
             : dark
@@ -72,12 +74,12 @@ export function VideoActions({
               : "bg-foreground text-background hover:bg-foreground/90"
         }`}
       >
-        <Heart className={`size-5 ${liked ? "fill-current" : ""}`} aria-hidden />
+        <HeartIcon className="size-5" filled={liked} />
         {liked ? "Liked" : "Like"}
         <span className="font-medium tabular-nums opacity-80">{compact(video.stats.likes)}</span>
       </button>
       <button type="button" aria-label="Share" className={round} onClick={() => shareVideo(video)}>
-        <Share className="size-5" />
+        <ShareIcon className="size-5" />
       </button>
       {showOnX && (
         <a
@@ -88,7 +90,7 @@ export function VideoActions({
           rel="noreferrer"
           aria-label="Open on X"
         >
-          <ExternalLink className="size-5" />
+          <OpenIcon className="size-5" />
         </a>
       )}
     </div>
