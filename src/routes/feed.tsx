@@ -21,6 +21,10 @@ import { mergeFeed } from "@/lib/twitpic/merge";
 import { contentKey, readSettings, updateSettings, useSettings } from "@/lib/twitpic/settings";
 import { flushEvents, track, useWatchTracking } from "@/lib/twitpic/taste";
 import type { Video } from "@/lib/twitpic/types";
+import { dropSnapshot, readSnapshot, saveSnapshot } from "@/lib/twitpic/snapshot";
+
+/** Unreached For You videos older than this are not shown on the next visit. */
+const FORYOU_SNAPSHOT_MAX_AGE = 6 * 3_600_000;
 
 export const Route = createFileRoute("/feed")({
   head: () => ({
@@ -109,10 +113,28 @@ function Feed() {
       if (mine === gen.current) busy.current = false;
     }
   }, []);
-  // Loads again from the top when the sensitive / 18+ choice changes.
+  // Loads again from the top when the sensitive / 18+ choice changes. The videos this browser was
+  // sent last time but hadn't reached yet play at once, while the next page loads behind them.
   useEffect(() => {
-    void load(true);
+    const snap = readSnapshot<Video[]>(`foryou:${content}`, FORYOU_SNAPSHOT_MAX_AGE);
+    if (snap?.value.length) {
+      gen.current += 1;
+      busy.current = false;
+      listRef.current = snap.value;
+      setList(snap.value);
+      setActive(0);
+      scroller.current?.scrollTo({ top: 0 });
+      setMeta((m) => ({ ...m, loading: false, error: null }));
+      void load();
+    } else void load(true);
   }, [load, content]);
+  // What's still ahead is kept for the next visit (never what was already on screen).
+  useEffect(() => {
+    if (!list.length) return;
+    const ahead = list.slice(active + 1).filter((v) => !broken.current.has(v.id));
+    if (ahead.length) saveSnapshot(`foryou:${content}`, ahead.slice(0, 12));
+    else dropSnapshot(`foryou:${content}`);
+  }, [list, active, content]);
   // Next page when the viewer is three videos from the end.
   useEffect(() => {
     if (list.length && !meta.done && active >= list.length - 3) void load();
@@ -220,6 +242,7 @@ function Feed() {
                 index={i}
                 active={i === active}
                 near={Math.abs(i - active) <= 1}
+                next={i === active + 1}
                 muted={muted}
                 onSoundBlocked={() => setMuted(true)}
                 chrome={showChrome}
@@ -239,6 +262,7 @@ function FeedItem({
   index,
   active,
   near,
+  next,
   muted,
   onSoundBlocked,
   chrome,
@@ -249,6 +273,8 @@ function FeedItem({
   index: number;
   active: boolean;
   near: boolean;
+  /** The video after the one on screen: it downloads now, so a swipe starts it at once. */
+  next: boolean;
   muted: boolean;
   onSoundBlocked: () => void;
   chrome: boolean;
@@ -360,7 +386,7 @@ function FeedItem({
           muted={muted}
           loop
           playsInline
-          preload={active ? "auto" : "metadata"}
+          preload={active || next ? "auto" : "metadata"}
           onClick={onToggleChrome}
           onPlay={() => setPaused(false)}
           onTimeUpdate={(e) => {

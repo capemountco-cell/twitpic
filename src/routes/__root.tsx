@@ -99,6 +99,11 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         rel: "stylesheet",
         href: appCss,
       },
+      // Connections to the API and X's video and picture servers open while the page loads, so the
+      // first ranking and the first video skip the DNS and TLS round trips.
+      { rel: "preconnect", href: "https://qxicmbqqyedtggaowvrr.supabase.co" },
+      { rel: "preconnect", href: "https://video.twimg.com" },
+      { rel: "preconnect", href: "https://pbs.twimg.com" },
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
       { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
       {

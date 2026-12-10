@@ -1,4 +1,4 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { type InfiniteData, useInfiniteQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -10,10 +10,14 @@ import { PlayerDialog } from "@/components/twitpic/PlayerDialog";
 import { StatusMessage, pillButton } from "@/components/twitpic/StatusMessage";
 import { TileSkeleton, VideoTile } from "@/components/twitpic/VideoTile";
 import { fetchFeed } from "@/lib/twitpic/api";
+import { readSnapshot, saveSnapshot } from "@/lib/twitpic/snapshot";
 import { SortMenu } from "@/components/twitpic/SortMenu";
 import { contentKey, updateSettings, useSettings } from "@/lib/twitpic/settings";
-import { RANGE_OPTIONS, isTall, type Range, type Sort } from "@/lib/twitpic/types";
+import { RANGE_OPTIONS, isTall, type FeedPage, type Range, type Sort } from "@/lib/twitpic/types";
 import { parseRange, parseSort } from "../../backend/twitpic-api/parse.ts";
+
+/** A saved ranking older than this is not shown while the live one loads. */
+const SNAPSHOT_MAX_AGE = 3 * 86_400_000;
 
 const RANGE_TITLES: Record<Range, string> = {
   live: "Newest",
@@ -54,16 +58,30 @@ function Ranking() {
 
   const { tallOnly, sensitive, adult, people } = useSettings();
   const content = { sensitive, adult, people };
+  // The ranking this browser last saw, drawn at once while the live one loads. Read after the
+  // first render, so the server's HTML and the browser's first render still match.
+  const snapKey = `feed:${range}:${sort}:${contentKey(content)}`;
+  const [snap, setSnap] = useState<{ key: string; page: FeedPage } | null>(null);
+  useEffect(() => {
+    const s = readSnapshot<FeedPage>(snapKey, SNAPSHOT_MAX_AGE);
+    setSnap(s ? { key: snapKey, page: s.value } : null);
+  }, [snapKey]);
   const q = useInfiniteQuery({
     queryKey: ["feed", range, sort, contentKey(content)],
     queryFn: ({ pageParam, signal }) =>
       fetchFeed({ range, sort, offset: pageParam, limit: 30, content }, signal),
     initialPageParam: 0,
     getNextPageParam: (last) => last.nextOffset ?? undefined,
+    placeholderData: (): InfiniteData<FeedPage, number> | undefined =>
+      snap?.key === snapKey ? { pages: [snap.page], pageParams: [0] } : undefined,
     // Rankings change daily or when someone pays to refresh; polling only reads the cache.
     refetchInterval: 120_000,
     staleTime: 30_000,
   });
+  const firstPage = q.isPlaceholderData ? undefined : q.data?.pages[0];
+  useEffect(() => {
+    if (firstPage?.videos.length) saveSnapshot(snapKey, firstPage);
+  }, [firstPage, snapKey]);
 
   // Past the ranking, pages go on through every stored video, so one can appear twice: keep the first.
   const all = useMemo(() => {
@@ -177,7 +195,7 @@ function Ranking() {
                 </li>
               ))}
             </ol>
-            {q.hasNextPage && (
+            {q.hasNextPage && !q.isPlaceholderData && (
               <LoadMore
                 busy={q.isFetchingNextPage}
                 failed={q.isFetchNextPageError}
