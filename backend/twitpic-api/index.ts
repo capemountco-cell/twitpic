@@ -2486,7 +2486,12 @@ async function recentShown(
 }
 
 /** Accounts this device likes most (by taste weight), for loading their stored videos. */
-const FAVOURITE_AUTHORS = 60;
+const FAVOURITE_AUTHORS = 25;
+/** How long one device's favourite-account videos are kept in memory, fresh then stale. */
+const AUTHORS_FRESH_MS = 5 * 60_000;
+const AUTHORS_STALE_MS = 60 * 60_000;
+/** How long For you waits for them once everything else is ready; later, they come next time. */
+const AUTHORS_WAIT_MS = 250;
 
 function favouriteAuthors(taste: Map<string, number>): string[] {
   return [...taste.entries()]
@@ -2536,16 +2541,23 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
       : cached(`pool|${query}`, POOL_FRESH_MS, POOL_STALE_MS, () => loadRows(query));
   // This device's favourite accounts are read as soon as its taste is known, alongside the rest.
   const tasteP = tasteOf(device);
-  const byAuthorsP = tasteP.then((t) => {
-    const authors = favouriteAuthors(t);
-    return authors.length
-      ? loadRows(
-          `select=*&${filter}&author_handle=ilike(any).{${authors.join(",")}}` +
-            "&order=tweeted_at.desc&limit=1000",
-        ).catch(() => [] as Video[])
-      : ([] as Video[]);
-  });
-  const [general, adultRows, newest, longTaste, seen, acted, byAuthors] = await Promise.all([
+  // The match is by name without regard to case, which the database can only do row by row, so
+  // it is kept short (the closest accounts, their latest videos), kept in memory per device, and
+  // never allowed to hold up the page: if it's late, the page goes without it this time.
+  const byAuthorsP = tasteP
+    .then((t) => {
+      const authors = favouriteAuthors(t);
+      if (!authors.length) return [] as Video[];
+      const query =
+        `select=*&${filter}&author_handle=ilike(any).{${authors.join(",")}}` +
+        "&order=tweeted_at.desc&limit=400";
+      return cached(`authors|${device}|${query}`, AUTHORS_FRESH_MS, AUTHORS_STALE_MS, () =>
+        loadRows(query),
+      );
+    })
+    .catch(() => [] as Video[]);
+  background(byAuthorsP);
+  const [general, adultRows, newest, longTaste, seen, acted] = await Promise.all([
     timed("general", shared(`select=*&${filter}&order=like_count.desc&limit=1000`)),
     // With 18+ on "show" (on "only" every row is 18+ already).
     parseAdult(p.get("adult")) !== "show"
@@ -2558,10 +2570,16 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
     timed("taste", tasteP),
     timed("seen", seenBy(device)),
     timed("acted", actedOn(device)),
-    // The most liked alone leave out what this device is most likely to want: videos from the
-    // accounts it engages with (top-ups bring in many with few likes) and the newest ones.
-    timed("authors", byAuthorsP),
   ]);
+  // The most liked alone leave out what this device is most likely to want: videos from the
+  // accounts it engages with (top-ups bring in many with few likes) and the newest ones.
+  const byAuthors = await timed(
+    "authors",
+    Promise.race([
+      byAuthorsP,
+      new Promise<Video[]>((done) => setTimeout(() => done([]), AUTHORS_WAIT_MS)),
+    ]),
+  );
   let rows = mergeUnique(mergeUnique(mergeUnique(general, adultRows), byAuthors), newest);
   // Seen most of those? Read further into the stored videos (most liked first) until there are
   // enough this device hasn't seen, so the feed keeps going for as long as anything is stored.
