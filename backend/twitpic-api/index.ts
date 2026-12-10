@@ -3032,7 +3032,8 @@ async function seoSitemap() {
   }
   const ok = rows.filter(
     (r) =>
-      (r.adult_score ?? 0) < SUGGESTIVE_SCORE && !(r.visual_tags ?? []).some((t) => SEO_BLOCKED_TAGS.has(t)),
+      (r.adult_score ?? 0) < SUGGESTIVE_SCORE &&
+      !(r.visual_tags ?? []).some((t) => SEO_BLOCKED_TAGS.has(t)),
   );
   const perCreator = new Map<string, number>();
   const perTag = new Map<string, number>();

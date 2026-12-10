@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { isoDuration, jsonLd, seoHandle, seoIndexable, seoTopic, videoTitle } from "@/lib/twitpic/seo";
+import {
+  isoDuration,
+  jsonLd,
+  seoHandle,
+  seoIndexable,
+  seoTopic,
+  videoTitle,
+} from "@/lib/twitpic/seo";
 import type { Video } from "@/lib/twitpic/types";
 
 const base: Video = {
@@ -7,7 +14,13 @@ const base: Video = {
   url: "https://x.com/a/status/1",
   text: "A dog learns to skateboard https://t.co/abc",
   author: { handle: "dog_fan", name: "Dog Fan", avatar: null, verified: false },
-  video: { url: "https://video.twimg.com/a.mp4", poster: null, durationMs: 65000, width: 720, height: 1280 },
+  video: {
+    url: "https://video.twimg.com/a.mp4",
+    poster: null,
+    durationMs: 65000,
+    width: 720,
+    height: 1280,
+  },
   stats: { likes: 5000, retweets: 0, replies: 0, quotes: 0, views: 90000, bookmarks: 0 },
   lang: "en",
   sensitive: false,

@@ -1977,8 +1977,7 @@ export const SEO_BLOCKED_TAGS: ReadonlySet<string> = new Set([
  * The part of seoIndexable a query can do (PostgREST syntax); seoIndexable then checks the rest
  * (suggestive posters, tags) on the rows that come back.
  */
-export const SEO_WHERE =
-  `hidden=is.false&sensitive=is.false&adult=not.is.true&like_count=gte.${SEO_MIN_LIKES}`;
+export const SEO_WHERE = `hidden=is.false&sensitive=is.false&adult=not.is.true&like_count=gte.${SEO_MIN_LIKES}`;
 
 /** A creator handle as an address segment (X handles: letters, digits, underscore). */
 export function seoHandle(h: string): string | null {
