@@ -421,7 +421,7 @@ function FeedItem({
 
       <div
         inert={!chrome}
-        className={`absolute bottom-[calc(11.5rem+env(safe-area-inset-bottom))] right-3 flex flex-col gap-4 transition-opacity duration-200 md:bottom-8 ${chrome ? "" : "pointer-events-none opacity-0"}`}
+        className={`absolute bottom-[calc(9rem+env(safe-area-inset-bottom))] right-3 flex flex-col gap-4 transition-opacity duration-200 md:bottom-8 ${chrome ? "" : "pointer-events-none opacity-0"}`}
       >
         <button
           type="button"
@@ -459,7 +459,7 @@ function FeedItem({
 
       <div
         inert={!chrome}
-        className={`absolute bottom-[calc(11.5rem+env(safe-area-inset-bottom))] left-4 right-20 space-y-2 transition-opacity duration-200 md:bottom-8 ${chrome ? "" : "pointer-events-none opacity-0"}`}
+        className={`absolute bottom-[calc(9rem+env(safe-area-inset-bottom))] left-4 right-20 space-y-2 transition-opacity duration-200 md:bottom-8 ${chrome ? "" : "pointer-events-none opacity-0"}`}
       >
         <AuthorRow video={video} dark />
         {video.text && (

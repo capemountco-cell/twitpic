@@ -121,8 +121,8 @@ struct RootView: View {
             HStack(spacing: 10) {
                 HStack(spacing: 12) {
                     XIcon("IconSearch", size: 20)
-                        .foregroundStyle(onFeed ? Color.white.opacity(0.8) : Theme.muted)
-                    TextField("Search videos, people, tags", text: $query)
+                        .foregroundStyle(.primary)
+                    TextField("Search videos", text: $query)
                         .font(.system(size: 17))
                         .submitLabel(.search)
                         .autocorrectionDisabled()
@@ -137,11 +137,11 @@ struct RootView: View {
                         .accessibilityLabel("Clear search")
                     }
                 }
-                .padding(.horizontal, 16)
-                .frame(height: 48)
-                .background(onFeed ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Theme.surface), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(fieldFocused ? Theme.accent : onFeed ? Color.white.opacity(0.15) : Theme.line))
-                .contentShape(Rectangle())
+                .padding(.horizontal, 18)
+                .frame(height: 50)
+                .background(onFeed ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Color(.secondarySystemBackground)), in: Capsule())
+                .overlay(Capsule().strokeBorder(fieldFocused ? Theme.accent : onFeed ? Color.white.opacity(0.2) : Color(.separator)))
+                .contentShape(Capsule())
                 .onTapGesture { fieldFocused = true }
             }
             if typing, !suggestions.isEmpty {
@@ -162,25 +162,21 @@ struct RootView: View {
             if !typing {
                 // The tabs stay under the field while searching: tapping one leaves search, so the
                 // bar needs no close button of its own. The field's own X only clears what was typed.
-                // A floating glass pill of icons (filled once chosen); the names are for VoiceOver.
-                HStack(spacing: 0) {
+                HStack(spacing: 8) {
                     tabButton(.ranking, icon: "TabTop", label: "Top")
-                    tabButton(.live, icon: "TabForYou", label: "For You")
-                    tabButton(.like, icon: "TabHeart", label: "Library")
+                    tabButton(.live, icon: "TabForYou", label: "For you")
+                    tabButton(.like, icon: "TabHeart", label: "Like")
                 }
-                .frame(height: 60)
-                .background(onFeed ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Color(red: 24 / 255, green: 24 / 255, blue: 31 / 255).opacity(0.92)),
-                            in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(onFeed ? Color.white.opacity(0.12) : Theme.line))
-                .shadow(color: .black.opacity(0.5), radius: 20, y: 12)
+                // A little lower, closer to the edge, with the bar's height unchanged.
+                .padding(.top, 8)
                 .transition(.opacity)
             }
         }
         .padding(.horizontal, 16)
         // At the top it sits under the header (the inline title bar plus its extra room).
         .padding(.top, typing ? 58 : 12)
-        // Sits the floating tab pill just above the home indicator.
-        .padding(.bottom, typing ? 0 : -6)
+        // Tucks the tab row a little into the home-indicator area so it sits closer to the edge.
+        .padding(.bottom, typing ? 0 : -14)
         // Over For you the bar has no panel or edge: a shadow fades up from the bottom so the video
         // runs behind it, and the field is frosted glass. Elsewhere it stays the usual bar.
         .background {
@@ -197,18 +193,10 @@ struct RootView: View {
             } else if typing {
                 Color.clear
             } else {
-                // No hard edge: the page fades out under the field and the floating tabs.
-                LinearGradient(
-                    stops: [.init(color: Theme.background.opacity(0), location: 0),
-                            .init(color: Theme.background.opacity(0.9), location: 0.35),
-                            .init(color: Theme.background, location: 1)],
-                    startPoint: .top, endPoint: .bottom
-                )
-                .padding(.top, -28)
-                .ignoresSafeArea(edges: .bottom)
-                .allowsHitTesting(false)
+                Rectangle().fill(.bar).ignoresSafeArea(edges: .bottom)
             }
         }
+        .overlay(alignment: .top) { if !onFeed && !typing { Divider() } }
         .environment(\.colorScheme, onFeed ? .dark : colorScheme)
     }
 
@@ -220,9 +208,9 @@ struct RootView: View {
             if searching { endSearch() }
             tab = t
         } label: {
-            XIcon(on ? icon + "Fill" : icon, size: 28)
-                .foregroundStyle(on ? Theme.accent : onFeed ? Color.white.opacity(0.7) : Theme.muted)
-                .frame(maxWidth: .infinity, minHeight: 52)
+            XIcon(on ? icon + "Fill" : icon, size: 26)
+                .foregroundStyle(on ? Theme.accent : Color.secondary)
+                .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

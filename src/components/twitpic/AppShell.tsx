@@ -61,7 +61,7 @@ export function AppShell({
         </header>
       )}
       <main
-        className={bare ? "" : "pb-[calc(150px+max(0px,env(safe-area-inset-bottom)-8px))] md:pb-10"}
+        className={bare ? "" : "pb-[calc(117px+max(0px,env(safe-area-inset-bottom)-8px))] md:pb-10"}
       >
         {children}
       </main>
@@ -108,11 +108,11 @@ function MobileBar({ dark, hidden = false }: { dark: boolean; hidden?: boolean }
       className={`fixed inset-x-0 z-40 space-y-2.5 overflow-y-auto px-4 transition-opacity duration-200 md:hidden ${
         typing
           ? "bg-background pt-[calc(env(safe-area-inset-top)+0.75rem)] animate-in fade-in duration-200"
-          : `bottom-0 pt-8 pb-[max(10px,calc(env(safe-area-inset-bottom)-8px))] ${
-              // No hard edge: a shade fades up from the bottom so the page (or the video) runs behind.
+          : `bottom-0 border-t pt-3 pb-[max(0px,calc(env(safe-area-inset-bottom)-16px))] ${
+              // Over the feed the bar has no edge: a shadow fades up from the bottom so the video runs behind it.
               dark
-                ? "bg-gradient-to-t from-black/85 via-black/55 to-transparent text-white"
-                : "bg-gradient-to-t from-background via-background/90 to-transparent"
+                ? "border-transparent bg-gradient-to-t bg-origin-border from-black/85 via-black/55 to-transparent pt-8 text-white"
+                : "bg-background/95 backdrop-blur"
             }`
       } ${hidden ? "pointer-events-none opacity-0" : ""}`}
     >
@@ -123,8 +123,8 @@ function MobileBar({ dark, hidden = false }: { dark: boolean; hidden?: boolean }
             e.preventDefault();
             search(text);
           }}
-          className={`relative flex h-12 min-w-0 flex-1 items-center gap-2.5 rounded-2xl border px-4 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/30 ${
-            dark ? "border-white/15 bg-black/35 backdrop-blur-xl" : "border-line bg-surface"
+          className={`relative flex h-[50px] min-w-0 flex-1 items-center gap-3 rounded-full border px-[18px] focus-within:ring-2 focus-within:ring-primary ${
+            dark ? "border-white/20 bg-white/15 backdrop-blur-md" : "bg-secondary"
           }`}
         >
           <SuggestionList
@@ -142,7 +142,7 @@ function MobileBar({ dark, hidden = false }: { dark: boolean; hidden?: boolean }
                 : "absolute inset-x-0 bottom-full mb-2"
             }
           />
-          <SearchIcon className={`size-5 ${dark ? "text-white/80" : "text-muted-foreground"}`} />
+          <SearchIcon className="size-5" />
           <input
             ref={input}
             value={text}
@@ -153,7 +153,7 @@ function MobileBar({ dark, hidden = false }: { dark: boolean; hidden?: boolean }
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
             autoComplete="off"
-            placeholder="Search videos, people, tags"
+            placeholder="Search videos"
             aria-label="Search videos"
             enterKeyHint="search"
             maxLength={100}
@@ -178,13 +178,7 @@ function MobileBar({ dark, hidden = false }: { dark: boolean; hidden?: boolean }
           )}
         </form>
       </div>
-      <nav
-        aria-label="Tabs"
-        hidden={typing}
-        className={`grid h-[60px] grid-cols-3 items-center rounded-3xl border shadow-[0_12px_40px_rgba(0,0,0,0.5)] backdrop-blur-xl ${
-          dark ? "border-white/12 bg-[rgba(18,18,24,0.72)]" : "border-line bg-[rgba(24,24,31,0.88)]"
-        }`}
-      >
+      <nav aria-label="Tabs" hidden={typing} className="grid grid-cols-3 gap-2 pt-2">
         {TABS.map(({ to, label, icon: Icon }) => (
           <TabLink key={to} to={to} label={label} Icon={Icon} dark={dark} />
         ))}
@@ -239,18 +233,16 @@ function TabLink({
       to={to}
       activeOptions={{ exact: to === "/" }}
       aria-label={label}
-      className={`group flex min-h-[52px] items-center justify-center ${
+      className={`group flex min-h-[44px] items-center justify-center rounded-2xl ${
         dark
-          ? "text-white/70 data-[status=active]:text-white"
+          ? "text-white/60 data-[status=active]:text-white"
           : "text-muted-foreground data-[status=active]:text-primary"
       }`}
     >
       {({ isActive }) => (
-        <>
-          <span className={dark && isActive ? "text-primary" : ""}>
-            <Icon className="size-7" filled={isActive} />
-          </span>
-        </>
+        <span className="grid h-8 w-[60px] place-items-center">
+          <Icon className="size-[26px]" filled={isActive} />
+        </span>
       )}
     </Link>
   );
