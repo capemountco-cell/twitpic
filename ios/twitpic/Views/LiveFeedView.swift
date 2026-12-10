@@ -442,14 +442,27 @@ struct AmbientBackdrop: View {
 struct LoadMoreBar: View {
     @State private var progress: CGFloat = 0.04
 
+    /// Height of the bar's line.
+    static let thickness: CGFloat = 2
+
+    /// Distance from the screen's bottom edge that centres the bar between the tab icons and the
+    /// home indicator. The tab row is tucked 14 pt into the home-indicator area and its 26 pt
+    /// icons sit 9 pt up inside the 44 pt row; the indicator's top is about 13 pt up the screen.
+    static func bottomOffset(homeIndicator: CGFloat) -> CGFloat {
+        guard homeIndicator > 0 else { return 0 }
+        let iconBottom = max(homeIndicator - 14, 0) + 9
+        let indicatorTop: CGFloat = 13
+        return max((iconBottom + indicatorTop) / 2 - thickness / 2, 0)
+    }
+
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Rectangle().fill(.black)
-                Rectangle().fill(.white).frame(width: geo.size.width * progress)
+                Capsule().fill(.white.opacity(0.18))
+                Capsule().fill(.white).frame(width: geo.size.width * progress)
             }
         }
-        .frame(height: 3)
+        .frame(height: Self.thickness)
         .onAppear {
             withAnimation(.easeOut(duration: 2.5)) { progress = 0.6 }
             withAnimation(.easeOut(duration: 12).delay(2.5)) { progress = 0.92 }
