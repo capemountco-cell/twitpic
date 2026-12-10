@@ -444,7 +444,7 @@ struct LoadMoreBar: View {
                 Rectangle().fill(.white).frame(width: geo.size.width * progress)
             }
         }
-        .frame(height: 4)
+        .frame(height: 3)
         .onAppear {
             withAnimation(.easeOut(duration: 2.5)) { progress = 0.6 }
             withAnimation(.easeOut(duration: 12).delay(2.5)) { progress = 0.92 }
