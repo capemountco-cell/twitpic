@@ -235,6 +235,11 @@ export function topicWhere(levels: TopicLevels): string {
   return parts.join("&");
 }
 
+/** A topic filter's one-time price in coins. */
+export function topicCost(lim: Pick<Limits, "topicFilterCost" | "violenceFilterCost">, t: Topic) {
+  return t === "violence" ? lim.violenceFilterCost : lim.topicFilterCost;
+}
+
 export function parseAdult(v: unknown): Adult {
   return v === "show" || v === "only" ? v : "hide";
 }
@@ -303,8 +308,10 @@ export type Limits = {
   paused: boolean;
   /** One-time coins to unlock the Women / Men filter (0 = free for everyone). */
   peopleFilterCost: number;
-  /** One-time coins to unlock each topic filter (Memes, Violence) (0 = free for everyone). */
+  /** One-time coins to unlock the Memes filter (0 = free for everyone). */
   topicFilterCost: number;
+  /** One-time coins to unlock the Violence filter (0 = free for everyone, the default). */
+  violenceFilterCost: number;
   /** Pages of X results a search pulls (about 20 posts each, each costing credits). */
   searchPages: number;
   packs: Pack[];
@@ -383,6 +390,7 @@ export const DEFAULT_LIMITS: Limits = {
   paused: false,
   peopleFilterCost: 1000,
   topicFilterCost: 300,
+  violenceFilterCost: 0,
   searchPages: 10,
   packs: [
     { id: "small", coins: 50, cents: 99 },
@@ -513,6 +521,7 @@ export function parseLimits(raw: unknown): Limits {
     paused: typeof r["paused"] === "boolean" ? r["paused"] : d.paused,
     peopleFilterCost: int(r["peopleFilterCost"], d.peopleFilterCost, 0, 100_000),
     topicFilterCost: int(r["topicFilterCost"], d.topicFilterCost, 0, 100_000),
+    violenceFilterCost: int(r["violenceFilterCost"], d.violenceFilterCost, 0, 100_000),
     searchPages: int(r["searchPages"], d.searchPages, 1, 10),
     packs,
     ranges,
@@ -1019,6 +1028,7 @@ export function dedupeVideos(videos: Video[]): Video[] {
   const media = new Set<string>();
   const files = new Map<number, number[]>();
   const looks: (Look & { ar: number | null })[] = [];
+  const events: EventKey[] = [];
   const out: Video[] = [];
   for (const v of videos) {
     const m = mediaId(v.video.url);
@@ -1031,6 +1041,9 @@ export function dedupeVideos(videos: Video[]): Video[] {
       if (looks.some((l) => sameLook(l, look, ar))) continue;
       looks.push({ ...look, ar });
     }
+    // The same moment filmed by someone else: only the best-ranked one shows.
+    const event = eventKey(v);
+    if (event && events.some((e) => sameEventKey(e, event))) continue;
     // Very short clips collide by chance, so length only counts from 4 seconds.
     if (d && d >= 4000 && ar) {
       const seen = files.get(d) ?? [];
@@ -1039,6 +1052,7 @@ export function dedupeVideos(videos: Video[]): Video[] {
       files.set(d, seen);
     }
     if (m) media.add(m);
+    if (event) events.push(event);
     out.push(v);
   }
   return out;
@@ -1064,6 +1078,7 @@ type Look = { scales: (Bits | null)[] };
 export function posterLooks(hash: string | undefined | null): Look | null {
   if (!hash) return null;
   const scales = hash
+    .split("|")[0]!
     .split(":")
     .map((h) =>
       /^[0-9a-f]{16}$/.test(h)
@@ -1109,9 +1124,116 @@ export function posterHashes(gray: ArrayLike<number>, w: number, h: number): str
   return parts.join(":");
 }
 
-/** Whether a stored poster hash predates the zoom hashes (or is missing), so it should be redone. */
+/** Whether a stored poster hash predates the colour signature (or is missing), so it should be redone. */
 export function needsPosterHash(hash: string | null | undefined): boolean {
-  return hash == null || !hash.includes(":");
+  if (hash == null) return true;
+  // "::" is a poster nobody could read: done, nothing more to learn from it.
+  if (hash === "::") return false;
+  return !hash.includes("|");
+}
+
+/** Bins per colour channel in the colour signature (4 × 4 × 4 = 64 bins). */
+const COLOR_LEVELS = 4;
+
+/**
+ * A poster's colour mix: the share of its pixels in each of 64 RGB bins, two hex digits a bin.
+ * Unlike the picture hashes it ignores where things are, so two people filming the same moment
+ * from different spots (the same lights, clothes, hair) still come out alike.
+ */
+export function colorSignature(rgba: ArrayLike<number>, w: number, h: number): string {
+  const bins = new Array<number>(COLOR_LEVELS ** 3).fill(0);
+  const n = w * h;
+  if (!n) return "";
+  const q = (v: number) => Math.min(COLOR_LEVELS - 1, Math.floor((v / 256) * COLOR_LEVELS));
+  for (let i = 0; i < n; i++) {
+    const o = i * 4;
+    bins[q(rgba[o]!) * 16 + q(rgba[o + 1]!) * 4 + q(rgba[o + 2]!)]!++;
+  }
+  return bins
+    .map((c) =>
+      Math.round((c / n) * 255)
+        .toString(16)
+        .padStart(2, "0"),
+    )
+    .join("");
+}
+
+/** The colour signature stored after "|" in a poster hash, as shares that add up to about 1. */
+export function colorOf(hash: string | null | undefined): number[] | null {
+  const hex = hash?.split("|")[1];
+  if (!hex || hex.length !== 128) return null;
+  const known = colorCache.get(hex);
+  if (known) return known;
+  const out: number[] = [];
+  for (let i = 0; i < 128; i += 2) out.push(parseInt(hex.slice(i, i + 2), 16) / 255);
+  if (colorCache.size > 20_000) colorCache.clear();
+  colorCache.set(hex, out);
+  return out;
+}
+const colorCache = new Map<string, number[]>();
+
+/** How much two colour mixes overlap: 1 for the same mix, 0 for nothing in common. */
+export function colorOverlap(a: number[], b: number[]): number {
+  let s = 0;
+  for (let i = 0; i < a.length; i++) s += Math.min(a[i]!, b[i] ?? 0);
+  return s;
+}
+
+/** Same-event rule: colour mixes overlapping at least this much… */
+export const EVENT_COLOR_OVERLAP = 0.8;
+/** …posted within this many hours of each other… */
+export const EVENT_HOURS = 12;
+/** …and, where both have tags, sharing at least this many (scene, clothing, what's happening). */
+export const EVENT_SHARED_TAGS = 2;
+
+/**
+ * Two videos of the same moment filmed by different people (another angle, another phone), which
+ * share no picture hash: posted close together, with nearly the same colours, and, where the vision
+ * model has looked at both, alike in what they show and who.
+ */
+export function sameEvent(
+  a: Pick<Video, "posterHash" | "createdAt" | "tags" | "people">,
+  b: Pick<Video, "posterHash" | "createdAt" | "tags" | "people">,
+): boolean {
+  const ea = eventKey(a);
+  const eb = eventKey(b);
+  return !!ea && !!eb && sameEventKey(ea, eb);
+}
+
+type EventKey = {
+  t: number;
+  color: number[];
+  /** Average red, green and blue level (0–3): overlap ≥ x means each differs by ≤ 3·(1 − x). */
+  mean: [number, number, number];
+  tags: Set<string>;
+  people?: Video["people"] | undefined;
+};
+
+function eventKey(v: Pick<Video, "posterHash" | "createdAt" | "tags" | "people">): EventKey | null {
+  const color = colorOf(v.posterHash);
+  const t = Date.parse(v.createdAt);
+  if (!color || !Number.isFinite(t)) return null;
+  const mean: [number, number, number] = [0, 0, 0];
+  color.forEach((share, i) => {
+    mean[0] += share * Math.floor(i / 16);
+    mean[1] += share * (Math.floor(i / 4) % 4);
+    mean[2] += share * (i % 4);
+  });
+  return { t, color, mean, tags: new Set(v.tags ?? []), people: v.people };
+}
+
+const MEAN_SLACK = 3 * (1 - EVENT_COLOR_OVERLAP) + 0.02;
+
+function sameEventKey(a: EventKey, b: EventKey): boolean {
+  if (Math.abs(a.t - b.t) > EVENT_HOURS * 3_600_000) return false;
+  for (let i = 0; i < 3; i++) if (Math.abs(a.mean[i]! - b.mean[i]!) > MEAN_SLACK) return false;
+  if (a.people && b.people && a.people !== b.people) return false;
+  if (a.tags.size && b.tags.size) {
+    let shared = 0;
+    for (const t of a.tags) if (b.tags.has(t)) shared++;
+    if (shared < EVENT_SHARED_TAGS) return false;
+  }
+  return colorOverlap(a.color, b.color) >= EVENT_COLOR_OVERLAP;
 }
 
 function popcount(x: number): number {
@@ -1870,7 +1992,7 @@ export function spreadStories(ranked: Video[], before: Video[], limit: number): 
     for (const t of ka.tags) if (kb.tags.has(t)) return true;
     let shared = 0;
     for (const w of ka.rare) if (kb.rare.has(w) && ++shared >= 2) return true;
-    return false;
+    return sameEvent(a, b);
   };
   const out: Video[] = [];
   const recent = before.slice(-STORY_GAP);
