@@ -17,6 +17,9 @@ import { TopNotice } from "@/components/twitpic/TopNotice";
 import { installTv } from "@/lib/twitpic/tv";
 import { ADSENSE_CLIENT, useSafeModeAds } from "@/lib/twitpic/ads";
 
+/** Google Tag Manager container for xvideo.it.com. */
+const GTM_ID = "GTM-WXH8W88D";
+
 function NotFoundComponent() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
@@ -117,6 +120,18 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
       { rel: "icon", href: "/favicon.ico", sizes: "any" },
       { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
+    ],
+    scripts: [
+      // Google Tag Manager (Google Analytics is set up inside the container). The data layer is
+      // ready first, so tags fire on "gtm.js"; in-app page changes reach GA4 as history changes.
+      {
+        children:
+          "window.dataLayer=window.dataLayer||[];" +
+          "function gtag(){dataLayer.push(arguments);}" +
+          "gtag('js',new Date());" +
+          "dataLayer.push({'gtm.start':new Date().getTime(),event:'gtm.js'});",
+      },
+      { src: `https://www.googletagmanager.com/gtm.js?id=${GTM_ID}`, async: true },
     ],
   }),
   shellComponent: RootShell,
