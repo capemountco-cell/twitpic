@@ -6,7 +6,7 @@ import { PaidRefresh } from "@/components/twitpic/Coins";
 import { AuthorRow } from "@/components/twitpic/PlayerDialog";
 import { StatusMessage, pillButton } from "@/components/twitpic/StatusMessage";
 import { shareVideo, useLike } from "@/components/twitpic/VideoActions";
-import { fetchForYou, recordView } from "@/lib/twitpic/api";
+import { fetchForYou, recordView, reportStart } from "@/lib/twitpic/api";
 import { compact } from "@/lib/twitpic/format";
 import { useWatchedHistory } from "@/lib/twitpic/watched";
 import { mergeFeed } from "@/lib/twitpic/merge";
@@ -209,7 +209,6 @@ function Feed() {
                 index={i}
                 active={i === active}
                 near={Math.abs(i - active) <= 1}
-                upNext={i === active + 1}
                 muted={muted}
                 onSoundBlocked={() => setMuted(true)}
                 chrome={showChrome}
@@ -229,7 +228,6 @@ function FeedItem({
   index,
   active,
   near,
-  upNext,
   muted,
   onSoundBlocked,
   chrome,
@@ -240,8 +238,6 @@ function FeedItem({
   index: number;
   active: boolean;
   near: boolean;
-  /** The video a swipe brings up next: it loads in full ahead of time. */
-  upNext: boolean;
   muted: boolean;
   onSoundBlocked: () => void;
   chrome: boolean;
@@ -257,6 +253,8 @@ function FeedItem({
   // Safari takes the poster down as soon as play() is called, long before the first frame is
   // drawn, which left only the blurred glow on screen. The still stays on top until it moves.
   const [moving, setMoving] = useState(false);
+  // When this video came on screen, to report how long it took to start (see reportStart).
+  const startedAt = useRef<number | null>(null);
   const soundBlocked = useRef(onSoundBlocked);
   soundBlocked.current = onSoundBlocked;
 
@@ -272,16 +270,8 @@ function FeedItem({
         el.play().catch(() => setPaused(true));
       });
       recordView(video.id);
-      // A load that stalls (Safari sometimes stops fetching a video it was only preparing) is
-      // started again rather than left waiting.
-      const kick = (after: number) =>
-        window.setTimeout(() => {
-          if (!el.paused && el.readyState >= 3) return;
-          if (el.readyState < 2) el.load();
-          el.play().catch(() => undefined);
-        }, after);
-      const timers = [kick(2500), kick(6000)];
-      return () => timers.forEach((t) => window.clearTimeout(t));
+      startedAt.current = performance.now();
+      return undefined;
     }
     el.pause();
     el.currentTime = 0;
@@ -335,11 +325,16 @@ function FeedItem({
           muted={muted}
           loop
           playsInline
-          preload={active || upNext ? "auto" : "metadata"}
+          preload={active ? "auto" : "metadata"}
           onClick={onToggleChrome}
           onPlay={() => setPaused(false)}
           onTimeUpdate={(e) => {
-            if (!moving && e.currentTarget.currentTime > 0) setMoving(true);
+            if (moving || e.currentTarget.currentTime <= 0) return;
+            setMoving(true);
+            if (active && startedAt.current !== null) {
+              reportStart(video, (performance.now() - startedAt.current) / 1000);
+              startedAt.current = null;
+            }
           }}
           // The next video loads while this one plays, so one that won't load is gone before the
           // viewer gets to it (and the one on screen is replaced by the next).

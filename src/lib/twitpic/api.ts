@@ -240,3 +240,27 @@ export async function sendEvents(events: TasteEvent[], keepalive = false): Promi
 
 /** Forgets what this browser watched and liked for "For you". */
 export const resetTaste = () => post<{ ok: boolean }>("taste_reset", {});
+
+/**
+ * Tells the server how many seconds a feed video took to start playing, so slow starts on real
+ * phones show in its logs. A beacon: it never delays anything, and a lost one doesn't matter.
+ */
+export function reportStart(video: Video, seconds: number): void {
+  try {
+    const u = new URL(API_BASE);
+    u.searchParams.set("action", "perf");
+    const host = new URL(video.video.url).host;
+    const body = JSON.stringify({
+      id: video.id,
+      s: Math.round(seconds * 10) / 10,
+      host,
+      w: video.video.width,
+      h: video.video.height,
+      ua: navigator.userAgent.slice(0, 160),
+    });
+    // text/plain needs no CORS preflight.
+    navigator.sendBeacon?.(u.toString(), new Blob([body], { type: "text/plain" }));
+  } catch {
+    // Reporting is best effort.
+  }
+}
