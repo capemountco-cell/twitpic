@@ -156,7 +156,7 @@ struct LiveFeedView: View {
     private var topBar: some View {
         HStack(spacing: 8) {
             BrandMark(height: 20)
-                .opacity(0.8)
+                .opacity(0.7)
                 .shadow(radius: 4)
             Spacer()
                 Button { soundOn.toggle() } label: {
