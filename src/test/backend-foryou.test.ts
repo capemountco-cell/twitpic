@@ -11,9 +11,11 @@ import {
   rankForYou,
   relatedCount,
   spacedOutAuthors,
+  spreadStories,
   tasteDeltas,
   videoFeatures,
   type Video,
+  STORY_GAP,
 } from "../../backend/twitpic-api/parse.ts";
 
 const NOW = Date.parse("2026-12-08T12:00:00Z");
@@ -253,6 +255,38 @@ describe("spacing and repeats", () => {
     const fresh = vid("3", "c", "z");
     fresh.video.durationMs = 23456;
     expect(notRepeatsOf([repost, fresh], [seen]).map((v) => v.id)).toEqual(["3"]);
+  });
+});
+
+describe("story spacing", () => {
+  // Filler posts about other things, so the story's words are rare among the candidates.
+  const filler = Array.from({ length: 30 }, (_, i) =>
+    vid(`f${i}`, `f${i}`, `random clip number ${i} about topic${i}`),
+  );
+  const ids = (vs: Video[]) => vs.map((v) => v.id);
+
+  it("keeps fan re-cuts of the same moment apart", () => {
+    const a = vid("a", "fan1", 'gehlee: "potpot gising" jeo: "HEY, HEY" #JEOLEE');
+    const b = vid("b", "fan2", "jeo: i'll sleep muna gehlee ah! gehlee: *ginising*");
+    const c = vid("c", "fan3", "JEO HUMIGA SA TABI NI GEHLEE #JEOLEE");
+    const out = spreadStories([a, b, c, ...filler], [], 9);
+    const pos = (id: string) => ids(out).indexOf(id);
+    expect(pos("a")).toBe(0);
+    expect(pos("b")).toBeGreaterThanOrEqual(STORY_GAP);
+    expect(pos("c") - pos("b")).toBeGreaterThanOrEqual(STORY_GAP);
+    expect(out).toHaveLength(9);
+  });
+
+  it("counts the videos the viewer already has", () => {
+    const before = [vid("x", "fan9", "gehlee and jeo #JEOLEE")];
+    const a = vid("a", "fan1", "#JEOLEE moment");
+    const out = spreadStories([a, ...filler], before, 4);
+    // The viewer's last video counts as just before slot 0.
+    expect(ids(out).indexOf("a")).toBeGreaterThanOrEqual(STORY_GAP);
+  });
+
+  it("leaves unrelated videos in their ranked order", () => {
+    expect(ids(spreadStories(filler, [], 5))).toEqual(ids(filler.slice(0, 5)));
   });
 });
 
