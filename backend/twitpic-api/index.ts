@@ -83,6 +83,8 @@ import {
   dedupeVideos,
   posterHashes,
   needsPosterHash,
+  SCENE_PREFIX,
+  splitTags,
   colorSignature,
   tinyPoster,
   interleave,
@@ -1145,9 +1147,12 @@ const classifyingPeople = new Set<string>();
 let peoplePausedUntil = 0;
 const peopleReady = () => !!adultKey() && Date.now() >= peoplePausedUntil;
 
-/** Videos tagged before this time get one more look, for the tags added since (meme, violence). */
-const RELOOK_KEY = "look:topics";
-const TOPIC_TAGS_SINCE = "2026-12-10T14:30:00Z";
+/**
+ * Videos tagged before this time get one more look, for what the look has gained since (the meme
+ * and violence tags, then the scene description used to find other recordings of a moment).
+ */
+const RELOOK_KEY = "look:scene";
+const TOPIC_TAGS_SINCE = "2026-12-10T16:00:00Z";
 let relookRunning = false;
 
 /**
@@ -1210,11 +1215,7 @@ async function classifyPendingPeople(): Promise<void> {
         await db(`twitpic_videos?tweet_id=eq.${row.tweet_id}`, {
           method: "PATCH",
           headers: { Prefer: "return=minimal" },
-          body: JSON.stringify({
-            people: look.people,
-            visual_tags: look.tags,
-            ...(look.tags.includes(REMOVED_TAG) ? { hidden: true } : {}),
-          }),
+          body: JSON.stringify(lookPatch(look)),
         });
       }
     };
@@ -1260,11 +1261,7 @@ async function lookBackfill(req: Request, p: URLSearchParams): Promise<Response>
     await db(`twitpic_videos?tweet_id=eq.${row.tweet_id}`, {
       method: "PATCH",
       headers: { Prefer: "return=minimal" },
-      body: JSON.stringify({
-        people: look.people,
-        visual_tags: look.tags,
-        ...(look.tags.includes(REMOVED_TAG) ? { hidden: true } : {}),
-      }),
+      body: JSON.stringify(lookPatch(look)),
     });
     tagged++;
   };
@@ -1277,20 +1274,31 @@ async function lookBackfill(req: Request, p: URLSearchParams): Promise<Response>
   return json({ rows: rows.length, tagged, paused: !peopleReady() });
 }
 
+type Look = { people: People; tags: string[]; scene: string[] };
+
+/** The row update for a look: scene words go in visual_tags behind SCENE_PREFIX. */
+function lookPatch(look: Look) {
+  return {
+    people: look.people,
+    visual_tags: [...look.tags, ...look.scene.map((w) => SCENE_PREFIX + w)],
+    ...(look.tags.includes(REMOVED_TAG) ? { hidden: true } : {}),
+  };
+}
+
 /**
  * Asks a small vision model (low detail, about $0.0001 a poster) who the poster mainly shows and
  * which VISUAL_TAGS describe it. Null if it couldn't answer.
  */
-async function lookOf(poster: string): Promise<{ people: People; tags: string[] } | null> {
+async function lookOf(poster: string): Promise<Look | null> {
   const img = sizedPoster(poster, "small");
-  if (!img) return { people: "none", tags: [] };
+  if (!img) return { people: "none", tags: [], scene: [] };
   try {
     const res = await fetch(PEOPLE_URL, {
       method: "POST",
       headers: { Authorization: `Bearer ${adultKey()}`, "Content-Type": "application/json" },
       body: JSON.stringify({
         model: PEOPLE_MODEL,
-        max_tokens: 80,
+        max_tokens: 160,
         temperature: 0,
         response_format: { type: "json_object" },
         messages: [
@@ -1298,7 +1306,7 @@ async function lookOf(poster: string): Promise<{ people: People; tags: string[] 
             role: "system",
             content:
               "You describe video thumbnails for a viewer's recommendations and content filter. " +
-              'Answer JSON {"people": X, "tags": [...]}. X is "female" if the people shown are ' +
+              'Answer JSON {"people": X, "tags": [...], "scene": S}. X is "female" if the people shown are ' +
               'women or girls, "male" if men or boys, "mixed" if both clearly appear, "none" if no ' +
               "person is clearly visible. tags: up to 8 that clearly fit, only from this list: " +
               VISUAL_TAGS.join(", ") +
@@ -1307,7 +1315,11 @@ async function lookOf(poster: string): Promise<{ people: People; tags: string[] 
               "used on people, shootings, blood or injuries, accidents with people hurt." +
               ' Use "removed-notice" (alone) when the picture is a notice instead of footage, such ' +
               'as "Video not displayed", "This media has been removed", "unavailable" or a ' +
-              "copyright-report message.",
+              "copyright-report message. S: 8 to 12 plain lower-case words naming what makes " +
+              "this exact moment recognisable, so another phone's recording of it gets the same " +
+              "words: the place (airport, stage, street, studio…), the action, the main " +
+              "clothing and its colours, the background and any readable text or logo. Nouns and " +
+              "colours, no names of people, no full sentences.",
           },
           {
             role: "user",
@@ -1325,13 +1337,13 @@ async function lookOf(poster: string): Promise<{ people: People; tags: string[] 
       throw new Error(`look ${res.status}: ${body.slice(0, 160)}`);
     }
     // A poster OpenAI can't download: nothing to see.
-    if (res.status === 400) return { people: "none", tags: [] };
+    if (res.status === 400) return { people: "none", tags: [], scene: [] };
     if (!res.ok) throw new Error(`look ${res.status}: ${(await res.text()).slice(0, 160)}`);
     const out = (await res.json()) as { choices?: { message?: { content?: string } }[] };
     const look = parseLookAnswer(out.choices?.[0]?.message?.content);
     // A refusal or an empty answer: leave it for a later try rather than store nothing.
     if (!look.people) return null;
-    return { people: look.people, tags: look.tags };
+    return { people: look.people, tags: look.tags, scene: look.scene };
   } catch (e) {
     console.error("look", String(e));
     return null;
@@ -2414,7 +2426,7 @@ async function events(req: Request): Promise<Response> {
             adult: row.adult ?? undefined,
             suggestive: row.adult === true || (row.adult_score ?? 0) >= SUGGESTIVE_SCORE,
             people: row.people ?? undefined,
-            tags: row.visual_tags ?? undefined,
+            tags: splitTags(row.visual_tags).tags,
           }),
         );
       }
@@ -3249,7 +3261,7 @@ async function seoSitemap() {
   const perTag = new Map<string, number>();
   for (const r of ok) {
     perCreator.set(r.author_handle, (perCreator.get(r.author_handle) ?? 0) + 1);
-    for (const t of r.visual_tags ?? []) perTag.set(t, (perTag.get(t) ?? 0) + 1);
+    for (const t of splitTags(r.visual_tags).tags) perTag.set(t, (perTag.get(t) ?? 0) + 1);
   }
   return {
     videos: ok.map((r) => ({ id: r.tweet_id, at: new Date(r.tweeted_at).toISOString() })),

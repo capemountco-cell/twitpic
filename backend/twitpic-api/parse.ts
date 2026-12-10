@@ -34,6 +34,8 @@ export type Video = {
   suggestive?: boolean;
   /** What the poster looks like (VISUAL_TAGS); absent until the look classifier has run. */
   tags?: string[];
+  /** Words the vision model used to describe the poster's scene (setting, action, colours, text). */
+  scene?: string[];
   /** Who the video mainly shows, for the paid Women / Men filter; absent until classified. */
   people?: People;
 };
@@ -156,12 +158,58 @@ export function looksRemoved(row: {
 }
 const VISUAL_TAG_SET: ReadonlySet<string> = new Set(VISUAL_TAGS);
 
+/** Scene words are stored in visual_tags behind this prefix, beside the VISUAL_TAGS. */
+export const SCENE_PREFIX = "s:";
+const SCENE_MAX = 14;
+const SCENE_STOP = new Set(
+  "the and with for from into onto over under near its their his her who what that this are has have a an of in on at to by is two one some image photo picture video frame shows showing person people".split(
+    " ",
+  ),
+);
+
+/** The distinct, lower-case words of a scene description, ready to compare. */
+export function sceneWords(text: unknown): string[] {
+  if (typeof text !== "string") return [];
+  const words = text
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .map((w) => (w.length > 4 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w))
+    .filter((w) => w.length >= 3 && !SCENE_STOP.has(w));
+  return [...new Set(words)].slice(0, SCENE_MAX);
+}
+
+/** A row's visual_tags as a Video's tags and scene (each left out when empty). */
+export function lookFields(raw: string[] | null | undefined): {
+  tags?: string[];
+  scene?: string[];
+} {
+  const { tags, scene } = splitTags(raw);
+  return { ...(tags.length ? { tags } : {}), ...(scene.length ? { scene } : {}) };
+}
+
+/** Splits a row's visual_tags into the VISUAL_TAGS and the scene words. */
+export function splitTags(raw: string[] | null | undefined): { tags: string[]; scene: string[] } {
+  const tags: string[] = [];
+  const scene: string[] = [];
+  for (const t of raw ?? []) {
+    if (t.startsWith(SCENE_PREFIX)) scene.push(t.slice(SCENE_PREFIX.length));
+    else tags.push(t);
+  }
+  return { tags, scene };
+}
+
 /** The look classifier's answer ({"people": ..., "tags": [...]}) as who is shown and known tags. */
-export function parseLookAnswer(text: unknown): { people: People | null; tags: string[] } {
-  if (typeof text !== "string") return { people: null, tags: [] };
+export function parseLookAnswer(text: unknown): {
+  people: People | null;
+  tags: string[];
+  scene: string[];
+} {
+  if (typeof text !== "string") return { people: null, tags: [], scene: [] };
   let tags: string[] = [];
+  let scene: string[] = [];
   try {
-    const j = JSON.parse(text) as { tags?: unknown };
+    const j = JSON.parse(text) as { tags?: unknown; scene?: unknown };
+    scene = sceneWords(j?.scene);
     if (Array.isArray(j?.tags)) {
       tags = [
         ...new Set(
@@ -180,7 +228,7 @@ export function parseLookAnswer(text: unknown): { people: People | null; tags: s
   } catch {
     // no tags
   }
-  return { people: parsePeopleAnswer(text), tags };
+  return { people: parsePeopleAnswer(text), tags, scene };
 }
 
 export type Range = "live" | "24h" | "3d" | "7d";
@@ -1191,14 +1239,13 @@ export const EVENT_SHARED_TAGS = 2;
  * share no picture hash: posted close together, with nearly the same colours, and, where the vision
  * model has looked at both, alike in what they show and who.
  */
-export function sameEvent(
-  a: Pick<Video, "posterHash" | "createdAt" | "tags" | "people">,
-  b: Pick<Video, "posterHash" | "createdAt" | "tags" | "people">,
-): boolean {
+export function sameEvent(a: EventFields, b: EventFields): boolean {
   const ea = eventKey(a);
   const eb = eventKey(b);
   return !!ea && !!eb && sameEventKey(ea, eb);
 }
+
+type EventFields = Pick<Video, "posterHash" | "createdAt" | "tags" | "people" | "scene">;
 
 type EventKey = {
   t: number;
@@ -1206,10 +1253,11 @@ type EventKey = {
   /** Average red, green and blue level (0–3): overlap ≥ x means each differs by ≤ 3·(1 − x). */
   mean: [number, number, number];
   tags: Set<string>;
+  scene: Set<string>;
   people?: Video["people"] | undefined;
 };
 
-function eventKey(v: Pick<Video, "posterHash" | "createdAt" | "tags" | "people">): EventKey | null {
+function eventKey(v: EventFields): EventKey | null {
   const color = colorOf(v.posterHash);
   const t = Date.parse(v.createdAt);
   if (!color || !Number.isFinite(t)) return null;
@@ -1219,15 +1267,41 @@ function eventKey(v: Pick<Video, "posterHash" | "createdAt" | "tags" | "people">
     mean[1] += share * (Math.floor(i / 4) % 4);
     mean[2] += share * (i % 4);
   });
-  return { t, color, mean, tags: new Set(v.tags ?? []), people: v.people };
+  return {
+    t,
+    color,
+    mean,
+    tags: new Set(v.tags ?? []),
+    scene: new Set(v.scene ?? []),
+    people: v.people,
+  };
 }
 
 const MEAN_SLACK = 3 * (1 - EVENT_COLOR_OVERLAP) + 0.02;
 
+/** How alike two scene descriptions are: the words they share, and that over all their words. */
+export function sceneMatch(a: Set<string>, b: Set<string>): { shared: number; jaccard: number } {
+  let shared = 0;
+  for (const w of a) if (b.has(w)) shared++;
+  const all = a.size + b.size - shared;
+  return { shared, jaccard: all ? shared / all : 0 };
+}
+
+/** Scenes described alike (≥ this many words, and this share of all their words) … */
+export const SCENE_SHARED_WORDS = 4;
+export const SCENE_JACCARD = 0.45;
+/** … are the same moment when their colours are at least this alike (lighting and angle differ). */
+export const SCENE_COLOR_OVERLAP = 0.5;
+
 function sameEventKey(a: EventKey, b: EventKey): boolean {
   if (Math.abs(a.t - b.t) > EVENT_HOURS * 3_600_000) return false;
-  for (let i = 0; i < 3; i++) if (Math.abs(a.mean[i]! - b.mean[i]!) > MEAN_SLACK) return false;
   if (a.people && b.people && a.people !== b.people) return false;
+  // The vision model described the same scene: the same moment seen from another phone.
+  const scene = sceneMatch(a.scene, b.scene);
+  if (scene.shared >= SCENE_SHARED_WORDS && scene.jaccard >= SCENE_JACCARD) {
+    return colorOverlap(a.color, b.color) >= SCENE_COLOR_OVERLAP;
+  }
+  for (let i = 0; i < 3; i++) if (Math.abs(a.mean[i]! - b.mean[i]!) > MEAN_SLACK) return false;
   if (a.tags.size && b.tags.size) {
     let shared = 0;
     for (const t of a.tags) if (b.tags.has(t)) shared++;
@@ -1508,7 +1582,7 @@ export function fromRow(r: Row): Video {
     ...(r.poster_hash ? { posterHash: r.poster_hash } : {}),
     ...(r.adult != null ? { adult: r.adult } : {}),
     ...(r.adult === true || (r.adult_score ?? 0) >= SUGGESTIVE_SCORE ? { suggestive: true } : {}),
-    ...(r.visual_tags?.length ? { tags: r.visual_tags } : {}),
+    ...lookFields(r.visual_tags),
     ...(r.people === "female" || r.people === "male" || r.people === "mixed" || r.people === "none"
       ? { people: r.people }
       : {}),
