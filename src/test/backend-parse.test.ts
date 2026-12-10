@@ -4,6 +4,7 @@ import {
   looksRemoved,
   parseTopics,
   topicWhere,
+  topicCost,
   hashSecret,
   interleave,
   localSearchFilter,
@@ -851,5 +852,12 @@ describe("topic filters", () => {
     expect(topicWhere({ memes: "hide", violence: "hide" })).toBe(
       "and=(or(visual_tags.is.null,visual_tags.not.cs.{meme}),or(visual_tags.is.null,visual_tags.not.cs.{violence}))",
     );
+  });
+});
+
+describe("topic prices", () => {
+  it("makes violence free by default and keeps memes paid", () => {
+    expect(topicCost(DEFAULT_LIMITS, "violence")).toBe(0);
+    expect(topicCost(DEFAULT_LIMITS, "memes")).toBe(300);
   });
 });

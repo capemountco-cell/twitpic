@@ -101,7 +101,8 @@ export function TopicSettings() {
   const wallet = useWallet();
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
-  const costOf = (t: Topic) => wallet.data?.costs[t] ?? 300;
+  // Violence is free; Memes is a paid unlock (the wallet has the live prices).
+  const costOf = (t: Topic) => wallet.data?.costs[t] ?? (t === "violence" ? 0 : 300);
   const owns = (t: Topic) => costOf(t) === 0 || !!wallet.data?.unlocks?.includes(t);
 
   const buy = async (t: Topic, label: string, v: ContentLevel) => {

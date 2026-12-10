@@ -274,7 +274,7 @@ struct SettingsView: View {
         } header: {
             Text("Topics")
         } footer: {
-            Text("Memes covers meme edits, captioned clips and reaction videos; Violence covers fights, weapons, shootings and injuries. Sorted automatically from each video's picture, so a few may be off. Hide or Only is a one-time unlock for \(coins.topicCost("memes").formatted()) coins each.")
+            Text("Memes covers meme edits, captioned clips and reaction videos; Violence covers fights, weapons, shootings and injuries. Sorted automatically from each video's picture, so a few may be off." + memesPriceNote)
         }
         .confirmationDialog("Unlock this filter?", isPresented: Binding(
             get: { pendingTopic != nil },
@@ -294,6 +294,13 @@ struct SettingsView: View {
         } message: {
             Text("You have \(coins.balance.formatted()) coins. It's a one-time purchase on this device.")
         }
+    }
+
+    /// The Memes price, until it's unlocked (Violence is free).
+    private var memesPriceNote: String {
+        if coins.hasTopic("memes") { return "" }
+        let cost = coins.topicCost("memes").formatted()
+        return " Hiding or keeping to memes is a one-time unlock for \(cost) coins."
     }
 
     private func topicRow(_ title: String, key: String, value: Binding<String>) -> some View {

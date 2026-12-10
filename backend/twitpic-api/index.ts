@@ -92,6 +92,7 @@ import {
   TOPICS,
   parseTopics,
   topicWhere,
+  topicCost,
   type Topic,
   type TopicLevels,
   parsePeopleFilter,
@@ -1353,12 +1354,12 @@ async function topicFilterFor(req: Request, p: URLSearchParams): Promise<TopicLe
   const want = parseTopics(p);
   const asked = Object.keys(want) as Topic[];
   if (!asked.length) return {};
-  if ((await getLimits()).topicFilterCost === 0) return want;
+  const lim = await getLimits();
+  const paid = asked.filter((t) => topicCost(lim, t) > 0);
   const device = deviceOf(req);
-  if (!device) return {};
-  const owned = new Set(await unlocksOf(device));
+  const owned = new Set(paid.length && device ? await unlocksOf(device) : []);
   const out: TopicLevels = {};
-  for (const t of asked) if (owned.has(t)) out[t] = want[t];
+  for (const t of asked) if (topicCost(lim, t) === 0 || owned.has(t)) out[t] = want[t];
   return out;
 }
 
@@ -1371,7 +1372,7 @@ async function unlock(req: Request): Promise<Response> {
   const feature = String((await readBody(req))["feature"] ?? "");
   if (!UNLOCKABLE.has(feature)) return json({ error: "Unknown feature" }, 400);
   const lim = await getLimits();
-  const cost = feature === "people" ? lim.peopleFilterCost : lim.topicFilterCost;
+  const cost = feature === "people" ? lim.peopleFilterCost : topicCost(lim, feature as Topic);
   // Claim the unlock first: a second request at the same moment finds the row and pays nothing.
   const claimed = await db("twitpic_unlocks?on_conflict=device_id,feature", {
     method: "POST",
@@ -1674,7 +1675,7 @@ async function wallet(req: Request): Promise<Response> {
       refresh: lim.refreshCost,
       people: lim.peopleFilterCost,
       memes: lim.topicFilterCost,
-      violence: lim.topicFilterCost,
+      violence: lim.violenceFilterCost,
     },
     unlocks: await unlocksOf(device),
     packs: lim.packs,

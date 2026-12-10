@@ -235,6 +235,11 @@ export function topicWhere(levels: TopicLevels): string {
   return parts.join("&");
 }
 
+/** A topic filter's one-time price in coins. */
+export function topicCost(lim: Pick<Limits, "topicFilterCost" | "violenceFilterCost">, t: Topic) {
+  return t === "violence" ? lim.violenceFilterCost : lim.topicFilterCost;
+}
+
 export function parseAdult(v: unknown): Adult {
   return v === "show" || v === "only" ? v : "hide";
 }
@@ -303,8 +308,10 @@ export type Limits = {
   paused: boolean;
   /** One-time coins to unlock the Women / Men filter (0 = free for everyone). */
   peopleFilterCost: number;
-  /** One-time coins to unlock each topic filter (Memes, Violence) (0 = free for everyone). */
+  /** One-time coins to unlock the Memes filter (0 = free for everyone). */
   topicFilterCost: number;
+  /** One-time coins to unlock the Violence filter (0 = free for everyone, the default). */
+  violenceFilterCost: number;
   /** Pages of X results a search pulls (about 20 posts each, each costing credits). */
   searchPages: number;
   packs: Pack[];
@@ -383,6 +390,7 @@ export const DEFAULT_LIMITS: Limits = {
   paused: false,
   peopleFilterCost: 1000,
   topicFilterCost: 300,
+  violenceFilterCost: 0,
   searchPages: 10,
   packs: [
     { id: "small", coins: 50, cents: 99 },
@@ -513,6 +521,7 @@ export function parseLimits(raw: unknown): Limits {
     paused: typeof r["paused"] === "boolean" ? r["paused"] : d.paused,
     peopleFilterCost: int(r["peopleFilterCost"], d.peopleFilterCost, 0, 100_000),
     topicFilterCost: int(r["topicFilterCost"], d.topicFilterCost, 0, 100_000),
+    violenceFilterCost: int(r["violenceFilterCost"], d.violenceFilterCost, 0, 100_000),
     searchPages: int(r["searchPages"], d.searchPages, 1, 10),
     packs,
     ranges,
