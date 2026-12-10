@@ -191,6 +191,59 @@ async function dbAll<T>(path: string, max = 10_000): Promise<T[]> {
   return out;
 }
 
+// ---------- in-memory cache (stale-while-revalidate) ----------
+
+/**
+ * Answers that are the same for every viewer (a ranking page, the For You candidate pool) are kept
+ * in this isolate's memory. Within `freshMs` they are served as they are; until `staleMs` they are
+ * still served at once while one background reload replaces them; after that the caller waits.
+ * A cold isolate starts empty, so this only ever makes a request faster, never different in kind.
+ */
+type Memo = { at: number; value?: unknown; loading?: Promise<unknown> };
+const memo = new Map<string, Memo>();
+const MEMO_MAX = 400;
+
+function background(job: Promise<unknown>): void {
+  const rt = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime;
+  if (rt) rt.waitUntil(job);
+}
+
+function cached<T>(
+  key: string,
+  freshMs: number,
+  staleMs: number,
+  load: () => Promise<T>,
+): Promise<T> {
+  const now = Date.now();
+  const hit = memo.get(key);
+  const reload = (): Promise<T> => {
+    const entry = memo.get(key) ?? { at: 0 };
+    if (entry.loading) return entry.loading as Promise<T>;
+    const job = load()
+      .then((value) => {
+        memo.delete(key);
+        memo.set(key, { at: Date.now(), value });
+        while (memo.size > MEMO_MAX) memo.delete(memo.keys().next().value!);
+        return value;
+      })
+      .finally(() => {
+        const e = memo.get(key);
+        if (e?.loading === job) delete e.loading;
+      });
+    memo.set(key, { ...entry, loading: job });
+    return job;
+  };
+  if (hit && "value" in hit) {
+    const age = now - hit.at;
+    if (age < freshMs) return Promise.resolve(hit.value as T);
+    if (age < staleMs) {
+      background(reload().catch((e) => console.error("memo", key, String(e))));
+      return Promise.resolve(hit.value as T);
+    }
+  }
+  return reload();
+}
+
 // ---------- TwitterAPI.io ----------
 
 /** A search may read this many times its page setting when it has to dig back in time. */
@@ -1216,9 +1269,48 @@ async function feed(req: Request, p: URLSearchParams): Promise<Response> {
   // "safe" uses the safe pull, "only" the sensitive pull, "all" both. Each pull only runs (and costs
   // credits) once someone asks for it.
   const pulls = plan.pull === "safe" ? [false] : plan.pull === "only" ? [true] : [false, true];
-  if (plan.pull !== "safe") await checkPendingAdult();
-  const states = await Promise.all(pulls.map((s) => ensureFresh(range, s, cfg.refreshMin)));
+  // Waiting videos get their 18+ check after the answer is sent, not before it.
+  if (plan.pull !== "safe") background(checkPendingAdult().catch(() => {}));
+  const states = await pullStates(range, pulls, cfg.refreshMin);
+  const build = () => feedBody(range, sort, limit, offset, where, states, cfg, lim);
+  // The same page for everyone who asks for it: kept in memory and keyed by when each pull last
+  // ran, so a refresh (paid or scheduled) shows at once while repeat visits skip the heavy reads.
+  const body =
+    people === "all"
+      ? await cached(
+          [
+            "feed",
+            range,
+            sort,
+            limit,
+            offset,
+            where,
+            ...states.map((x) => x?.fetched_at ?? ""),
+          ].join("|"),
+          FEED_FRESH_MS,
+          FEED_STALE_MS,
+          build,
+        )
+      : await build();
+  // A filtered page depends on the device's unlock, so shared caches must not keep it.
+  return json(body, 200, people === "all" ? 30 : 0);
+}
 
+/** How long a ranking page is served from memory as it is… */
+const FEED_FRESH_MS = 60_000;
+/** …and how long it is still served at once while it reloads in the background. */
+const FEED_STALE_MS = 15 * 60_000;
+
+async function feedBody(
+  range: Range,
+  sort: ReturnType<typeof parseSort>,
+  limit: number,
+  offset: number,
+  where: string,
+  states: (Fetch | null)[],
+  cfg: { hours: number },
+  lim: Limits,
+) {
   // Serve the videos of the last successful pull (refreshes are daily, so a clock-based window would
   // empty out); fall back to the time window before the first pull.
   const fresh = states[0] ?? null;
@@ -1287,27 +1379,39 @@ async function feed(req: Request, p: URLSearchParams): Promise<Response> {
   const nextOffset = offset + limit < sorted.length || more ? offset + limit : null;
   // A spent daily budget isn't an outage: apps keep showing the last ranking.
   const failed = !!fresh?.error && !fresh.error.startsWith("budget");
-  return json(
-    {
-      range,
-      sort,
-      total: sorted.length,
-      videos: page,
-      nextOffset,
-      refreshedAt: lastRefresh(fresh),
-      // The raw provider error stays in twitpic_fetches.error; apps get a plain message.
-      error: failed && !page.length ? "The live video source is unavailable right now." : null,
-    },
-    200,
-    // A filtered page depends on the device's unlock, so shared caches must not keep it.
-    people === "all" ? 30 : 0,
-  );
+  return {
+    range,
+    sort,
+    total: sorted.length,
+    videos: page,
+    nextOffset,
+    refreshedAt: lastRefresh(fresh),
+    // The raw provider error stays in twitpic_fetches.error; apps get a plain message.
+    error: failed && !page.length ? "The live video source is unavailable right now." : null,
+  };
 }
 
 /** Stored videos shown after a window's ranking go back twice the window, at least this far… */
 const EXTRA_MIN_HOURS = 12;
 /** …and never further than this. */
 const EXTRA_DAYS = 7;
+
+/**
+ * The state of each pull a page needs, refreshing stale ones. Read from the database at most every
+ * few seconds per isolate: each read is a round trip, and a page served from memory needs none.
+ */
+function pullStates(range: Range, pulls: boolean[], refreshMin: number) {
+  return cached(`states|${range}|${pulls.join(",")}`, STATES_FRESH_MS, STATES_STALE_MS, () =>
+    Promise.all(pulls.map((s) => ensureFresh(range, s, refreshMin))),
+  );
+}
+const STATES_FRESH_MS = 15_000;
+const STATES_STALE_MS = 2 * 60_000;
+
+/** Forgets the remembered pull states, so a refresh just paid for shows on the next page load. */
+function forgetStates(): void {
+  for (const k of memo.keys()) if (k.startsWith("states|")) memo.delete(k);
+}
 
 /** Refreshes a pull if it's stale (waiting only when there's nothing to show yet); returns its state. */
 async function ensureFresh(range: Range, sensitive: boolean, refreshMin: number) {
@@ -1912,6 +2016,7 @@ async function paidRefresh(req: Request): Promise<Response> {
       502,
     );
   }
+  forgetStates();
   return json({ refreshedAt: lastRefresh(await getFetch(key)), balance });
 }
 
@@ -2200,6 +2305,9 @@ async function actedOn(device: string): Promise<{ liked: Set<string>; watched: S
 
 /** Below this many unseen videos, For you pulls more from the accounts this device likes. */
 const FORYOU_LOW_WATER = 120;
+/** How long For You's shared candidate pool is used as it is, and how long while it reloads. */
+const POOL_FRESH_MS = 60_000;
+const POOL_STALE_MS = 10 * 60_000;
 /** At most one such pull per device this often, and each account at most this often. */
 const TOPUP_EVERY_MIN = 4;
 const TOPUP_AUTHOR_EVERY_H = 3;
@@ -2380,35 +2488,45 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
   // Keep the live window pulling as the Live tab did (same schedule, same credit cap).
   const cfg = { ...RANGES.live, ...lim.ranges.live };
   const pulls = plan.pull === "safe" ? [false] : plan.pull === "only" ? [true] : [false, true];
-  if (plan.pull !== "safe") await checkPendingAdult();
-  const states = await Promise.all(pulls.map((s) => ensureFresh("live", s, cfg.refreshMin)));
+  if (plan.pull !== "safe") background(checkPendingAdult().catch(() => {}));
+  const states = await pullStates("live", pulls, cfg.refreshMin);
   // Videos of any age: the viewer decides when they're done, not a date.
   const filter = [plan.where, people === "all" ? "" : `people=eq.${people}`]
     .filter(Boolean)
     .join("&");
   // 18+ videos are loaded on their own as well, so a taste for them isn't cut off by the row limit
   // (the database returns at most 1000 rows per query, most liked first).
-  const [general, adultRows, longTaste, seen, acted] = await Promise.all([
-    loadRows(`select=*&${filter}&order=like_count.desc&limit=1000`),
-    // With 18+ on "show" (on "only" every row is 18+ already).
-    parseAdult(p.get("adult")) !== "show"
-      ? Promise.resolve([] as Video[])
-      : loadRows(`select=*&${filter}&adult=eq.true&order=like_count.desc&limit=1000`),
-    tasteOf(device),
-    seenBy(device),
-    actedOn(device),
-  ]);
-  // The most liked alone leave out what this device is most likely to want: videos from the accounts
-  // it engages with (top-ups bring in many with few likes) and the newest ones. Load those too.
-  const authors = favouriteAuthors(longTaste);
-  const [newest, byAuthors] = await Promise.all([
-    loadRows(`select=*&${filter}&order=tweeted_at.desc&limit=1000`).catch(() => [] as Video[]),
-    authors.length
+  // The candidate pool is the same for every device with the same settings, so it is shared from
+  // memory (see cached); only this device's taste, history and favourite accounts are read live.
+  // The second pass after a top-up reads it afresh, to see the videos the top-up just added.
+  const shared = (query: string) =>
+    retried
+      ? loadRows(query)
+      : cached(`pool|${query}`, POOL_FRESH_MS, POOL_STALE_MS, () => loadRows(query));
+  // This device's favourite accounts are read as soon as its taste is known, alongside the rest.
+  const tasteP = tasteOf(device);
+  const byAuthorsP = tasteP.then((t) => {
+    const authors = favouriteAuthors(t);
+    return authors.length
       ? loadRows(
           `select=*&${filter}&author_handle=ilike(any).{${authors.join(",")}}` +
             "&order=tweeted_at.desc&limit=1000",
         ).catch(() => [] as Video[])
-      : Promise.resolve([] as Video[]),
+      : ([] as Video[]);
+  });
+  const [general, adultRows, newest, longTaste, seen, acted, byAuthors] = await Promise.all([
+    shared(`select=*&${filter}&order=like_count.desc&limit=1000`),
+    // With 18+ on "show" (on "only" every row is 18+ already).
+    parseAdult(p.get("adult")) !== "show"
+      ? Promise.resolve([] as Video[])
+      : shared(`select=*&${filter}&adult=eq.true&order=like_count.desc&limit=1000`),
+    shared(`select=*&${filter}&order=tweeted_at.desc&limit=1000`).catch(() => [] as Video[]),
+    tasteP,
+    seenBy(device),
+    actedOn(device),
+    // The most liked alone leave out what this device is most likely to want: videos from the
+    // accounts it engages with (top-ups bring in many with few likes) and the newest ones.
+    byAuthorsP,
   ]);
   let rows = mergeUnique(mergeUnique(mergeUnique(general, adultRows), byAuthors), newest);
   // Seen most of those? Read further into the stored videos (most liked first) until there are
@@ -2420,7 +2538,7 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
     fresh(rows) < FORYOU_LOW_WATER && offset < FORYOU_DEEP_MAX;
     offset += FORYOU_DEEP_PAGE
   ) {
-    const more = await loadRows(
+    const more = await shared(
       `select=*&${filter}&order=like_count.desc&limit=${FORYOU_DEEP_PAGE}&offset=${offset}`,
     ).catch(() => [] as Video[]);
     rows = mergeUnique(rows, more);
