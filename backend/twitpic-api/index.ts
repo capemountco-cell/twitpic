@@ -885,11 +885,16 @@ async function posterHash(url: string | null): Promise<string> {
   if (!tiny) return "";
   const r = await fetch(tiny, { signal: AbortSignal.timeout(8000) });
   if (!r.ok) throw new Error(`poster ${r.status}`);
-  const img = jpeg.decode(new Uint8Array(await r.arrayBuffer()), {
-    useTArray: true,
-    maxResolutionInMP: 1,
-    maxMemoryUsageInMB: 32,
-  });
+  const bytes = new Uint8Array(await r.arrayBuffer());
+  const decode = () =>
+    jpeg.decode(bytes, { useTArray: true, maxResolutionInMP: 1, maxMemoryUsageInMB: 32 });
+  let img: ReturnType<typeof decode>;
+  try {
+    img = decode();
+  } catch {
+    // Not a JPEG we can read: marked as hashed (with nothing to compare), so it isn't retried forever.
+    return "::";
+  }
   const gray = new Float32Array(img.width * img.height);
   for (let i = 0; i < gray.length; i++) {
     const o = i * 4;
