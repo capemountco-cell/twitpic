@@ -935,26 +935,18 @@ export function mediaId(url: string): string | null {
 export function dedupeVideos(videos: Video[]): Video[] {
   const media = new Set<string>();
   const files = new Map<number, number[]>();
-  const looks: { hi: number; lo: number; ar: number | null }[] = [];
+  const looks: (Look & { ar: number | null })[] = [];
   const out: Video[] = [];
   for (const v of videos) {
     const m = mediaId(v.video.url);
     if (m && media.has(m)) continue;
     const d = v.video.durationMs;
     const ar = v.video.width && v.video.height ? v.video.width / v.video.height : null;
-    // Same poster picture (a re-upload or re-encode, which gets a new media id and length).
-    const h = v.posterHash && /^[0-9a-f]{16}$/.test(v.posterHash) ? v.posterHash : null;
-    if (h) {
-      const hi = parseInt(h.slice(0, 8), 16);
-      const lo = parseInt(h.slice(8), 16);
-      const sameShape = (x: number | null) => !ar || !x || Math.abs(x - ar) / x < 0.05;
-      if (
-        looks.some(
-          (l) => sameShape(l.ar) && popcount(l.hi ^ hi) + popcount(l.lo ^ lo) <= SAME_POSTER_BITS,
-        )
-      )
-        continue;
-      looks.push({ hi, lo, ar });
+    // Same poster picture (a re-upload, re-encode or re-edit, which gets a new media id and length).
+    const look = posterLooks(v.posterHash);
+    if (look) {
+      if (looks.some((l) => sameLook(l, look, ar))) continue;
+      looks.push({ ...look, ar });
     }
     // Very short clips collide by chance, so length only counts from 4 seconds.
     if (d && d >= 4000 && ar) {
@@ -971,6 +963,73 @@ export function dedupeVideos(videos: Video[]): Video[] {
 
 /** Posters this many bits apart or fewer count as the same picture (unrelated videos start near 10). */
 export const SAME_POSTER_BITS = 6;
+/**
+ * A zoomed-in or cropped poster against another's whole picture (or another zoom) counts as the same
+ * only at a 95% match: this many of the 64 bits apart or fewer.
+ */
+export const ZOOM_POSTER_BITS = 3;
+/** Re-edits of a clip (a screen recording, a little letterbox) can differ this much in shape. */
+const SHAPE_TOLERANCE = 0.25;
+/** Centre crops hashed besides the whole poster, as a share of its width and height. */
+export const POSTER_ZOOMS = [0.8, 0.64];
+
+type Bits = { hi: number; lo: number };
+/** A poster's hashes: the whole picture, then each centre crop (null where flat). */
+type Look = { scales: (Bits | null)[] };
+
+/** Reads a stored poster hash: one 16-hex-digit hash (older rows), or "whole:zoom1:zoom2". */
+export function posterLooks(hash: string | undefined | null): Look | null {
+  if (!hash) return null;
+  const scales = hash
+    .split(":")
+    .map((h) =>
+      /^[0-9a-f]{16}$/.test(h)
+        ? { hi: parseInt(h.slice(0, 8), 16), lo: parseInt(h.slice(8), 16) }
+        : null,
+    );
+  return scales.some(Boolean) ? { scales } : null;
+}
+
+function sameLook(a: Look & { ar: number | null }, b: Look, ar: number | null): boolean {
+  const bits = (x: Bits, y: Bits) => popcount(x.hi ^ y.hi) + popcount(x.lo ^ y.lo);
+  const sameShape = !ar || !a.ar || Math.abs(a.ar - ar) / a.ar < SHAPE_TOLERANCE;
+  for (let i = 0; i < a.scales.length; i++) {
+    const x = a.scales[i];
+    if (!x) continue;
+    for (let j = 0; j < b.scales.length; j++) {
+      const y = b.scales[j];
+      if (!y) continue;
+      const d = bits(x, y);
+      if (i === 0 && j === 0 ? sameShape && d <= SAME_POSTER_BITS : d <= ZOOM_POSTER_BITS)
+        return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Hashes of a grayscale poster for finding the same video again: the whole picture, then centre crops
+ * (so a zoomed-in re-edit still matches), joined by ":". A flat part hashes to "".
+ */
+export function posterHashes(gray: ArrayLike<number>, w: number, h: number): string {
+  const parts = [dHash(gray, w, h)];
+  for (const z of POSTER_ZOOMS) {
+    const cw = Math.max(9, Math.round(w * z));
+    const ch = Math.max(8, Math.round(h * z));
+    const x0 = Math.max(0, Math.floor((w - cw) / 2));
+    const y0 = Math.max(0, Math.floor((h - ch) / 2));
+    const crop = new Float32Array(cw * ch);
+    for (let y = 0; y < ch; y++)
+      for (let x = 0; x < cw; x++) crop[y * cw + x] = gray[(y0 + y) * w + x0 + x] ?? 0;
+    parts.push(dHash(crop, cw, ch));
+  }
+  return parts.join(":");
+}
+
+/** Whether a stored poster hash predates the zoom hashes (or is missing), so it should be redone. */
+export function needsPosterHash(hash: string | null | undefined): boolean {
+  return hash == null || !hash.includes(":");
+}
 
 function popcount(x: number): number {
   x = x - ((x >>> 1) & 0x55555555);

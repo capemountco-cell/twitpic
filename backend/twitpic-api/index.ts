@@ -78,7 +78,8 @@ import {
   sortVideos,
   capDiversity,
   dedupeVideos,
-  dHash,
+  posterHashes,
+  needsPosterHash,
   tinyPoster,
   interleave,
   toRow,
@@ -858,7 +859,7 @@ async function loadRows(query: string): Promise<Video[]> {
   const r = await db(`twitpic_videos?${query}&hidden=is.false`);
   if (!r.ok) throw new Error(`db ${r.status}`);
   const rows = (await r.json()) as Row[];
-  hashLater(rows.filter((x) => x.poster_hash == null).map((x) => x.tweet_id));
+  hashLater(rows.filter((x) => needsPosterHash(x.poster_hash)).map((x) => x.tweet_id));
   return rows.map(fromRow);
 }
 
@@ -894,7 +895,7 @@ async function posterHash(url: string | null): Promise<string> {
     const o = i * 4;
     gray[i] = 0.299 * img.data[o]! + 0.587 * img.data[o + 1]! + 0.114 * img.data[o + 2]!;
   }
-  return dHash(gray, img.width, img.height);
+  return posterHashes(gray, img.width, img.height);
 }
 
 async function hashPosters(ids: string[]): Promise<void> {
