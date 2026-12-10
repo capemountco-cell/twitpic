@@ -14,6 +14,7 @@ import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { Toaster } from "@/components/ui/sonner";
 import { TopNotice } from "@/components/twitpic/TopNotice";
+import { installTv } from "@/lib/twitpic/tv";
 
 function NotFoundComponent() {
   return (
@@ -137,6 +138,8 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  // On a smart-TV browser: remote navigation (arrows, OK, Back) and big focus rings.
+  useEffect(() => installTv(), []);
 
   return (
     <QueryClientProvider client={queryClient}>

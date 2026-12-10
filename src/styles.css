@@ -274,3 +274,22 @@ video::-webkit-media-controls {
     opacity: 0.75;
   }
 }
+
+/* TV mode (set by src/lib/twitpic/tv.ts on smart-TV browsers): the remote moves a focus ring, so it
+   has to be seen from the sofa. Drawn inside the edge so tiles with rounded, clipped corners keep it. */
+html[data-tv] :focus-visible {
+  outline: 4px solid #fff !important;
+  outline-offset: -4px;
+  box-shadow: 0 0 0 6px rgb(29 155 240 / 0.55) !important;
+  border-radius: inherit;
+}
+html[data-tv] button:focus-visible img,
+html[data-tv] a:focus-visible img {
+  transform: scale(1.04);
+}
+/* A little larger at TV distance (Tailwind sizes in rem follow). */
+@media (min-width: 1200px) {
+  html[data-tv] {
+    font-size: 112.5%;
+  }
+}
