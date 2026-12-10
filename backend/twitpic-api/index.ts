@@ -53,6 +53,7 @@ import {
   SEO_BLOCKED_TAGS,
   seoSafe,
   parseTrendsRss,
+  mergeTopics,
   parseWeek,
   weekStart,
   weekEnd,
@@ -514,16 +515,16 @@ async function readTimelines(
 
 // ---------- trending topics (search suggestions) ----------
 
-const TRENDS_KEY = "trends:worldwide";
+const TRENDS_KEY = "trends:us";
 /** X's trends move hourly; one pull an hour costs about 30 trends' worth of credits. */
 const TRENDS_REFRESH_MIN = 60;
 
-/** Pulls X's worldwide trends (WOEID 1) into twitpic_fetches, the names kept in tweet_ids. */
+/** Pulls X's US trends (WOEID 23424977) into twitpic_fetches, the names kept in tweet_ids. */
 async function refreshTrends(): Promise<void> {
   try {
     const lim = await getLimits();
     if (!API_KEY || lim.paused || (await creditsToday()) >= lim.dailyCreditCap) return;
-    const r = await fetch("https://api.twitterapi.io/twitter/trends?woeid=1&count=30", {
+    const r = await fetch("https://api.twitterapi.io/twitter/trends?woeid=23424977&count=30", {
       headers: { "X-API-Key": API_KEY },
       signal: AbortSignal.timeout(15000),
     });
@@ -589,9 +590,28 @@ async function topics(): Promise<Response> {
       else void refreshTrends();
     }
   }
-  const now = await getFetch(TRENDS_KEY);
-  const names = (now?.tweet_ids ?? []).slice(0, 12);
-  return json({ topics: names, refreshedAt: names.length ? now?.fetched_at : null }, 200, 300);
+  // Google's searches for today come first (only those that found videos), X's US trends fill in.
+  background(trendStep().catch((e) => console.error("gtrends", e)));
+  const [now, google] = await Promise.all([getFetch(TRENDS_KEY), todaysTrendsWithVideos()]);
+  const names = mergeTopics(google, now?.tweet_ids ?? []);
+  return json(
+    { topics: names, refreshedAt: names.length ? (now?.fetched_at ?? null) : null },
+    200,
+    300,
+  );
+}
+
+/** Today's Google Trends searches with how many videos each found, in Google's order. */
+async function todaysTrendsWithVideos(): Promise<{ q: string; videos: number }[]> {
+  const today = readTrends(await getFetch(GT_LIST));
+  if (!today.length) return [];
+  const keys = today.map((t) => `"gtrend:${t.slug}"`).join(",");
+  const r = await db(`twitpic_fetches?select=fetch_key,tweet_ids&fetch_key=in.(${keys})`);
+  const counts = new Map<string, number>();
+  if (r.ok)
+    for (const f of (await r.json()) as { fetch_key: string; tweet_ids: string[] }[])
+      counts.set(f.fetch_key.slice("gtrend:".length), f.tweet_ids.length);
+  return today.map((t) => ({ q: t.q, videos: counts.get(t.slug) ?? 0 }));
 }
 
 // ---------- daily warm-up of the most searched words ----------

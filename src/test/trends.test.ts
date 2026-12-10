@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseTrendsRss, trendSlug } from "../../backend/twitpic-api/parse.ts";
+import { mergeTopics, parseTrendsRss, trendSlug } from "../../backend/twitpic-api/parse.ts";
 
 const RSS = `<?xml version="1.0"?><rss><channel>
 <item><title>spaceballs 2</title><ht:approx_traffic>100K+</ht:approx_traffic>
@@ -29,5 +29,19 @@ describe("google trends", () => {
   it("makes slugs", () => {
     expect(trendSlug("Beyoncé & Jay-Z")).toBe("beyonce-and-jay-z");
     expect(trendSlug("  ")).toBeNull();
+  });
+});
+
+describe("Trending now chips", () => {
+  it("puts Google searches with videos first, then fills with X trends, without repeats", () => {
+    const google = [
+      { q: "spaceballs 2", videos: 12 },
+      { q: "kash patel", videos: 2 }, // too few videos
+      { q: "Sonic 4", videos: 40 },
+    ];
+    const x = ["#Sonic4", "Mbappe", "Spaceballs 2", "Arsenal"];
+    expect(mergeTopics(google, x)).toEqual(["spaceballs 2", "Sonic 4", "Mbappe", "Arsenal"]);
+    expect(mergeTopics(google, x, 3)).toEqual(["spaceballs 2", "Sonic 4", "Mbappe"]);
+    expect(mergeTopics([], ["a", "b"])).toEqual(["a", "b"]);
   });
 });
