@@ -35,6 +35,8 @@ enum SearchSort: String, CaseIterable, Identifiable {
 struct SearchView: View {
     @Binding var query: String
     let request: SearchRequest?
+    /// Runs a search picked from Recent or Trending, as if typed into the field and submitted.
+    let onPick: (String) -> Void
     @State private var submitted = ""
     @State private var results: [Video] = []
     @State private var sort: SearchSort = .relevant
@@ -44,7 +46,6 @@ struct SearchView: View {
     @State private var player: PlayerTarget?
     /// True while this tab is hidden behind another one.
     @Environment(\.previewsPaused) private var tabHidden
-    @Environment(\.bottomBarHeight) private var barHeight
     /// Results already paid for this session, so going back to a search doesn't cost again.
     @State private var cache: [String: [Video]] = [:]
     private let coins = CoinStore.shared
@@ -80,9 +81,12 @@ struct SearchView: View {
                 }
                 .padding(16)
             }
-            .contentMargins(.bottom, barHeight)
+            // The search field sits at the top of this page, just under the header.
+            .contentMargins(.top, 62)
+            .contentMargins(.bottom, 16)
             .toolbar {
-                ToolbarItem(placement: .principal) { BrandMark() }
+                // The same header as Top, so opening search moves nothing.
+                ToolbarItem(placement: .topBarLeading) { BrandMark(height: 22) }
                 ToolbarItem(placement: .topBarTrailing) { CoinBadge() }
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -148,11 +152,21 @@ struct SearchView: View {
                         Button("Clear") { recentRaw = "" }.font(.system(size: 15, weight: .semibold)).frame(minHeight: 44)
                     }
                     ForEach(recent, id: \.self) { term in
-                        Button { query = term; run(term) } label: {
-                            Label(term, systemImage: "clock.arrow.circlepath")
-                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        HStack(spacing: 0) {
+                            Button { onPick(term) } label: {
+                                Label(term, systemImage: "clock.arrow.circlepath")
+                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }
+                            .foregroundStyle(.primary)
+                            Button { forget(term) } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 44, height: 44)
+                            }
+                            .accessibilityLabel("Remove \(term) from recent")
                         }
-                        .foregroundStyle(.primary)
                     }
                 }
             }
@@ -167,7 +181,7 @@ struct SearchView: View {
                         .accessibilityHidden(true)
                     }
                     ForEach(trends ?? [], id: \.self) { term in
-                        Button { query = term; run(term) } label: {
+                        Button { onPick(term) } label: {
                             Text(term)
                                 .font(.system(size: 15, weight: .semibold))
                                 .padding(.horizontal, 16)
@@ -225,6 +239,10 @@ struct SearchView: View {
             }
             if submitted == q || submitted.isEmpty { isSearching = false }
         }
+    }
+
+    private func forget(_ q: String) {
+        recentRaw = recent.filter { $0 != q }.joined(separator: "\n")
     }
 
     private func remember(_ q: String) {

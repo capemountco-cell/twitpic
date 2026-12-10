@@ -135,6 +135,8 @@ struct SettingsView: View {
     @AppStorage(Settings.ageConfirmedKey) private var ageConfirmed = false
     @AppStorage(Settings.peopleKey) private var peopleLevel = PeopleFilter.all.rawValue
     @AppStorage(Settings.memesKey) private var memesLevel = ContentLevel.show.rawValue
+    @AppStorage(Settings.pairingKey) private var pairing = Pairing.straight.rawValue
+    @AppStorage(Settings.adsKey) private var adsLevel = ContentLevel.hide.rawValue
     @AppStorage(Settings.violenceKey) private var violenceLevel = ContentLevel.show.rawValue
     /// A topic level waiting for the unlock confirmation.
     @State private var pendingTopic: (key: String, label: String, level: ContentLevel)?
@@ -220,6 +222,7 @@ struct SettingsView: View {
                     Text("Sensitive videos can include violence or shocking news. 18+ videos include nudity and sexual content.")
                 }
                 topicsSection
+                couplesSection
                 peopleSection
                 Section {
                     Button(resetLabel, role: .destructive) { askReset = true }
@@ -271,10 +274,11 @@ struct SettingsView: View {
         Section {
             topicRow("Memes", key: "memes", value: $memesLevel)
             topicRow("Violence", key: "violence", value: $violenceLevel)
+            topicRow("Ads & promos", key: "ads", value: $adsLevel)
         } header: {
             Text("Topics")
         } footer: {
-            Text("Memes covers meme edits, captioned clips and reaction videos; Violence covers fights, weapons, shootings and injuries. Sorted automatically from each video's picture, so a few may be off." + memesPriceNote)
+            Text("Memes covers meme edits, captioned clips and reaction videos; Violence covers fights, weapons, shootings and injuries; Ads & promos covers product and app showcases, promo graphics and sales pitches, and is hidden unless you show it. Sorted automatically from each video's picture, so a few may be off." + memesPriceNote)
         }
         .confirmationDialog("Unlock this filter?", isPresented: Binding(
             get: { pendingTopic != nil },
@@ -293,6 +297,21 @@ struct SettingsView: View {
             Button("Cancel", role: .cancel) { pendingTopic = nil }
         } message: {
             Text("You have \(coins.balance.formatted()) coins. It's a one-time purchase on this device.")
+        }
+    }
+
+    /// Which couples show in romantic or sexual moments: Straight (the default), Gay, Lesbian or All.
+    private var couplesSection: some View {
+        Section {
+            Picker("Couples", selection: $pairing) {
+                ForEach(Pairing.allCases) { Text($0.label).tag($0.rawValue) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+        } header: {
+            Text("Couples")
+        } footer: {
+            Text("Which couples you see kissing or getting intimate. Other videos aren't affected. Sorted automatically from each video's picture, so a few may be off.")
         }
     }
 

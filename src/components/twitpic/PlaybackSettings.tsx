@@ -12,6 +12,7 @@ import {
   updateSettings,
   useSettings,
   PEOPLE_FILTERS,
+  PAIRINGS,
   TOPICS,
   type ContentLevel,
   type Topic,
@@ -102,7 +103,7 @@ export function TopicSettings() {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   // Violence is free; Memes is a paid unlock (the wallet has the live prices).
-  const costOf = (t: Topic) => wallet.data?.costs[t] ?? (t === "violence" ? 0 : 300);
+  const costOf = (t: Topic) => wallet.data?.costs[t] ?? (t === "memes" ? 300 : 0);
   const owns = (t: Topic) => costOf(t) === 0 || !!wallet.data?.unlocks?.includes(t);
 
   const buy = async (t: Topic, label: string, v: ContentLevel) => {
@@ -181,8 +182,40 @@ export function TopicSettings() {
         })}
       </div>
       <p className="ml-1 mt-2 text-[13px] leading-[18px] text-muted-foreground">
-        Sorted automatically from each video&apos;s picture, so a few may be off. Both show unless
-        you change them.
+        Sorted automatically from each video&apos;s picture, so a few may be off.
+      </p>
+    </section>
+  );
+}
+
+/** Who is shown together in romantic or sexual moments: Straight (the default), Gay, Lesbian or All. */
+export function PairingSettings() {
+  const s = useSettings();
+  return (
+    <section aria-labelledby="couples-heading" className="mt-6 max-w-xl">
+      <h2
+        id="couples-heading"
+        className="ml-1 text-[12px] font-semibold uppercase tracking-[0.12em] text-muted-foreground"
+      >
+        Couples
+      </h2>
+      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[20px] border border-line bg-card px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <div className="text-[16px] font-semibold">Romance and intimacy</div>
+          <p className="mt-0.5 text-[13px] leading-[18px] text-muted-foreground">
+            Which couples you see kissing or getting intimate. Other videos aren&apos;t affected.
+          </p>
+        </div>
+        <Segmented
+          compact
+          label="Couples"
+          options={PAIRINGS}
+          value={s.pairing}
+          onChange={(v) => updateSettings({ pairing: v })}
+        />
+      </div>
+      <p className="ml-1 mt-2 text-[13px] leading-[18px] text-muted-foreground">
+        Sorted automatically from each video&apos;s picture, so a few may be off.
       </p>
     </section>
   );

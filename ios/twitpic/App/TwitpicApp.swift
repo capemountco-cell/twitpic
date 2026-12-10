@@ -49,9 +49,10 @@ struct RootView: View {
             page(LiveFeedView(isActive: tab == .live && !searching, chrome: $feedChrome, loadingMore: $feedLoadingMore) { tab = .ranking },
                  shown: tab == .live && !searching)
             page(LibraryView(), shown: tab == .like && !searching)
-            page(SearchView(query: $query, request: request), shown: searching)
+            page(SearchView(query: $query, request: request) { q in query = q; submit() }, shown: searching)
             if typing {
-                // While typing, the page under the header fades away behind the field and suggestions.
+                // While typing words, the page under the field gives way to the suggestions. With the
+                // field still empty it stays in view: Recent and Trending sit right under the field.
                 Color(.systemBackground)
                     .padding(.top, 48)
                     .ignoresSafeArea(edges: .bottom)
@@ -64,9 +65,9 @@ struct RootView: View {
         // NavigationStack, so their last row stayed hidden behind the bar. They add barHeight themselves.
         // Once something is typed the same bar (one field, so the keyboard stays up) rises to just
         // under the header and its suggestions drop down from it; the tabs fade away meanwhile.
-        .overlay(alignment: typing ? .top : .bottom) {
+        .overlay(alignment: searching ? .top : .bottom) {
             bottomBar
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if !typing { barHeight = $0 } }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if !searching { barHeight = $0 } }
                 .opacity(immersive ? 0 : barOpacity)
                 .allowsHitTesting(!immersive)
                 .accessibilityHidden(immersive)
@@ -112,13 +113,16 @@ struct RootView: View {
         }
         .onChange(of: fieldFocused) { _, focused in
             // One tap puts the bar at the top: it moves there unseen and fades in, never slides.
+            // Once in search it stays put, keyboard up or down.
+            guard focused, !searching else { return }
             var still = Transaction()
             still.disablesAnimations = true
             withTransaction(still) { barOpacity = 0 }
             DispatchQueue.main.async {
                 withAnimation(.easeOut(duration: 0.2)) { barOpacity = 1 }
             }
-            if focused { withAnimation(.easeOut(duration: 0.2)) { searching = true } }
+            // Search replaces the page at once: a cross-fade showed a black frame in between.
+            withTransaction(still) { searching = true }
         }
     }
 
@@ -131,15 +135,14 @@ struct RootView: View {
             .environment(\.previewsPaused, !shown)
     }
 
-    /// The field is in use: the bar sits at the top, with suggestions (or recent searches) below it.
-    private var typing: Bool { fieldFocused }
-
-    /// Under the field at the top: suggestions for what's typed, or recent searches before that.
-    private var listed: [String] {
-        query.trimmingCharacters(in: .whitespaces).isEmpty
-            ? recentRaw.split(separator: "\n").map(String.init)
-            : suggestions
+    /// Words are being typed: suggestions drop down under the field, over the page.
+    private var typing: Bool {
+        fieldFocused && !query.trimmingCharacters(in: .whitespaces).isEmpty
     }
+
+    /// Under the field while typing: suggestions for what's typed. Before that the search page
+    /// itself shows Recent and Trending under the field, so the list is never shown twice.
+    private var listed: [String] { typing ? suggestions : [] }
 
     /// The search field sits on top; the three tabs, icons only, sit under it. While typing, the
     /// whole bar moves to the top: the full-width field, then the suggestions dropping down.
@@ -167,9 +170,17 @@ struct RootView: View {
                 .padding(.horizontal, 18)
                 .frame(height: 50)
                 .background(onFeed ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Color(.secondarySystemBackground)), in: Capsule())
-                .overlay(Capsule().strokeBorder(fieldFocused ? Color.white : onFeed ? Color.white.opacity(0.2) : Color(.separator)))
+                .overlay(Capsule().strokeBorder(fieldFocused ? Color.primary : onFeed ? Color.white.opacity(0.2) : Color(.separator)))
                 .contentShape(Capsule())
                 .onTapGesture { fieldFocused = true }
+                if searching {
+                    // Always a way out of search, keyboard up or down.
+                    Button("Cancel") { endSearch() }
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .frame(minHeight: 44)
+                        .transition(.opacity)
+                }
             }
             if typing, !listed.isEmpty {
                 // Where Recent was, as the same plain rows: no floating card.
@@ -186,9 +197,9 @@ struct RootView: View {
                 .padding(.top, 4)
                 .transition(.opacity)
             }
-            if !typing {
-                // The tabs stay under the field while searching: tapping one leaves search, so the
-                // bar needs no close button of its own. The field's own X only clears what was typed.
+            if !searching {
+                // The tabs sit under the field. In search the bar moves to the top with Cancel
+                // beside the field, and the tabs wait until search is left.
                 HStack(spacing: 8) {
                     tabButton(.ranking, icon: "TabTop", label: "Top")
                     tabButton(.live, icon: "TabForYou", label: "For you")
@@ -200,10 +211,9 @@ struct RootView: View {
             }
         }
         .padding(.horizontal, 16)
-        // At the top it sits under the header (the inline title bar plus its extra room).
-        .padding(.top, typing ? 58 : 12)
+        .padding(.top, searching ? 4 : 12)
         // Tucks the tab row a little into the home-indicator area so it sits closer to the edge.
-        .padding(.bottom, typing ? 0 : -14)
+        .padding(.bottom, searching ? 8 : -14)
         // Over For you the bar has no panel or edge: a shadow fades up from the bottom so the video
         // runs behind it, and the field is frosted glass. Elsewhere it stays the usual bar.
         .background {
@@ -217,14 +227,17 @@ struct RootView: View {
                 .padding(.top, -40)
                 .ignoresSafeArea(edges: .bottom)
                 .allowsHitTesting(false)
-            } else if typing {
-                Color.clear
+            } else if searching {
+                // Results scroll under the field, so it keeps a solid ground of its own.
+                Rectangle().fill(Color(.systemBackground))
             } else {
                 Rectangle().fill(.bar).ignoresSafeArea(edges: .bottom)
             }
         }
-        .overlay(alignment: .top) { if !onFeed && !typing { Divider() } }
+        .overlay(alignment: .top) { if !onFeed && !searching { Divider() } }
         .environment(\.colorScheme, onFeed ? .dark : colorScheme)
+        // At the top it sits under the header (the inline title bar plus its extra room).
+        .padding(.top, searching ? 54 : 0)
     }
 
     private var onFeed: Bool { tab == .live && !searching }
@@ -257,6 +270,9 @@ struct RootView: View {
         fieldFocused = false
         query = ""
         request = nil
-        withAnimation(.easeOut(duration: 0.2)) { searching = false }
+        suggestions = []
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) { searching = false }
     }
 }

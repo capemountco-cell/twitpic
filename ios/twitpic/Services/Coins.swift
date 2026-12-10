@@ -77,8 +77,12 @@ final class CoinStore {
 
     /// A topic filter's one-time price ("memes", "violence").
     func topicCost(_ topic: String) -> Int {
-        // Violence is free; Memes is a paid unlock (the wallet has the live prices).
-        topic == "memes" ? costs.memes ?? 300 : costs.violence ?? 0
+        // Violence and Ads & promos are free; Memes is a paid unlock (the wallet has the live prices).
+        switch topic {
+        case "memes": costs.memes ?? 300
+        case "violence": costs.violence ?? 0
+        default: 0
+        }
     }
 
     func hasTopic(_ topic: String) -> Bool { topicCost(topic) == 0 || unlocks.contains(topic) }

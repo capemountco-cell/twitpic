@@ -7,6 +7,8 @@ import {
   colorSignature,
   colorOf,
   sameEvent,
+  parsePairing,
+  drawPlayButton,
   sceneWords,
   splitTags,
   lookFields,
@@ -952,5 +954,42 @@ describe("same event, other angle", () => {
     expect(
       sameEvent({ ...a, scene }, { ...b, scene: sceneWords("airport, man, sunglasses, car") }),
     ).toBe(false);
+  });
+});
+
+describe("link-preview play button", () => {
+  it("draws a white triangle on a darkened disc in the middle, nothing at the edges", () => {
+    const w = 200;
+    const h = 100;
+    const px = new Uint8Array(w * h * 4).fill(100);
+    drawPlayButton(px, w, h);
+    const at = (x: number, y: number) => px[(y * w + x) * 4]!;
+    expect(at(101, 50)).toBe(255);
+    expect(at(94, 42)).toBeLessThan(100);
+    expect(at(5, 5)).toBe(100);
+    expect(at(195, 95)).toBe(100);
+  });
+});
+
+describe("couples filter", () => {
+  it("hides the other pairings, keeps untagged videos, and is off for older apps", () => {
+    expect(parsePairing(null)).toBe("all");
+    expect(parsePairing("gay")).toBe("gay");
+    expect(topicWhere({}, "all")).toBe("");
+    expect(topicWhere({}, "straight")).toBe(
+      "and=(or(visual_tags.is.null,visual_tags.not.ov.{pair-mm,pair-ff}))",
+    );
+    expect(topicWhere({ memes: "hide" }, "lesbian")).toBe(
+      "and=(or(visual_tags.is.null,visual_tags.not.cs.{meme}),or(visual_tags.is.null,visual_tags.not.ov.{pair-mf,pair-mm}))",
+    );
+  });
+});
+
+describe("ads & promos filter", () => {
+  it("hides promo-tagged videos and is always free", () => {
+    expect(topicWhere({ ads: "hide" })).toBe(
+      "and=(or(visual_tags.is.null,visual_tags.not.cs.{promo}))",
+    );
+    expect(parseTopics(new URLSearchParams("ads=hide"))).toEqual({ ads: "hide" });
   });
 });

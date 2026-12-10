@@ -83,6 +83,7 @@ import {
   dedupeVideos,
   posterHashes,
   needsPosterHash,
+  drawPlayButton,
   SCENE_PREFIX,
   splitTags,
   colorSignature,
@@ -95,6 +96,7 @@ import {
   TOPICS,
   parseTopics,
   topicWhere,
+  parsePairing,
   topicCost,
   type Topic,
   type TopicLevels,
@@ -1151,8 +1153,8 @@ const peopleReady = () => !!adultKey() && Date.now() >= peoplePausedUntil;
  * Videos tagged before this time get one more look, for what the look has gained since (the meme
  * and violence tags, then the scene description used to find other recordings of a moment).
  */
-const RELOOK_KEY = "look:scene";
-const TOPIC_TAGS_SINCE = "2026-12-10T16:00:00Z";
+const RELOOK_KEY = "look:pairs";
+const TOPIC_TAGS_SINCE = "2026-12-31T00:00:00Z";
 let relookRunning = false;
 
 /**
@@ -1310,7 +1312,13 @@ async function lookOf(poster: string): Promise<Look | null> {
               'women or girls, "male" if men or boys, "mixed" if both clearly appear, "none" if no ' +
               "person is clearly visible. tags: up to 8 that clearly fit, only from this list: " +
               VISUAL_TAGS.join(", ") +
-              '. Use "meme" for a meme or reaction/joke edit (captioned image or clip, ' +
+              ". When two people share a romantic or sexual moment (kissing, intimate " +
+              'embrace, sex), add "pair-mf" for a man and a woman, "pair-mm" for two men, ' +
+              '"pair-ff" for two women; judge only from what is shown, never guess. ' +
+              'Use "promo" when the video is an ad or promotion: a product, app or software ' +
+              "showcase or demo, a branded promo graphic or launch card, a sales pitch, a " +
+              "giveaway or a sponsored spot. " +
+              'Use "meme" for a meme or reaction/joke edit (captioned image or clip, ' +
               'impact text, a known meme template). Use "violence" for fighting, assault, weapons ' +
               "used on people, shootings, blood or injuries, accidents with people hurt." +
               ' Use "removed-notice" (alone) when the picture is a notice instead of footage, such ' +
@@ -1420,7 +1428,11 @@ async function feed(req: Request, p: URLSearchParams): Promise<Response> {
   const offset = Math.min(Math.max(Number(p.get("offset")) || 0, 0), 1_000_000);
   const plan = contentPlan(parseSafety(p.get("safe")), parseAdult(p.get("adult")));
   const [people, topics] = await Promise.all([peopleFilterFor(req, p), topicFilterFor(req, p)]);
-  const where = [plan.where, people === "all" ? "" : `people=eq.${people}`, topicWhere(topics)]
+  const where = [
+    plan.where,
+    people === "all" ? "" : `people=eq.${people}`,
+    topicWhere(topics, parsePairing(p.get("pair"))),
+  ]
     .filter(Boolean)
     .join("&");
   void classifyPendingPeople();
@@ -1693,6 +1705,7 @@ async function wallet(req: Request): Promise<Response> {
       people: lim.peopleFilterCost,
       memes: lim.topicFilterCost,
       violence: lim.violenceFilterCost,
+      ads: 0,
     },
     unlocks: await unlocksOf(device),
     packs: lim.packs,
@@ -2697,7 +2710,11 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
   if (plan.pull !== "safe") background(checkPendingAdult().catch(() => {}));
   const states = await timed("states", pullStates("live", pulls, cfg.refreshMin));
   // Videos of any age: the viewer decides when they're done, not a date.
-  const filter = [plan.where, people === "all" ? "" : `people=eq.${people}`, topicWhere(topics)]
+  const filter = [
+    plan.where,
+    people === "all" ? "" : `people=eq.${people}`,
+    topicWhere(topics, parsePairing(p.get("pair"))),
+  ]
     .filter(Boolean)
     .join("&");
   // 18+ videos are loaded on their own as well, so a taste for them isn't cut off by the row limit
@@ -3478,6 +3495,54 @@ async function trendPage(slug: string) {
   return { trend, videos };
 }
 
+/**
+ * The link-preview picture of a video: its poster with a play button in the middle, as a JPEG.
+ * Share pages name it as og:image and twitter:image. Without a readable poster it sends the plain
+ * poster (or 404), so a preview still shows something.
+ */
+async function ogImage(p: URLSearchParams): Promise<Response> {
+  const id = p.get("id") ?? "";
+  if (!/^\d{1,25}$/.test(id)) return new Response("Bad id", { status: 400, headers: CORS });
+  let poster: string | null = null;
+  const r = await db(`twitpic_videos?select=poster_url&hidden=is.false&tweet_id=eq.${id}`);
+  if (r.ok) poster = ((await r.json()) as { poster_url: string | null }[])[0]?.poster_url ?? null;
+  if (!poster) {
+    try {
+      const fx = await fetch(`https://api.fxtwitter.com/status/${id}`, {
+        headers: { "User-Agent": "twitpic-api/1.0" },
+        signal: AbortSignal.timeout(5000),
+      });
+      const v = fx.ok ? fxStatusToVideo(await fx.json()) : null;
+      if (v && !v.adult) poster = v.video.poster;
+    } catch {
+      // no poster
+    }
+  }
+  if (!poster) return new Response("Not found", { status: 404, headers: CORS });
+  const src = sizedPoster(poster, "medium") ?? poster;
+  try {
+    const img = await fetch(src, { signal: AbortSignal.timeout(6000) });
+    if (!img.ok) throw new Error(`poster ${img.status}`);
+    const pic = jpeg.decode(new Uint8Array(await img.arrayBuffer()), {
+      useTArray: true,
+      maxResolutionInMP: 3,
+      maxMemoryUsageInMB: 64,
+    });
+    drawPlayButton(pic.data, pic.width, pic.height);
+    const out = jpeg.encode({ data: pic.data, width: pic.width, height: pic.height }, 85);
+    return new Response(out.data, {
+      headers: {
+        ...CORS,
+        "Content-Type": "image/jpeg",
+        "Cache-Control": "public, max-age=604800, immutable",
+      },
+    });
+  } catch (e) {
+    console.error("og image", id, String(e));
+    return Response.redirect(poster, 302);
+  }
+}
+
 async function video(p: URLSearchParams): Promise<Response> {
   const id = p.get("id") ?? "";
   if (!/^\d{1,25}$/.test(id)) return json({ error: "Bad id" }, 400);
@@ -3604,6 +3669,8 @@ Deno.serve(async (req) => {
         return json({ error: "Update xvideo: search now costs coins." }, 410);
       case "video":
         return await video(p);
+      case "og":
+        return await ogImage(p);
       case "seo":
         background(trendStep().catch((e) => console.error("gtrends", e)));
         return await seo(p);
