@@ -153,16 +153,19 @@ export function PlayerDialog({ videos, index, onIndex }: Props) {
 
   useEffect(() => {
     if (index === null) return;
+    // On the document, so it runs before TV remote navigation (on the window) and can claim a key.
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onIndex(null);
-      if (e.key === "ArrowRight" && index < videos.length - 1) onIndex(index + 1);
-      if (e.key === "ArrowLeft" && index > 0) onIndex(index - 1);
+      else if (e.key === "ArrowRight" && index < videos.length - 1) onIndex(index + 1);
+      else if (e.key === "ArrowLeft" && index > 0) onIndex(index - 1);
+      else return;
+      e.preventDefault();
     };
-    window.addEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey);
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
-      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey);
       document.body.style.overflow = prev;
     };
   }, [index, videos.length, onIndex]);

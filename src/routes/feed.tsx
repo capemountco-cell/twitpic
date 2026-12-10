@@ -162,6 +162,40 @@ function Feed() {
     return () => io.disconnect();
   }, [list.length]);
 
+  // Keyboard and TV remote: down / up go to the next / previous video; left, right or OK bring the
+  // buttons back so the remote can reach them. On the document, ahead of TV remote navigation.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (document.querySelector('[aria-modal="true"]')) return;
+      const el = document.activeElement;
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return;
+      const root = scroller.current;
+      if (!root || !listRef.current.length) return;
+      const go = (i: number) => {
+        if (el instanceof HTMLElement && root.contains(el)) el.blur();
+        root.scrollTo({ top: i * root.clientHeight, behavior: "smooth" });
+      };
+      const at = activeRef.current;
+      if (e.key === "ArrowDown" || e.key === "PageDown") {
+        if (at < listRef.current.length - 1) go(at + 1);
+      } else if ((e.key === "ArrowUp" || e.key === "PageUp") && at > 0) {
+        go(at - 1);
+      } else if (
+        !chrome &&
+        (e.key === "ArrowLeft" ||
+          e.key === "ArrowRight" ||
+          e.key === "ArrowUp" ||
+          (e.key === "Enter" && (el === document.body || el === null)))
+      ) {
+        setChrome(true);
+      } else return;
+      e.preventDefault();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [chrome]);
+
   const loading = meta.loading && !list.length;
   // Loading, an error or an empty feed keep everything on, so the viewer can always get elsewhere.
   const showChrome = chrome || !list.length;
