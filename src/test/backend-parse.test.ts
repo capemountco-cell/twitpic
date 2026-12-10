@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { sortSearchResults } from "@/lib/twitpic/types";
 import {
   looksRemoved,
+  posterReplaced,
+  notReallyAdult,
   parseTopics,
   topicWhere,
   colorSignature,
@@ -852,6 +854,46 @@ describe("looksRemoved", () => {
   });
 });
 
+describe("notReallyAdult", () => {
+  it("drops 18+ from a drawing with no person or skin unless it scores very high", () => {
+    expect(notReallyAdult("none", ["cartoon", "text-on-screen"], 0.564)).toBe(true);
+    expect(notReallyAdult("none", ["cartoon"], 0.9)).toBe(false);
+  });
+  it("asks more of a stage, studio or sport setting without bare skin", () => {
+    expect(notReallyAdult("mixed", ["stage", "dancing", "solo"], 0.57)).toBe(true);
+    expect(notReallyAdult("male", ["studio", "talking"], 0.68)).toBe(true);
+    expect(notReallyAdult("mixed", ["stage", "dancing"], 0.75)).toBe(false);
+    expect(notReallyAdult("female", ["stage", "lingerie"], 0.55)).toBe(false);
+    expect(notReallyAdult("female", ["bedroom", "posing"], 0.57)).toBe(false);
+  });
+  it("keeps pictures with a person, bare skin, or not looked at yet", () => {
+    expect(notReallyAdult("female", ["posing"], 0.55)).toBe(false);
+    expect(notReallyAdult("none", ["cartoon", "nude"], 0.55)).toBe(false);
+    expect(notReallyAdult(null, null, 0.55)).toBe(false);
+    expect(notReallyAdult("none", null, 0.55)).toBe(false);
+  });
+});
+
+describe("posterReplaced", () => {
+  const was = "7587075d334f4f3e:4585475cbbab4ece:29c68f1efb619b8f|2400";
+  it("spots a poster swapped for X's takedown card", () => {
+    expect(posterReplaced(was, "::")).toBe(true);
+    expect(posterReplaced(was, "::|ff00")).toBe(true);
+    expect(posterReplaced(was, "8a78f8a2ccb0b0c1:0000:0000|00")).toBe(true);
+  });
+  it("keeps the same picture, re-encoded or unchanged", () => {
+    expect(posterReplaced(was, was)).toBe(false);
+    expect(posterReplaced(was, "7587075d334f4f3f:4585475cbbab4ece:29c68f1efb619b8f|2400")).toBe(
+      false,
+    );
+  });
+  it("leaves posters that were flat or unhashed when stored as they were judged", () => {
+    expect(posterReplaced("::", "::")).toBe(false);
+    expect(posterReplaced(null, "::")).toBe(false);
+    expect(posterReplaced(was, "")).toBe(false);
+  });
+});
+
 describe("topic filters", () => {
   it("reads only hide and only from the request", () => {
     const p = new URLSearchParams("memes=hide&violence=bogus");
@@ -979,10 +1021,14 @@ describe("couples filter", () => {
     expect(parsePairing("gay")).toBe("gay");
     expect(topicWhere({}, "all")).toBe("");
     expect(topicWhere({}, "straight")).toBe(
-      "and=(or(visual_tags.is.null,visual_tags.not.ov.{pair-mm,pair-ff}))",
+      "and=(or(visual_tags.is.null,visual_tags.not.ov.{pair-mm,pair-ff}),or(people.is.null,people.neq.male,and(or(adult.is.null,adult.is.false),or(visual_tags.is.null,visual_tags.not.ov.{couple,nude,topless},visual_tags.cs.{solo}))))",
     );
     expect(topicWhere({ memes: "hide" }, "lesbian")).toBe(
-      "and=(or(visual_tags.is.null,visual_tags.not.cs.{meme}),or(visual_tags.is.null,visual_tags.not.ov.{pair-mf,pair-mm}))",
+      "and=(or(visual_tags.is.null,visual_tags.not.cs.{meme}),or(visual_tags.is.null,visual_tags.not.ov.{pair-mf,pair-mm}),or(people.is.null,people.neq.male,and(or(adult.is.null,adult.is.false),or(visual_tags.is.null,visual_tags.not.ov.{couple,nude,topless},visual_tags.cs.{solo}))))",
+    );
+    // Gay viewers keep 18+ videos of men; only mixed and women-only pairings are hidden.
+    expect(topicWhere({}, "gay")).toBe(
+      "and=(or(visual_tags.is.null,visual_tags.not.ov.{pair-mf,pair-ff}))",
     );
   });
 });

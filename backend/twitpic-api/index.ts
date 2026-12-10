@@ -93,6 +93,9 @@ import {
   parseLookAnswer,
   VISUAL_TAGS,
   REMOVED_TAG,
+  posterReplaced,
+  notReallyAdult,
+  adultBar,
   TOPICS,
   parseTopics,
   topicWhere,
@@ -989,6 +992,70 @@ async function hideDeadPosters(): Promise<void> {
   }
 }
 
+// ---------- takedowns after a video was stored ----------
+
+// The poster check above runs once, when a video is first stored. A copyright takedown that comes
+// later swaps the poster and the video for X's "Video not displayed" card at the same addresses, so
+// each video is looked at again as it is served: at most every RECHECK_MS per poster per isolate.
+const RECHECK_MS = 15 * 60_000;
+/** How long a page waits for its checks; the rest finish after the answer is sent. */
+const RECHECK_WAIT_MS = 1200;
+const posterCheckedAt = new Map<string, number>();
+/** Posters found taken down by this isolate, left out of every answer even from a cached page. */
+const takenDown = new Set<string>();
+
+async function posterTakenDown(v: Video): Promise<boolean> {
+  let now: string;
+  try {
+    now = await posterHash(v.video.poster);
+  } catch (e) {
+    // Gone outright; a timeout or rate limit is no proof, so that poster is checked again later.
+    if (/poster (404|410)\b/.test(String(e))) return true;
+    posterCheckedAt.delete(v.video.poster ?? "");
+    return false;
+  }
+  return posterReplaced(v.posterHash, now);
+}
+
+/** Hides every stored video that shares this poster: one takedown removes all its reposts. */
+async function hideTakenDown(poster: string): Promise<void> {
+  const r = await db(`twitpic_videos?poster_url=eq.${encodeURIComponent(poster)}&hidden=is.false`, {
+    method: "PATCH",
+    headers: { Prefer: "return=representation" },
+    body: JSON.stringify({ hidden: true }),
+  }).catch(() => null);
+  if (r?.ok) console.log(`hid ${((await r.json()) as unknown[]).length} taken-down videos`, poster);
+}
+
+/**
+ * The videos of a page minus any taken down since they were stored. Posters not checked lately are
+ * read again (in parallel); the page waits up to RECHECK_WAIT_MS for them, then goes without.
+ */
+async function withoutTakenDown(videos: Video[]): Promise<Video[]> {
+  const now = Date.now();
+  const due = videos.filter((v) => {
+    const p = v.video.poster;
+    if (!p || takenDown.has(p)) return false;
+    const at = posterCheckedAt.get(p);
+    return at === undefined || now - at > RECHECK_MS;
+  });
+  if (posterCheckedAt.size > 20_000) posterCheckedAt.clear();
+  const checks = [...new Map(due.map((v) => [v.video.poster!, v])).values()].map(async (v) => {
+    const poster = v.video.poster!;
+    posterCheckedAt.set(poster, Date.now());
+    if (await posterTakenDown(v)) {
+      takenDown.add(poster);
+      await hideTakenDown(poster);
+    }
+  });
+  if (checks.length) {
+    const all = Promise.allSettled(checks);
+    background(all);
+    await Promise.race([all, new Promise((r) => setTimeout(r, RECHECK_WAIT_MS))]);
+  }
+  return videos.filter((v) => !v.video.poster || !takenDown.has(v.video.poster));
+}
+
 // ---------- 18+ check (which sensitive videos are adult content) ----------
 
 // OpenAI's moderation model scores a post's text and poster for sexual content apart from violence,
@@ -999,9 +1066,10 @@ const MODERATION_MODEL = "omni-moderation-latest";
  * 18+ is judged on the picture, not the caption: a podcast clip *about* sex scores 0.98 on its text
  * alone, while its poster (people talking) scores near 0. A poster scoring at least POSTER_ADULT counts
  * as 18+; one between POSTER_MAYBE and that counts only when the caption is clearly sexual too
- * (X's teasers often crop the poster). Text alone never makes a video 18+.
+ * (X's teasers often crop the poster). Text alone never makes a video 18+. At 0.3, cosplay, music
+ * snippets and red-carpet clips (scoring 0.37 to 0.38) filled the Newest 18+ list, so the bar is 0.5.
  */
-const POSTER_ADULT = 0.3;
+const POSTER_ADULT = 0.5;
 const POSTER_MAYBE = 0.08;
 const TEXT_ADULT = 0.6;
 /** Kept low on purpose: a possible minor hides the video for everyone. */
@@ -1020,6 +1088,8 @@ type AdultRow = {
   poster_url: string | null;
   text: string;
   author_name: string;
+  people?: string | null;
+  visual_tags?: string[] | null;
 };
 
 /** Checks these videos for 18+ after the response is sent. */
@@ -1052,7 +1122,7 @@ async function checkAdult(ids: string[]): Promise<Set<string>> {
   const adult = new Set<string>();
   if (!ids.length || !adultReady()) return adult;
   const r = await db(
-    `twitpic_videos?select=tweet_id,poster_url,text,author_name&adult=is.null&tweet_id=in.(${ids
+    `twitpic_videos?select=tweet_id,poster_url,text,author_name,people,visual_tags&adult=is.null&tweet_id=in.(${ids
       .map((i) => `"${i}"`)
       .join(",")})`,
   );
@@ -1064,7 +1134,11 @@ async function checkAdult(ids: string[]): Promise<Set<string>> {
       const row = rows[next++]!;
       const result = await isAdult(row);
       if (result === null) continue; // left unchecked; a later request tries again
-      const { verdict } = result;
+      // Some pictures need a higher score to be 18+ (see adultBar): a doodle scored 0.56.
+      const verdict =
+        result.verdict === true && notReallyAdult(row.people, row.visual_tags, result.sexual)
+          ? false
+          : result.verdict;
       if (verdict) adult.add(row.tweet_id);
       const scores = { adult_score: result.sexual, minor_score: result.minors };
       await db(`twitpic_videos?tweet_id=eq.${row.tweet_id}`, {
@@ -1224,6 +1298,7 @@ async function classifyPendingPeople(): Promise<void> {
           headers: { Prefer: "return=minimal" },
           body: JSON.stringify(lookPatch(look)),
         });
+        await undoAdultWithoutPerson(row.tweet_id, look);
       }
     };
     await Promise.all(Array.from({ length: 6 }, worker));
@@ -1270,6 +1345,7 @@ async function lookBackfill(req: Request, p: URLSearchParams): Promise<Response>
       headers: { Prefer: "return=minimal" },
       body: JSON.stringify(lookPatch(look)),
     });
+    await undoAdultWithoutPerson(row.tweet_id, look);
     tagged++;
   };
   // Stops short of the server's time limit; what's left is there for the next call.
@@ -1282,6 +1358,21 @@ async function lookBackfill(req: Request, p: URLSearchParams): Promise<Response>
 }
 
 type Look = { people: People; tags: string[]; scene: string[] };
+
+/**
+ * When the look shows a picture that needs a higher score to be 18+ (no person, or a stage or sport
+ * setting, without bare skin), a video already marked 18+ below that bar stops counting as 18+. The
+ * 18+ check can run before the look or after it, so both apply the bar.
+ */
+async function undoAdultWithoutPerson(id: string, look: Look): Promise<void> {
+  const bar = adultBar(look.people, look.tags);
+  if (!bar) return;
+  await db(`twitpic_videos?tweet_id=eq.${id}&adult=is.true&hidden=is.false&adult_score=lt.${bar}`, {
+    method: "PATCH",
+    headers: { Prefer: "return=minimal" },
+    body: JSON.stringify({ adult: false }),
+  }).catch(() => {});
+}
 
 /** The row update for a look: scene words go in visual_tags behind SCENE_PREFIX. */
 function lookPatch(look: Look) {
@@ -1317,9 +1408,12 @@ async function lookOf(poster: string): Promise<Look | null> {
               'women or girls, "male" if men or boys, "mixed" if both clearly appear, "none" if no ' +
               "person is clearly visible. tags: up to 8 that clearly fit, only from this list: " +
               VISUAL_TAGS.join(", ") +
-              ". When two people share a romantic or sexual moment (kissing, intimate " +
-              'embrace, sex), add "pair-mf" for a man and a woman, "pair-mm" for two men, ' +
-              '"pair-ff" for two women; judge only from what is shown, never guess. ' +
+              ". When two or more people share a romantic, sensual or sexual moment (kissing, " +
+              "cuddling, in bed together, touching or undressing each other, any sex act, " +
+              'explicit or not), add "pair-mf" if a man and a woman, "pair-mm" if only men, ' +
+              '"pair-ff" if only women. Always add it for explicit pictures too: it is used ' +
+              "only to filter, so leaving it out shows people what they chose not to see. " +
+              "Judge from what is shown, not the caption. " +
               'Use "promo" when the video is an ad or promotion: a product, app or software ' +
               "showcase or demo, a branded promo graphic or launch card, a sales pitch, a " +
               "giveaway or a sponsored spot. " +
@@ -1471,7 +1565,8 @@ async function feed(req: Request, p: URLSearchParams): Promise<Response> {
       : await build();
   // A filtered page depends on the device's unlock, so shared caches must not keep it.
   const personal = people !== "all" || Object.keys(parseTopics(p)).length > 0;
-  return json(body, 200, personal ? 0 : 30);
+  const shown = { ...body, videos: await withoutTakenDown(body.videos) };
+  return json(shown, 200, personal ? 0 : 30);
 }
 
 /** How long a ranking page is served from memory as it is… */
@@ -2920,7 +3015,7 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
         .join(" "),
   );
   return json({
-    videos,
+    videos: await withoutTakenDown(videos),
     personalized: taste.size > 0,
     refreshedAt: lastRefresh(states[0] ?? null),
     error:

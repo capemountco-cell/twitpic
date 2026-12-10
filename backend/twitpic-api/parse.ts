@@ -147,6 +147,37 @@ export const VISUAL_TAGS = [
   "removed-notice",
 ] as const;
 
+/** Tags that show bare skin: a picture with none of these and no person is seldom 18+. */
+const SKIN_TAGS = ["nude", "topless", "lingerie", "bikini"];
+/** Settings that are seldom 18+ without bare skin: performances, sport, news, music, games. */
+const PUBLIC_TAGS = ["stage", "studio", "sports", "news", "music", "gaming", "comedy", "talking"];
+/** A picture with no person and no bare skin counts as 18+ only from this sexual score up. */
+export const NO_PERSON_ADULT = 0.8;
+/** A picture in a PUBLIC_TAGS setting, with no bare skin, counts as 18+ only from this score up. */
+export const PUBLIC_ADULT = 0.7;
+
+/**
+ * The sexual score a video needs to count as 18+, given what its picture shows; 0 when the usual
+ * bar applies. No person and no bare skin (a doodle scored 0.56) needs NO_PERSON_ADULT; a stage,
+ * studio, sport or music setting with no bare skin (a music snippet scored 0.57) needs PUBLIC_ADULT.
+ * Unknown people or tags never raise it.
+ */
+export function adultBar(people: string | null | undefined, tags: string[] | null | undefined) {
+  if (!tags || tags.some((t) => SKIN_TAGS.includes(t))) return 0;
+  if (people === "none") return NO_PERSON_ADULT;
+  if (tags.some((t) => PUBLIC_TAGS.includes(t))) return PUBLIC_ADULT;
+  return 0;
+}
+
+/** True when a video scored as 18+ falls short of the bar its picture sets (see adultBar). */
+export function notReallyAdult(
+  people: string | null | undefined,
+  tags: string[] | null | undefined,
+  score: number,
+): boolean {
+  return score < adultBar(people, tags);
+}
+
 /** The tag that marks a poster as X's takedown or unavailable card rather than footage. */
 export const REMOVED_TAG = "removed-notice";
 
@@ -161,6 +192,31 @@ export function looksRemoved(row: {
   const tags = row.visual_tags;
   if (tags?.includes(REMOVED_TAG)) return true;
   return row.poster_hash === "::" && Array.isArray(tags) && tags.length === 0;
+}
+
+/**
+ * True when a video's poster, read again now, shows it was taken down after we stored it. X swaps the
+ * poster (and the video) at the same address for its "Video not displayed" card, which reads as a
+ * flat image ("::…") or as a different picture altogether. A poster that was already flat stays as
+ * it was judged when stored. `was` and `now` are poster_hash values ("dhash:…|colour").
+ */
+export function posterReplaced(was: string | null | undefined, now: string): boolean {
+  if (!was || !now) return false;
+  const flat = (h: string) => h.startsWith(":");
+  if (flat(now)) return !flat(was);
+  const a = now.slice(0, 16);
+  const b = was.slice(0, 16);
+  if (!/^[0-9a-f]{16}$/.test(a) || !/^[0-9a-f]{16}$/.test(b)) return false;
+  let bits = 0;
+  for (let i = 0; i < 16; i += 4) {
+    let x = parseInt(a.slice(i, i + 4), 16) ^ parseInt(b.slice(i, i + 4), 16);
+    while (x) {
+      bits += x & 1;
+      x >>= 1;
+    }
+  }
+  // The same picture re-encoded differs by a few bits; a new one by about half of the 64.
+  return bits > 20;
 }
 const VISUAL_TAG_SET: ReadonlySet<string> = new Set(VISUAL_TAGS);
 
@@ -275,6 +331,12 @@ export function parsePairing(v: string | null): Pairing {
   return v === "straight" || v === "gay" || v === "lesbian" ? v : "all";
 }
 
+/** The filter term that leaves out videos of men together (see topicWhere). */
+const MEN_TOGETHER_HIDDEN =
+  "or(people.is.null,people.neq.male,and(or(adult.is.null,adult.is.false)," +
+  "or(visual_tags.is.null,visual_tags.not.ov.{couple,nude,topless}," +
+  "visual_tags.cs.{solo})))";
+
 /** The pairing tags a viewer's choice hides. */
 export function pairingHides(p: Pairing): string[] {
   if (p === "all") return [];
@@ -303,6 +365,10 @@ export function topicWhere(levels: TopicLevels, pairing: Pairing = "all"): strin
   const terms = hide.map((t) => `or(visual_tags.is.null,visual_tags.not.cs.{${TOPICS[t]}})`);
   const pairs = pairingHides(pairing);
   if (pairs.length) terms.push(`or(visual_tags.is.null,visual_tags.not.ov.{${pairs.join(",")}})`);
+  // The vision model seldom tags who is together in an intimate or explicit picture, so for Straight
+  // and Lesbian a video showing only men counts as two men too when it is 18+, a couple, or nude
+  // with more than one person: two men in anything sensual belongs under Gay, whatever the caption.
+  if (pairs.includes(PAIR_TAGS.gay)) terms.push(MEN_TOGETHER_HIDDEN);
   if (terms.length) parts.push(`and=(${terms.join(",")})`);
   return parts.join("&");
 }

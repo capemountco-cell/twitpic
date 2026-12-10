@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 @MainActor
@@ -30,6 +31,7 @@ final class RankingModel {
             guard key == self.key + "|\(filter.rawValue)" else { return } // the user switched tabs meanwhile
             videos = page.videos
             nextOffset = page.nextOffset
+            loadMoreFailures = 0
             refreshedAt = page.refreshedAt
             sourceOffline = page.error != nil
             error = nil
@@ -41,13 +43,23 @@ final class RankingModel {
         }
     }
 
+    /// Failed next-page requests in a row; each one re-arms the spinner's request after a pause.
+    private(set) var loadMoreFailures = 0
+
     func loadMore(filter: ContentFilter) async {
         guard let offset = nextOffset, !isLoadingMore else { return }
         isLoadingMore = true
         defer { isLoadingMore = false }
-        if let page = try? await api.feed(range: range, sort: sort, offset: offset, limit: 30, filter: filter) {
+        do {
+            let page = try await api.feed(range: range, sort: sort, offset: offset, limit: 30, filter: filter)
+            guard offset == nextOffset else { return } // a reload replaced the list meanwhile
             videos = FeedMerge.merge(videos, page.videos).list
             nextOffset = page.nextOffset
+            loadMoreFailures = 0
+        } catch is CancellationError {
+        } catch let e as URLError where e.code == .cancelled {
+        } catch {
+            loadMoreFailures += 1
         }
     }
 }
@@ -73,6 +85,10 @@ struct RankingView: View {
     @AppStorage(Settings.pairingKey) private var pairing = Pairing.straight.rawValue
     @AppStorage(Settings.adsKey) private var adsLevel = ContentLevel.hide.rawValue
     @AppStorage(Settings.tallOnlyKey) private var tallOnly = false
+    @Query private var liked: [SavedVideo]
+    /// Videos already liked when this list loaded: Likes has them, so Top leaves them out. One liked
+    /// while browsing stays put (with its filled heart) until the list loads again.
+    @State private var likedBefore: Set<String> = []
     private var filter: ContentFilter { Settings.contentFilter(sensitive: sensitiveLevel, adult: adultLevel, people: peopleLevel,
                                                                    memes: memesLevel, violence: violenceLevel, ads: adsLevel, pairing: pairing) }
 
@@ -85,7 +101,10 @@ struct RankingView: View {
                 }
             }
             .contentMargins(.bottom, barHeight)
-            .refreshable { await model.load(filter: filter, force: true) }
+            .refreshable {
+                likedBefore = Set(liked.map(\.videoID))
+                await model.load(filter: filter, force: true)
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { BrandMark(height: 22) }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -113,6 +132,7 @@ struct RankingView: View {
                 PlayerScreen(videos: target.videos, startIndex: target.index)
             }
             .task(id: model.key + filter.rawValue) {
+                likedBefore = Set(liked.map(\.videoID))
                 await model.load(filter: filter)
             }
             .task {
@@ -120,6 +140,9 @@ struct RankingView: View {
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(120))
                     if Task.isCancelled { break }
+                    // Reloading puts the list back to its first page, so it waits while the viewer is
+                    // further down; pulling to refresh still reloads.
+                    guard model.videos.count <= 30 else { continue }
                     await model.load(filter: filter, force: true)
                 }
             }
@@ -163,9 +186,10 @@ struct RankingView: View {
         .padding(.top, 8)
     }
 
-    /// The ranking as shown: with "Portrait Only" on, just the portrait videos.
+    /// The ranking as shown: without videos liked before it loaded, and with "Portrait Only" on, just
+    /// the portrait videos.
     private var shown: [Video] {
-        tallOnly ? model.videos.filter { $0.video.aspectRatio < 0.9 } : model.videos
+        model.videos.filter { !likedBefore.contains($0.id) && (!tallOnly || $0.video.aspectRatio < 0.9) }
     }
 
     @ViewBuilder private var content: some View {
@@ -188,7 +212,7 @@ struct RankingView: View {
             }
         } else {
             let list = shown
-            if list.isEmpty {
+            if list.isEmpty && tallOnly {
                 StatusView(
                     title: "No tall videos here yet",
                     message: "None of the videos loaded so far are vertical. Try another time range, or turn off Portrait Only.",
@@ -199,10 +223,18 @@ struct RankingView: View {
             VideoGrid(videos: list, showRank: model.sort.showsRank) { index in
                 player = PlayerTarget(videos: list, index: index)
             }
-            if model.nextOffset != nil {
+            if let next = model.nextOffset {
+                // Keyed by the next page and the failures so far: the spinner stays on screen while
+                // pages arrive, and a plain .task would ask only once (the list stopped at 60).
                 ProgressView()
                     .frame(maxWidth: .infinity, minHeight: 60)
-                    .task { await model.loadMore(filter: filter) }
+                    .task(id: "\(next)-\(model.loadMoreFailures)") {
+                        if model.loadMoreFailures > 0 {
+                            try? await Task.sleep(for: .seconds(min(2 * model.loadMoreFailures, 20)))
+                            if Task.isCancelled { return }
+                        }
+                        await model.loadMore(filter: filter)
+                    }
             }
         }
     }
