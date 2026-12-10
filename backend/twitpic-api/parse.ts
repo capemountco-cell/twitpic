@@ -149,21 +149,33 @@ export const VISUAL_TAGS = [
 
 /** Tags that show bare skin: a picture with none of these and no person is seldom 18+. */
 const SKIN_TAGS = ["nude", "topless", "lingerie", "bikini"];
+/** Settings that are seldom 18+ without bare skin: performances, sport, news, music, games. */
+const PUBLIC_TAGS = ["stage", "studio", "sports", "news", "music", "gaming", "comedy", "talking"];
 /** A picture with no person and no bare skin counts as 18+ only from this sexual score up. */
 export const NO_PERSON_ADULT = 0.8;
+/** A picture in a PUBLIC_TAGS setting, with no bare skin, counts as 18+ only from this score up. */
+export const PUBLIC_ADULT = 0.7;
 
 /**
- * True when a video scored as 18+ should not count as 18+: its picture shows no person and no bare
- * skin (a doodle, a meme or a screenshot can score 0.5 or more), and its score is below
- * NO_PERSON_ADULT, which explicit drawings still reach. Unknown people or tags never overrule.
+ * The sexual score a video needs to count as 18+, given what its picture shows; 0 when the usual
+ * bar applies. No person and no bare skin (a doodle scored 0.56) needs NO_PERSON_ADULT; a stage,
+ * studio, sport or music setting with no bare skin (a music snippet scored 0.57) needs PUBLIC_ADULT.
+ * Unknown people or tags never raise it.
  */
+export function adultBar(people: string | null | undefined, tags: string[] | null | undefined) {
+  if (!tags || tags.some((t) => SKIN_TAGS.includes(t))) return 0;
+  if (people === "none") return NO_PERSON_ADULT;
+  if (tags.some((t) => PUBLIC_TAGS.includes(t))) return PUBLIC_ADULT;
+  return 0;
+}
+
+/** True when a video scored as 18+ falls short of the bar its picture sets (see adultBar). */
 export function notReallyAdult(
   people: string | null | undefined,
   tags: string[] | null | undefined,
   score: number,
 ): boolean {
-  if (people !== "none" || !tags) return false;
-  return score < NO_PERSON_ADULT && !tags.some((t) => SKIN_TAGS.includes(t));
+  return score < adultBar(people, tags);
 }
 
 /** The tag that marks a poster as X's takedown or unavailable card rather than footage. */

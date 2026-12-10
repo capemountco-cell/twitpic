@@ -95,7 +95,7 @@ import {
   REMOVED_TAG,
   posterReplaced,
   notReallyAdult,
-  NO_PERSON_ADULT,
+  adultBar,
   TOPICS,
   parseTopics,
   topicWhere,
@@ -1134,7 +1134,7 @@ async function checkAdult(ids: string[]): Promise<Set<string>> {
       const row = rows[next++]!;
       const result = await isAdult(row);
       if (result === null) continue; // left unchecked; a later request tries again
-      // A picture with no person or bare skin isn't 18+ below NO_PERSON_ADULT (a doodle scored 0.56).
+      // Some pictures need a higher score to be 18+ (see adultBar): a doodle scored 0.56.
       const verdict =
         result.verdict === true && notReallyAdult(row.people, row.visual_tags, result.sexual)
           ? false
@@ -1360,19 +1360,18 @@ async function lookBackfill(req: Request, p: URLSearchParams): Promise<Response>
 type Look = { people: People; tags: string[]; scene: string[] };
 
 /**
- * When the look finds no person and no bare skin, a video already marked 18+ on a score below
- * NO_PERSON_ADULT stops counting as 18+ (the 18+ check can run before the look, or after it).
+ * When the look shows a picture that needs a higher score to be 18+ (no person, or a stage or sport
+ * setting, without bare skin), a video already marked 18+ below that bar stops counting as 18+. The
+ * 18+ check can run before the look or after it, so both apply the bar.
  */
 async function undoAdultWithoutPerson(id: string, look: Look): Promise<void> {
-  if (!notReallyAdult(look.people, look.tags, 0)) return;
-  await db(
-    `twitpic_videos?tweet_id=eq.${id}&adult=is.true&hidden=is.false&adult_score=lt.${NO_PERSON_ADULT}`,
-    {
-      method: "PATCH",
-      headers: { Prefer: "return=minimal" },
-      body: JSON.stringify({ adult: false }),
-    },
-  ).catch(() => {});
+  const bar = adultBar(look.people, look.tags);
+  if (!bar) return;
+  await db(`twitpic_videos?tweet_id=eq.${id}&adult=is.true&hidden=is.false&adult_score=lt.${bar}`, {
+    method: "PATCH",
+    headers: { Prefer: "return=minimal" },
+    body: JSON.stringify({ adult: false }),
+  }).catch(() => {});
 }
 
 /** The row update for a look: scene words go in visual_tags behind SCENE_PREFIX. */

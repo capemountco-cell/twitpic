@@ -859,6 +859,13 @@ describe("notReallyAdult", () => {
     expect(notReallyAdult("none", ["cartoon", "text-on-screen"], 0.564)).toBe(true);
     expect(notReallyAdult("none", ["cartoon"], 0.9)).toBe(false);
   });
+  it("asks more of a stage, studio or sport setting without bare skin", () => {
+    expect(notReallyAdult("mixed", ["stage", "dancing", "solo"], 0.57)).toBe(true);
+    expect(notReallyAdult("male", ["studio", "talking"], 0.68)).toBe(true);
+    expect(notReallyAdult("mixed", ["stage", "dancing"], 0.75)).toBe(false);
+    expect(notReallyAdult("female", ["stage", "lingerie"], 0.55)).toBe(false);
+    expect(notReallyAdult("female", ["bedroom", "posing"], 0.57)).toBe(false);
+  });
   it("keeps pictures with a person, bare skin, or not looked at yet", () => {
     expect(notReallyAdult("female", ["posing"], 0.55)).toBe(false);
     expect(notReallyAdult("none", ["cartoon", "nude"], 0.55)).toBe(false);
