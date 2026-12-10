@@ -147,7 +147,7 @@ struct LiveFeedView: View {
 
     private var topBar: some View {
         ZStack {
-            BrandMark(dark: true)
+            BrandMark()
                 .shadow(radius: 4)
             HStack {
                 Button { soundOn.toggle() } label: {

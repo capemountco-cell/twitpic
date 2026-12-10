@@ -191,13 +191,13 @@ struct RankingView: View {
     }
 }
 
-/// The "xvideo" wordmark, centered in the top bar.
+/// The "xvideo" wordmark (bold italic, white), centered in the top bar.
 struct BrandMark: View {
-    var dark = false
-
     var body: some View {
-        (Text("x").foregroundStyle(dark ? Color.white : Color.primary) + Text("video").foregroundStyle(Theme.accent))
-            .font(.system(size: 22, weight: .heavy))
+        Image("Wordmark")
+            .resizable()
+            .scaledToFit()
+            .frame(height: 24)
             .accessibilityLabel("xvideo")
             .accessibilityAddTraits(.isHeader)
     }
