@@ -300,6 +300,12 @@ export function parsePairing(v: string | null): Pairing {
   return v === "straight" || v === "gay" || v === "lesbian" ? v : "all";
 }
 
+/** The filter term that leaves out videos of men together (see topicWhere). */
+const MEN_TOGETHER_HIDDEN =
+  "or(people.is.null,people.neq.male,and(or(adult.is.null,adult.is.false)," +
+  "or(visual_tags.is.null,visual_tags.not.ov.{couple,nude,topless}," +
+  "visual_tags.cs.{solo})))";
+
 /** The pairing tags a viewer's choice hides. */
 export function pairingHides(p: Pairing): string[] {
   if (p === "all") return [];
@@ -328,10 +334,10 @@ export function topicWhere(levels: TopicLevels, pairing: Pairing = "all"): strin
   const terms = hide.map((t) => `or(visual_tags.is.null,visual_tags.not.cs.{${TOPICS[t]}})`);
   const pairs = pairingHides(pairing);
   if (pairs.length) terms.push(`or(visual_tags.is.null,visual_tags.not.ov.{${pairs.join(",")}})`);
-  // The vision model seldom tags who is together in an explicit picture, so for Straight and Lesbian
-  // an 18+ video that shows only men counts as two men too.
-  if (pairs.includes(PAIR_TAGS.gay))
-    terms.push("or(adult.is.null,adult.is.false,people.is.null,people.neq.male)");
+  // The vision model seldom tags who is together in an intimate or explicit picture, so for Straight
+  // and Lesbian a video showing only men counts as two men too when it is 18+, a couple, or nude
+  // with more than one person: two men in anything sensual belongs under Gay, whatever the caption.
+  if (pairs.includes(PAIR_TAGS.gay)) terms.push(MEN_TOGETHER_HIDDEN);
   if (terms.length) parts.push(`and=(${terms.join(",")})`);
   return parts.join("&");
 }

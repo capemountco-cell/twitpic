@@ -1383,9 +1383,12 @@ async function lookOf(poster: string): Promise<Look | null> {
               'women or girls, "male" if men or boys, "mixed" if both clearly appear, "none" if no ' +
               "person is clearly visible. tags: up to 8 that clearly fit, only from this list: " +
               VISUAL_TAGS.join(", ") +
-              ". When two people share a romantic or sexual moment (kissing, intimate " +
-              'embrace, sex), add "pair-mf" for a man and a woman, "pair-mm" for two men, ' +
-              '"pair-ff" for two women; judge only from what is shown, never guess. ' +
+              ". When two or more people share a romantic, sensual or sexual moment (kissing, " +
+              "cuddling, in bed together, touching or undressing each other, any sex act, " +
+              'explicit or not), add "pair-mf" if a man and a woman, "pair-mm" if only men, ' +
+              '"pair-ff" if only women. Always add it for explicit pictures too: it is used ' +
+              "only to filter, so leaving it out shows people what they chose not to see. " +
+              "Judge from what is shown, not the caption. " +
               'Use "promo" when the video is an ad or promotion: a product, app or software ' +
               "showcase or demo, a branded promo graphic or launch card, a sales pitch, a " +
               "giveaway or a sponsored spot. " +
