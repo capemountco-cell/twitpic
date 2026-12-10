@@ -15,6 +15,7 @@ import { reportLovableError } from "../lib/lovable-error-reporting";
 import { Toaster } from "@/components/ui/sonner";
 import { TopNotice } from "@/components/twitpic/TopNotice";
 import { installTv } from "@/lib/twitpic/tv";
+import { ADSENSE_CLIENT, useSafeModeAds } from "@/lib/twitpic/ads";
 
 function NotFoundComponent() {
   return (
@@ -94,6 +95,8 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { property: "og:description", content: "Trending videos on X, ranked and refreshed live." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
+      // AdSense site ownership. The ad script itself loads only in safe mode (useSafeModeAds).
+      { name: "google-adsense-account", content: ADSENSE_CLIENT },
     ],
     links: [
       {
@@ -114,14 +117,6 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
       { rel: "icon", href: "/favicon.ico", sizes: "any" },
       { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
-    ],
-    scripts: [
-      // Google AdSense (publisher ca-pub-2556813739464984), on every page; public/ads.txt matches it.
-      {
-        src: "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-2556813739464984",
-        async: true,
-        crossOrigin: "anonymous",
-      },
     ],
   }),
   shellComponent: RootShell,
@@ -148,6 +143,8 @@ function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   // On a smart-TV browser: remote navigation (arrows, OK, Back) and big focus rings.
   useEffect(() => installTv(), []);
+  // Google ads, only while sensitive and 18+ videos are hidden.
+  useSafeModeAds();
 
   return (
     <QueryClientProvider client={queryClient}>
