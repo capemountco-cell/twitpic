@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { sortSearchResults } from "@/lib/twitpic/types";
 import {
   looksRemoved,
+  posterReplaced,
   parseTopics,
   topicWhere,
   colorSignature,
@@ -849,6 +850,26 @@ describe("looksRemoved", () => {
     expect(looksRemoved({ poster_hash: "::", visual_tags: null })).toBe(false);
     expect(looksRemoved({ poster_hash: "::", visual_tags: ["sports"] })).toBe(false);
     expect(looksRemoved({ poster_hash: "a:b:c", visual_tags: [] })).toBe(false);
+  });
+});
+
+describe("posterReplaced", () => {
+  const was = "7587075d334f4f3e:4585475cbbab4ece:29c68f1efb619b8f|2400";
+  it("spots a poster swapped for X's takedown card", () => {
+    expect(posterReplaced(was, "::")).toBe(true);
+    expect(posterReplaced(was, "::|ff00")).toBe(true);
+    expect(posterReplaced(was, "8a78f8a2ccb0b0c1:0000:0000|00")).toBe(true);
+  });
+  it("keeps the same picture, re-encoded or unchanged", () => {
+    expect(posterReplaced(was, was)).toBe(false);
+    expect(posterReplaced(was, "7587075d334f4f3f:4585475cbbab4ece:29c68f1efb619b8f|2400")).toBe(
+      false,
+    );
+  });
+  it("leaves posters that were flat or unhashed when stored as they were judged", () => {
+    expect(posterReplaced("::", "::")).toBe(false);
+    expect(posterReplaced(null, "::")).toBe(false);
+    expect(posterReplaced(was, "")).toBe(false);
   });
 });
 

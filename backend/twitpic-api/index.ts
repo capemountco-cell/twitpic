@@ -93,6 +93,7 @@ import {
   parseLookAnswer,
   VISUAL_TAGS,
   REMOVED_TAG,
+  posterReplaced,
   TOPICS,
   parseTopics,
   topicWhere,
@@ -989,6 +990,70 @@ async function hideDeadPosters(): Promise<void> {
   }
 }
 
+// ---------- takedowns after a video was stored ----------
+
+// The poster check above runs once, when a video is first stored. A copyright takedown that comes
+// later swaps the poster and the video for X's "Video not displayed" card at the same addresses, so
+// each video is looked at again as it is served: at most every RECHECK_MS per poster per isolate.
+const RECHECK_MS = 15 * 60_000;
+/** How long a page waits for its checks; the rest finish after the answer is sent. */
+const RECHECK_WAIT_MS = 1200;
+const posterCheckedAt = new Map<string, number>();
+/** Posters found taken down by this isolate, left out of every answer even from a cached page. */
+const takenDown = new Set<string>();
+
+async function posterTakenDown(v: Video): Promise<boolean> {
+  let now: string;
+  try {
+    now = await posterHash(v.video.poster);
+  } catch (e) {
+    // Gone outright; a timeout or rate limit is no proof, so that poster is checked again later.
+    if (/poster (404|410)\b/.test(String(e))) return true;
+    posterCheckedAt.delete(v.video.poster ?? "");
+    return false;
+  }
+  return posterReplaced(v.posterHash, now);
+}
+
+/** Hides every stored video that shares this poster: one takedown removes all its reposts. */
+async function hideTakenDown(poster: string): Promise<void> {
+  const r = await db(`twitpic_videos?poster_url=eq.${encodeURIComponent(poster)}&hidden=is.false`, {
+    method: "PATCH",
+    headers: { Prefer: "return=representation" },
+    body: JSON.stringify({ hidden: true }),
+  }).catch(() => null);
+  if (r?.ok) console.log(`hid ${((await r.json()) as unknown[]).length} taken-down videos`, poster);
+}
+
+/**
+ * The videos of a page minus any taken down since they were stored. Posters not checked lately are
+ * read again (in parallel); the page waits up to RECHECK_WAIT_MS for them, then goes without.
+ */
+async function withoutTakenDown(videos: Video[]): Promise<Video[]> {
+  const now = Date.now();
+  const due = videos.filter((v) => {
+    const p = v.video.poster;
+    if (!p || takenDown.has(p)) return false;
+    const at = posterCheckedAt.get(p);
+    return at === undefined || now - at > RECHECK_MS;
+  });
+  if (posterCheckedAt.size > 20_000) posterCheckedAt.clear();
+  const checks = [...new Map(due.map((v) => [v.video.poster!, v])).values()].map(async (v) => {
+    const poster = v.video.poster!;
+    posterCheckedAt.set(poster, Date.now());
+    if (await posterTakenDown(v)) {
+      takenDown.add(poster);
+      await hideTakenDown(poster);
+    }
+  });
+  if (checks.length) {
+    const all = Promise.allSettled(checks);
+    background(all);
+    await Promise.race([all, new Promise((r) => setTimeout(r, RECHECK_WAIT_MS))]);
+  }
+  return videos.filter((v) => !v.video.poster || !takenDown.has(v.video.poster));
+}
+
 // ---------- 18+ check (which sensitive videos are adult content) ----------
 
 // OpenAI's moderation model scores a post's text and poster for sexual content apart from violence,
@@ -1471,7 +1536,8 @@ async function feed(req: Request, p: URLSearchParams): Promise<Response> {
       : await build();
   // A filtered page depends on the device's unlock, so shared caches must not keep it.
   const personal = people !== "all" || Object.keys(parseTopics(p)).length > 0;
-  return json(body, 200, personal ? 0 : 30);
+  const shown = { ...body, videos: await withoutTakenDown(body.videos) };
+  return json(shown, 200, personal ? 0 : 30);
 }
 
 /** How long a ranking page is served from memory as it is… */
@@ -2920,7 +2986,7 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
         .join(" "),
   );
   return json({
-    videos,
+    videos: await withoutTakenDown(videos),
     personalized: taste.size > 0,
     refreshedAt: lastRefresh(states[0] ?? null),
     error:

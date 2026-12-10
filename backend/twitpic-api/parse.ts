@@ -162,6 +162,31 @@ export function looksRemoved(row: {
   if (tags?.includes(REMOVED_TAG)) return true;
   return row.poster_hash === "::" && Array.isArray(tags) && tags.length === 0;
 }
+
+/**
+ * True when a video's poster, read again now, shows it was taken down after we stored it. X swaps the
+ * poster (and the video) at the same address for its "Video not displayed" card, which reads as a
+ * flat image ("::…") or as a different picture altogether. A poster that was already flat stays as
+ * it was judged when stored. `was` and `now` are poster_hash values ("dhash:…|colour").
+ */
+export function posterReplaced(was: string | null | undefined, now: string): boolean {
+  if (!was || !now) return false;
+  const flat = (h: string) => h.startsWith(":");
+  if (flat(now)) return !flat(was);
+  const a = now.slice(0, 16);
+  const b = was.slice(0, 16);
+  if (!/^[0-9a-f]{16}$/.test(a) || !/^[0-9a-f]{16}$/.test(b)) return false;
+  let bits = 0;
+  for (let i = 0; i < 16; i += 4) {
+    let x = parseInt(a.slice(i, i + 4), 16) ^ parseInt(b.slice(i, i + 4), 16);
+    while (x) {
+      bits += x & 1;
+      x >>= 1;
+    }
+  }
+  // The same picture re-encoded differs by a few bits; a new one by about half of the 64.
+  return bits > 20;
+}
 const VISUAL_TAG_SET: ReadonlySet<string> = new Set(VISUAL_TAGS);
 
 /** Scene words are stored in visual_tags behind this prefix, beside the VISUAL_TAGS. */
