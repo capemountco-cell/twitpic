@@ -494,14 +494,15 @@ struct StatsRow: View {
 }
 
 extension View {
-    /// The top header, 12 pt taller than the navigation bar: one frosted band from the top of the
-    /// screen to a little below the bar's buttons, so the content never runs up against them.
+    /// The top header, 12 pt taller than the navigation bar: one solid band in the page's own
+    /// background colour (black in dark mode) from the top of the screen to a little below the
+    /// bar's buttons, with no divider, so it reads as part of the page and the content never runs
+    /// up against the buttons.
     func roomyHeader() -> some View {
         safeAreaInset(edge: .top, spacing: 0) {
             Color.clear
                 .frame(height: 12)
-                .overlay(alignment: .bottom) { Divider() }
-                .background(.bar, ignoresSafeAreaEdges: .top)
+                .background(Color(uiColor: .systemBackground), ignoresSafeAreaEdges: .top)
         }
         .toolbarBackground(.hidden, for: .navigationBar)
     }
