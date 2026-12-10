@@ -208,7 +208,12 @@ function background(job: Promise<unknown>): void {
   if (rt) rt.waitUntil(job);
 }
 
-function cached<T>(key: string, freshMs: number, staleMs: number, load: () => Promise<T>): Promise<T> {
+function cached<T>(
+  key: string,
+  freshMs: number,
+  staleMs: number,
+  load: () => Promise<T>,
+): Promise<T> {
   const now = Date.now();
   const hit = memo.get(key);
   const reload = (): Promise<T> => {
@@ -1273,9 +1278,15 @@ async function feed(req: Request, p: URLSearchParams): Promise<Response> {
   const body =
     people === "all"
       ? await cached(
-          ["feed", range, sort, limit, offset, where, ...states.map((x) => x?.fetched_at ?? "")].join(
-            "|",
-          ),
+          [
+            "feed",
+            range,
+            sort,
+            limit,
+            offset,
+            where,
+            ...states.map((x) => x?.fetched_at ?? ""),
+          ].join("|"),
           FEED_FRESH_MS,
           FEED_STALE_MS,
           build,
