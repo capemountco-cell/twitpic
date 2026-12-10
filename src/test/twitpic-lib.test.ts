@@ -138,6 +138,7 @@ describe("playback settings", () => {
       people: "all",
       memes: "show",
       violence: "show",
+      pairing: "straight",
     });
     expect(parseSettings("{oops")).toEqual(DEFAULT_SETTINGS);
     expect(parseSettings(JSON.stringify({ autoplayPreviews: false, soundOnOpen: "x" }))).toEqual({
@@ -151,6 +152,7 @@ describe("playback settings", () => {
       people: "all",
       memes: "show",
       violence: "show",
+      pairing: "straight",
     });
   });
 });

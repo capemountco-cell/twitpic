@@ -44,6 +44,7 @@ function withContent(u: URL, content: Content = readSettings()) {
   if (c.people) u.searchParams.set("people", c.people);
   if (c.memes) u.searchParams.set("memes", c.memes);
   if (c.violence) u.searchParams.set("violence", c.violence);
+  if (c.pair) u.searchParams.set("pair", c.pair);
 }
 
 /** The same choice in a POST body: safe true / false / "only", adult "hide" / "show" / "only". */

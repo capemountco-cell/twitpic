@@ -99,6 +99,8 @@ struct ContentFilter: Equatable {
     /// Paid topic filters (one-time coin unlock each), from the server's vision tags. Show by default.
     var memes: ContentLevel = .show
     var violence: ContentLevel = .show
+    /// Who is shown together in romantic or sexual moments. Straight by default.
+    var pairing: Pairing = .straight
 
     static let safe = ContentFilter()
 
@@ -127,6 +129,7 @@ struct ContentFilter: Equatable {
     var rawValue: String {
         "\(sensitive.rawValue)-\(adult.rawValue)" + (people == .all ? "" : "-\(people.rawValue)")
             + (memes == .show ? "" : "-m\(memes.rawValue)") + (violence == .show ? "" : "-v\(violence.rawValue)")
+            + (pairing == .all ? "" : "-p\(pairing.rawValue)")
     }
 
     /// The query items for GET requests (nothing for the defaults).
@@ -135,7 +138,22 @@ struct ContentFilter: Equatable {
          adultParam.map { URLQueryItem(name: "adult", value: $0) },
          people == .all ? nil : URLQueryItem(name: "people", value: people.rawValue),
          memes == .show ? nil : URLQueryItem(name: "memes", value: memes.rawValue),
-         violence == .show ? nil : URLQueryItem(name: "violence", value: violence.rawValue)].compactMap { $0 }
+         violence == .show ? nil : URLQueryItem(name: "violence", value: violence.rawValue),
+         pairing == .all ? nil : URLQueryItem(name: "pair", value: pairing.rawValue)].compactMap { $0 }
+    }
+}
+
+/// Which couples show in romantic or sexual moments. Videos without such a moment always show.
+enum Pairing: String, CaseIterable, Identifiable {
+    case straight, gay, lesbian, all
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .straight: "Straight"
+        case .gay: "Gay"
+        case .lesbian: "Lesbian"
+        case .all: "All"
+        }
     }
 }
 
@@ -149,6 +167,8 @@ enum Settings {
     /// Memes and Violence: hide, show or only (ContentLevel raw values). Hide and Only need the unlock.
     static let memesKey = "memesLevel"
     static let violenceKey = "violenceLevel"
+    /// Straight, gay, lesbian or all (a Pairing raw value). Free; straight by default.
+    static let pairingKey = "pairing"
     /// Set once the viewer has confirmed they are 18 or older.
     static let ageConfirmedKey = "ageConfirmed"
     /// Set once the first-launch age question has been answered (either way).
@@ -162,12 +182,14 @@ enum Settings {
     static let showOnXKey = "showOnX"
 
     static func contentFilter(sensitive: String, adult: String, people: String = "",
-                              memes: String = "", violence: String = "") -> ContentFilter {
+                              memes: String = "", violence: String = "",
+                              pairing: String = Pairing.straight.rawValue) -> ContentFilter {
         ContentFilter(sensitive: ContentLevel(rawValue: sensitive) ?? .hide,
                       adult: ContentLevel(rawValue: adult) ?? .hide,
                       people: PeopleFilter(rawValue: people) ?? .all,
                       memes: ContentLevel(rawValue: memes) ?? .show,
-                      violence: ContentLevel(rawValue: violence) ?? .show)
+                      violence: ContentLevel(rawValue: violence) ?? .show,
+                      pairing: Pairing(rawValue: pairing) ?? .straight)
     }
 
     static func contentFilter(_ defaults: UserDefaults = .standard) -> ContentFilter {
@@ -175,7 +197,8 @@ enum Settings {
                       adult: defaults.string(forKey: adultKey) ?? "",
                       people: defaults.string(forKey: peopleKey) ?? "",
                       memes: defaults.string(forKey: memesKey) ?? "",
-                      violence: defaults.string(forKey: violenceKey) ?? "")
+                      violence: defaults.string(forKey: violenceKey) ?? "",
+                      pairing: defaults.string(forKey: pairingKey) ?? "")
     }
 
     /// The age gate's answer: sensitive and 18+ videos on for adults, safe videos only otherwise.

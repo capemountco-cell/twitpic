@@ -70,9 +70,10 @@ struct RankingView: View {
     @AppStorage(Settings.peopleKey) private var peopleLevel = PeopleFilter.all.rawValue
     @AppStorage(Settings.memesKey) private var memesLevel = ContentLevel.show.rawValue
     @AppStorage(Settings.violenceKey) private var violenceLevel = ContentLevel.show.rawValue
+    @AppStorage(Settings.pairingKey) private var pairing = Pairing.straight.rawValue
     @AppStorage(Settings.tallOnlyKey) private var tallOnly = false
     private var filter: ContentFilter { Settings.contentFilter(sensitive: sensitiveLevel, adult: adultLevel, people: peopleLevel,
-                                                                   memes: memesLevel, violence: violenceLevel) }
+                                                                   memes: memesLevel, violence: violenceLevel, pairing: pairing) }
 
     var body: some View {
         NavigationStack {

@@ -96,6 +96,7 @@ import {
   TOPICS,
   parseTopics,
   topicWhere,
+  parsePairing,
   topicCost,
   type Topic,
   type TopicLevels,
@@ -1152,8 +1153,8 @@ const peopleReady = () => !!adultKey() && Date.now() >= peoplePausedUntil;
  * Videos tagged before this time get one more look, for what the look has gained since (the meme
  * and violence tags, then the scene description used to find other recordings of a moment).
  */
-const RELOOK_KEY = "look:scene";
-const TOPIC_TAGS_SINCE = "2026-12-10T16:00:00Z";
+const RELOOK_KEY = "look:pairs";
+const TOPIC_TAGS_SINCE = "2026-12-31T00:00:00Z";
 let relookRunning = false;
 
 /**
@@ -1311,7 +1312,10 @@ async function lookOf(poster: string): Promise<Look | null> {
               'women or girls, "male" if men or boys, "mixed" if both clearly appear, "none" if no ' +
               "person is clearly visible. tags: up to 8 that clearly fit, only from this list: " +
               VISUAL_TAGS.join(", ") +
-              '. Use "meme" for a meme or reaction/joke edit (captioned image or clip, ' +
+              ". When two people share a romantic or sexual moment (kissing, intimate " +
+              'embrace, sex), add "pair-mf" for a man and a woman, "pair-mm" for two men, ' +
+              '"pair-ff" for two women; judge only from what is shown, never guess. ' +
+              'Use "meme" for a meme or reaction/joke edit (captioned image or clip, ' +
               'impact text, a known meme template). Use "violence" for fighting, assault, weapons ' +
               "used on people, shootings, blood or injuries, accidents with people hurt." +
               ' Use "removed-notice" (alone) when the picture is a notice instead of footage, such ' +
@@ -1421,7 +1425,11 @@ async function feed(req: Request, p: URLSearchParams): Promise<Response> {
   const offset = Math.min(Math.max(Number(p.get("offset")) || 0, 0), 1_000_000);
   const plan = contentPlan(parseSafety(p.get("safe")), parseAdult(p.get("adult")));
   const [people, topics] = await Promise.all([peopleFilterFor(req, p), topicFilterFor(req, p)]);
-  const where = [plan.where, people === "all" ? "" : `people=eq.${people}`, topicWhere(topics)]
+  const where = [
+    plan.where,
+    people === "all" ? "" : `people=eq.${people}`,
+    topicWhere(topics, parsePairing(p.get("pair"))),
+  ]
     .filter(Boolean)
     .join("&");
   void classifyPendingPeople();
@@ -2698,7 +2706,11 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
   if (plan.pull !== "safe") background(checkPendingAdult().catch(() => {}));
   const states = await timed("states", pullStates("live", pulls, cfg.refreshMin));
   // Videos of any age: the viewer decides when they're done, not a date.
-  const filter = [plan.where, people === "all" ? "" : `people=eq.${people}`, topicWhere(topics)]
+  const filter = [
+    plan.where,
+    people === "all" ? "" : `people=eq.${people}`,
+    topicWhere(topics, parsePairing(p.get("pair"))),
+  ]
     .filter(Boolean)
     .join("&");
   // 18+ videos are loaded on their own as well, so a taste for them isn't cut off by the row limit

@@ -4,6 +4,7 @@ import { BackIcon, CoinIcon } from "@/components/twitpic/icons";
 import {
   ContentSettings,
   TopicSettings,
+  PairingSettings,
   PeopleSettings,
   PlaybackSettings,
   RecommendationSettings,
@@ -56,6 +57,7 @@ function SettingsPage() {
         </div>
         <ContentSettings />
         <TopicSettings />
+        <PairingSettings />
         <PeopleSettings />
         <PlaybackSettings />
         <RecommendationSettings />

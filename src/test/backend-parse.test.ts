@@ -7,6 +7,7 @@ import {
   colorSignature,
   colorOf,
   sameEvent,
+  parsePairing,
   drawPlayButton,
   sceneWords,
   splitTags,
@@ -967,5 +968,19 @@ describe("link-preview play button", () => {
     expect(at(94, 42)).toBeLessThan(100);
     expect(at(5, 5)).toBe(100);
     expect(at(195, 95)).toBe(100);
+  });
+});
+
+describe("couples filter", () => {
+  it("hides the other pairings, keeps untagged videos, and is off for older apps", () => {
+    expect(parsePairing(null)).toBe("all");
+    expect(parsePairing("gay")).toBe("gay");
+    expect(topicWhere({}, "all")).toBe("");
+    expect(topicWhere({}, "straight")).toBe(
+      "and=(or(visual_tags.is.null,visual_tags.not.ov.{pair-mm,pair-ff}))",
+    );
+    expect(topicWhere({ memes: "hide" }, "lesbian")).toBe(
+      "and=(or(visual_tags.is.null,visual_tags.not.cs.{meme}),or(visual_tags.is.null,visual_tags.not.ov.{pair-mf,pair-mm}))",
+    );
   });
 });

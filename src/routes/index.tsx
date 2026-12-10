@@ -60,8 +60,8 @@ function Ranking() {
   const navigate = useNavigate({ from: "/" });
   const [open, setOpen] = useState<number | null>(null);
 
-  const { tallOnly, sensitive, adult, people, memes, violence } = useSettings();
-  const content = { sensitive, adult, people, memes, violence };
+  const { tallOnly, sensitive, adult, people, memes, violence, pairing } = useSettings();
+  const content = { sensitive, adult, people, memes, violence, pairing };
   // The ranking this browser last saw, drawn at once while the live one loads. Read after the
   // first render, so the server's HTML and the browser's first render still match.
   const snapKey = `feed:${range}:${sort}:${contentKey(content)}`;

@@ -96,6 +96,10 @@ export const VISUAL_TAGS = [
   // people
   "solo",
   "couple",
+  // who is shown together in a romantic or sexual moment (kissing, intimacy, sex)
+  "pair-mf",
+  "pair-mm",
+  "pair-ff",
   "group",
   // appearance
   "blonde",
@@ -257,6 +261,24 @@ export const TOPICS = { memes: "meme", violence: "violence" } as const;
 export type Topic = keyof typeof TOPICS;
 export type TopicLevels = Partial<Record<Topic, Adult>>;
 
+/**
+ * Which romantic or sexual pairings a viewer sees: "straight" (a man and a woman), "gay" (two men),
+ * "lesbian" (two women) or "all". Videos without such a moment are never affected.
+ */
+export type Pairing = "straight" | "gay" | "lesbian" | "all";
+const PAIR_TAGS = { straight: "pair-mf", gay: "pair-mm", lesbian: "pair-ff" } as const;
+
+/** The request's pairing; anything else (older apps send none) is "all". */
+export function parsePairing(v: string | null): Pairing {
+  return v === "straight" || v === "gay" || v === "lesbian" ? v : "all";
+}
+
+/** The pairing tags a viewer's choice hides. */
+export function pairingHides(p: Pairing): string[] {
+  if (p === "all") return [];
+  return Object.values(PAIR_TAGS).filter((t) => t !== PAIR_TAGS[p]);
+}
+
 /** Hide / Show / Only for each topic from the request (anything else is "show"). */
 export function parseTopics(p: URLSearchParams): TopicLevels {
   const out: TopicLevels = {};
@@ -271,15 +293,15 @@ export function parseTopics(p: URLSearchParams): TopicLevels {
  * The database filter for topic levels. "Only" keeps videos tagged with any of those topics;
  * "Hide" drops tagged ones but keeps videos the vision model hasn't looked at yet.
  */
-export function topicWhere(levels: TopicLevels): string {
+export function topicWhere(levels: TopicLevels, pairing: Pairing = "all"): string {
   const only = (Object.keys(levels) as Topic[]).filter((t) => levels[t] === "only");
   const hide = (Object.keys(levels) as Topic[]).filter((t) => levels[t] === "hide");
   const parts: string[] = [];
   if (only.length) parts.push(`visual_tags=ov.{${only.map((t) => TOPICS[t]).join(",")}}`);
-  if (hide.length) {
-    const terms = hide.map((t) => `or(visual_tags.is.null,visual_tags.not.cs.{${TOPICS[t]}})`);
-    parts.push(`and=(${terms.join(",")})`);
-  }
+  const terms = hide.map((t) => `or(visual_tags.is.null,visual_tags.not.cs.{${TOPICS[t]}})`);
+  const pairs = pairingHides(pairing);
+  if (pairs.length) terms.push(`or(visual_tags.is.null,visual_tags.not.ov.{${pairs.join(",")}})`);
+  if (terms.length) parts.push(`and=(${terms.join(",")})`);
   return parts.join("&");
 }
 
