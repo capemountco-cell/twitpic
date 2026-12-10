@@ -810,6 +810,50 @@ export function relevantOnly<T extends Searchable>(videos: T[], q: string): T[] 
   });
 }
 
+/**
+ * X's people matches for a search, best first: an account whose name or handle holds every word
+ * of the search ("Honey Sasha", @RealSashaHoney) is who the search is about, whatever its
+ * following; then accounts holding some of the words; followers break ties. X's own search leaves
+ * out most posts of accounts it flags as adult, so reading the right account is often the only way
+ * to find them.
+ */
+export function rankPeople<
+  U extends {
+    name?: unknown;
+    screen_name?: unknown;
+    userName?: unknown;
+    followers_count?: unknown;
+  },
+>(users: U[], q: string): U[] {
+  const terms = [...new Set(relevanceWords(q))].filter((t) => t.length >= 2).slice(0, 6);
+  const hits = (u: U) => {
+    const who = `${String(u.name ?? "")} ${String(u.screen_name ?? u.userName ?? "")}`
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, "");
+    return terms.filter((t) => who.includes(t)).length;
+  };
+  return users
+    .map((u) => ({ u, h: hits(u), f: Number(u.followers_count) || 0 }))
+    .sort((a, b) => {
+      const allA = terms.length > 0 && a.h === terms.length ? 1 : 0;
+      const allB = terms.length > 0 && b.h === terms.length ? 1 : 0;
+      return allB - allA || b.h - a.h || b.f - a.f;
+    })
+    .map((x) => x.u);
+}
+
+/** True when an account's name or handle holds every word of the search. */
+export function namesSearch(
+  u: { name?: unknown; screen_name?: unknown; userName?: unknown },
+  q: string,
+): boolean {
+  const terms = [...new Set(relevanceWords(q))].filter((t) => t.length >= 2);
+  const who = `${String(u.name ?? "")} ${String(u.screen_name ?? u.userName ?? "")}`
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "");
+  return terms.length > 0 && terms.every((t) => who.includes(t));
+}
+
 /** Videos in order of relevanceScore; equal scores keep the order they came in. */
 export function rankByRelevance<T extends Searchable>(videos: T[], q: string): T[] {
   return videos

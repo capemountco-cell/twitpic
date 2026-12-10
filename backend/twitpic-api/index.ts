@@ -96,6 +96,8 @@ import {
   TOPICS,
   parseTopics,
   topicWhere,
+  rankPeople,
+  namesSearch,
   parsePairing,
   topicCost,
   type Topic,
@@ -477,14 +479,17 @@ async function creatorVideos(
     seen.add(h);
     picks.push(pick);
   };
-  // Stored adult authors first (known to post videos), then X's people matches by followers.
+  // Accounts named by the search come first (the person searched for), then stored adult authors
+  // (known to post videos), then X's other people matches, those holding more of the words first.
+  const ranked = rankPeople(
+    users.filter((u) => (u?.screen_name || u?.userName) && u?.id),
+    raw,
+  );
+  const pick = (u: J) => ({ userId: String(u.id), userName: String(u.screen_name || u.userName) });
+  for (const u of ranked) if (namesSearch(u, raw)) add(pick(u));
   for (const r of stored) add({ userName: r.author_handle });
   for (const r of themed) add({ userName: r.author_handle });
-  const ranked = users
-    .filter((u) => (u?.screen_name || u?.userName) && u?.id)
-    .sort((a, b) => (Number(b.followers_count) || 0) - (Number(a.followers_count) || 0));
-  for (const u of ranked)
-    add({ userId: String(u.id), userName: String(u.screen_name || u.userName) });
+  for (const u of ranked) add(pick(u));
 
   const videos = await readTimelines(picks, deadline, handles);
   console.log(
@@ -1760,9 +1765,9 @@ async function search(req: Request, warm = false): Promise<Response> {
     (lim.searchPages > 1 ? `|p${lim.searchPages}l` : "") +
     (safety === "safe" ? "" : "|c") +
     (sensual ? "|x" : "") +
-    // "d2": pulled digging back in time and reading the profiles of adult results, so a thinner pull
-    // from before isn't reused.
-    "|d2";
+    // "d2": pulled digging back in time and reading the profiles of adult results; "d3": accounts
+    // named by the search are read first. A thinner pull from before isn't reused.
+    "|d3";
   const cost = lim.searchCost;
 
   const state = await getFetch(key);

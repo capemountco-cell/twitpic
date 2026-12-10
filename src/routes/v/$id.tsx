@@ -26,10 +26,9 @@ import {
 const GENERIC = "Watch this trending video from X on xvideo.";
 
 /**
- * The link-preview picture: the video's poster with a play button, made by the API. Off until the
- * API that makes it is deployed; until then previews show the plain poster.
+ * The link-preview picture: the video's poster with a play button, made by the API (action=og).
  */
-const PLAY_PREVIEWS = false;
+const PLAY_PREVIEWS = true;
 const previewImage = (id: string) =>
   PLAY_PREVIEWS ? `${API_BASE}?action=og&id=${encodeURIComponent(id)}` : null;
 

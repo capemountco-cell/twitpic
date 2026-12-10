@@ -7,6 +7,8 @@ import {
   colorSignature,
   colorOf,
   sameEvent,
+  rankPeople,
+  namesSearch,
   parsePairing,
   drawPlayButton,
   sceneWords,
@@ -991,5 +993,22 @@ describe("ads & promos filter", () => {
       "and=(or(visual_tags.is.null,visual_tags.not.cs.{promo}))",
     );
     expect(parseTopics(new URLSearchParams("ads=hide"))).toEqual({ ads: "hide" });
+  });
+});
+
+describe("people named by a search", () => {
+  const users = [
+    { name: "Honey Cash", screen_name: "honeycashh", followers_count: 90000 },
+    { name: "Sasha Colby", screen_name: "sashacolby", followers_count: 500000 },
+    { name: "Honey_Official", screen_name: "RealSashaHoney", followers_count: 4000 },
+  ];
+  it("puts the account whose name and handle hold every word first, whatever its following", () => {
+    expect(rankPeople(users, "Honey Sasha").map((u) => u.screen_name)).toEqual([
+      "RealSashaHoney",
+      "sashacolby",
+      "honeycashh",
+    ]);
+    expect(namesSearch(users[2]!, "honey sasha")).toBe(true);
+    expect(namesSearch(users[0]!, "honey sasha")).toBe(false);
   });
 });
