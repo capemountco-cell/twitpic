@@ -90,7 +90,7 @@ function Ranking() {
       (v) => !ids.has(v.id) && !!ids.add(v.id),
     );
   }, [q.data]);
-  // "Tall videos only": just the vertical ones.
+  // "Portrait Only": just the vertical ones.
   const videos = useMemo(() => (tallOnly ? all.filter((v) => isTall(v)) : all), [all, tallOnly]);
   const first = q.data?.pages[0];
 

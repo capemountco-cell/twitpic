@@ -3,7 +3,7 @@ import { SortIcon } from "./icons";
 import { useEffect, useRef, useState } from "react";
 import { SORT_OPTIONS, type Sort } from "@/lib/twitpic/types";
 
-/** "Trending ▾": the sort, plus a Tall videos only switch. */
+/** "Trending ▾": the sort, plus a Portrait Only switch. */
 export function SortMenu({
   sort,
   tallOnly,
@@ -85,7 +85,7 @@ export function SortMenu({
           >
             <span className="flex items-center gap-2">
               <RectangleVertical className="size-4" aria-hidden />
-              Tall videos only
+              Portrait Only
             </span>
             {tallOnly && <Check className="size-4 text-primary" aria-hidden />}
           </button>
