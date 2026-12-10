@@ -3,6 +3,7 @@ import { sortSearchResults } from "@/lib/twitpic/types";
 import {
   looksRemoved,
   posterReplaced,
+  notReallyAdult,
   parseTopics,
   topicWhere,
   colorSignature,
@@ -850,6 +851,19 @@ describe("looksRemoved", () => {
     expect(looksRemoved({ poster_hash: "::", visual_tags: null })).toBe(false);
     expect(looksRemoved({ poster_hash: "::", visual_tags: ["sports"] })).toBe(false);
     expect(looksRemoved({ poster_hash: "a:b:c", visual_tags: [] })).toBe(false);
+  });
+});
+
+describe("notReallyAdult", () => {
+  it("drops 18+ from a drawing with no person or skin unless it scores very high", () => {
+    expect(notReallyAdult("none", ["cartoon", "text-on-screen"], 0.564)).toBe(true);
+    expect(notReallyAdult("none", ["cartoon"], 0.9)).toBe(false);
+  });
+  it("keeps pictures with a person, bare skin, or not looked at yet", () => {
+    expect(notReallyAdult("female", ["posing"], 0.55)).toBe(false);
+    expect(notReallyAdult("none", ["cartoon", "nude"], 0.55)).toBe(false);
+    expect(notReallyAdult(null, null, 0.55)).toBe(false);
+    expect(notReallyAdult("none", null, 0.55)).toBe(false);
   });
 });
 

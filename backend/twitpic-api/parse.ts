@@ -147,6 +147,25 @@ export const VISUAL_TAGS = [
   "removed-notice",
 ] as const;
 
+/** Tags that show bare skin: a picture with none of these and no person is seldom 18+. */
+const SKIN_TAGS = ["nude", "topless", "lingerie", "bikini"];
+/** A picture with no person and no bare skin counts as 18+ only from this sexual score up. */
+export const NO_PERSON_ADULT = 0.8;
+
+/**
+ * True when a video scored as 18+ should not count as 18+: its picture shows no person and no bare
+ * skin (a doodle, a meme or a screenshot can score 0.5 or more), and its score is below
+ * NO_PERSON_ADULT, which explicit drawings still reach. Unknown people or tags never overrule.
+ */
+export function notReallyAdult(
+  people: string | null | undefined,
+  tags: string[] | null | undefined,
+  score: number,
+): boolean {
+  if (people !== "none" || !tags) return false;
+  return score < NO_PERSON_ADULT && !tags.some((t) => SKIN_TAGS.includes(t));
+}
+
 /** The tag that marks a poster as X's takedown or unavailable card rather than footage. */
 export const REMOVED_TAG = "removed-notice";
 

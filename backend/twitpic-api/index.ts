@@ -94,6 +94,8 @@ import {
   VISUAL_TAGS,
   REMOVED_TAG,
   posterReplaced,
+  notReallyAdult,
+  NO_PERSON_ADULT,
   TOPICS,
   parseTopics,
   topicWhere,
@@ -1086,6 +1088,8 @@ type AdultRow = {
   poster_url: string | null;
   text: string;
   author_name: string;
+  people?: string | null;
+  visual_tags?: string[] | null;
 };
 
 /** Checks these videos for 18+ after the response is sent. */
@@ -1118,7 +1122,7 @@ async function checkAdult(ids: string[]): Promise<Set<string>> {
   const adult = new Set<string>();
   if (!ids.length || !adultReady()) return adult;
   const r = await db(
-    `twitpic_videos?select=tweet_id,poster_url,text,author_name&adult=is.null&tweet_id=in.(${ids
+    `twitpic_videos?select=tweet_id,poster_url,text,author_name,people,visual_tags&adult=is.null&tweet_id=in.(${ids
       .map((i) => `"${i}"`)
       .join(",")})`,
   );
@@ -1130,7 +1134,11 @@ async function checkAdult(ids: string[]): Promise<Set<string>> {
       const row = rows[next++]!;
       const result = await isAdult(row);
       if (result === null) continue; // left unchecked; a later request tries again
-      const { verdict } = result;
+      // A picture with no person or bare skin isn't 18+ below NO_PERSON_ADULT (a doodle scored 0.56).
+      const verdict =
+        result.verdict === true && notReallyAdult(row.people, row.visual_tags, result.sexual)
+          ? false
+          : result.verdict;
       if (verdict) adult.add(row.tweet_id);
       const scores = { adult_score: result.sexual, minor_score: result.minors };
       await db(`twitpic_videos?tweet_id=eq.${row.tweet_id}`, {
@@ -1290,6 +1298,7 @@ async function classifyPendingPeople(): Promise<void> {
           headers: { Prefer: "return=minimal" },
           body: JSON.stringify(lookPatch(look)),
         });
+        await undoAdultWithoutPerson(row.tweet_id, look);
       }
     };
     await Promise.all(Array.from({ length: 6 }, worker));
@@ -1336,6 +1345,7 @@ async function lookBackfill(req: Request, p: URLSearchParams): Promise<Response>
       headers: { Prefer: "return=minimal" },
       body: JSON.stringify(lookPatch(look)),
     });
+    await undoAdultWithoutPerson(row.tweet_id, look);
     tagged++;
   };
   // Stops short of the server's time limit; what's left is there for the next call.
@@ -1348,6 +1358,22 @@ async function lookBackfill(req: Request, p: URLSearchParams): Promise<Response>
 }
 
 type Look = { people: People; tags: string[]; scene: string[] };
+
+/**
+ * When the look finds no person and no bare skin, a video already marked 18+ on a score below
+ * NO_PERSON_ADULT stops counting as 18+ (the 18+ check can run before the look, or after it).
+ */
+async function undoAdultWithoutPerson(id: string, look: Look): Promise<void> {
+  if (!notReallyAdult(look.people, look.tags, 0)) return;
+  await db(
+    `twitpic_videos?tweet_id=eq.${id}&adult=is.true&hidden=is.false&adult_score=lt.${NO_PERSON_ADULT}`,
+    {
+      method: "PATCH",
+      headers: { Prefer: "return=minimal" },
+      body: JSON.stringify({ adult: false }),
+    },
+  ).catch(() => {});
+}
 
 /** The row update for a look: scene words go in visual_tags behind SCENE_PREFIX. */
 function lookPatch(look: Look) {
