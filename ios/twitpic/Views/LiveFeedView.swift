@@ -188,6 +188,8 @@ private struct FeedCell: View {
     let bottomInset: CGFloat
     let onTap: () -> Void
     @State private var looper: LoopingPlayer?
+    /// True once the player has a frame to draw; until then the poster shows.
+    @State private var frameReady = false
     @State private var tracker: WatchTracker?
     @State private var paused = false
 
@@ -200,13 +202,23 @@ private struct FeedCell: View {
             Color.black
             AmbientBackdrop(url: video.video.poster)
             Group {
-                if let looper {
-                    PlayerLayerView(player: looper.player, gravity: fills ? .resizeAspectFill : .resizeAspect, background: .clear)
-                } else {
-                    Color.clear.overlay {
-                        AsyncImage(url: video.video.poster) { image in
-                            if fills { image.resizable().scaledToFill() } else { image.resizable().scaledToFit() }
-                        } placeholder: { Color.clear }
+                ZStack {
+                    // The still stays until the video has a frame to show, so a video that is still
+                    // starting shows its picture, not just the glow.
+                    if !frameReady {
+                        Color.clear.overlay {
+                            AsyncImage(url: video.video.poster) { image in
+                                if fills { image.resizable().scaledToFill() } else { image.resizable().scaledToFit() }
+                            } placeholder: { Color.clear }
+                        }
+                    }
+                    if let looper {
+                        PlayerLayerView(
+                            player: looper.player,
+                            gravity: fills ? .resizeAspectFill : .resizeAspect,
+                            background: .clear,
+                            onReady: { frameReady = true }
+                        )
                     }
                 }
             }
@@ -245,8 +257,11 @@ private struct FeedCell: View {
             Color.black.frame(height: 3).allowsHitTesting(false).accessibilityHidden(true)
         }
         .onChange(of: isNear, initial: true) { _, near in
-            if near, looper == nil { looper = LoopingPlayer(url: video.video.url) }
-            if !near { looper?.pause(); looper = nil }
+            if near, looper == nil {
+                frameReady = false
+                looper = LoopingPlayer(url: video.video.url)
+            }
+            if !near { looper?.pause(); looper = nil; frameReady = false }
         }
         .onDisappear { tracker?.finish(); tracker = nil }
         .onChange(of: isActive, initial: true) { _, active in syncPlayback(active) }

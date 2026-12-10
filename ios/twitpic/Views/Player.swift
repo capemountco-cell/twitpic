@@ -5,26 +5,50 @@ import SwiftData
 import SwiftUI
 
 /// Loops one video. Created lazily so off-screen cells hold no decoder.
+///
+/// One plain AVPlayer that seeks back to the start at the end. (AVPlayerLooper queues several
+/// copies of the item, and each copy downloads the video again.) It starts as soon as it has a
+/// frame to show instead of first building up a buffer.
 @MainActor
 final class LoopingPlayer: ObservableObject {
-    let player = AVQueuePlayer()
-    private var looper: AVPlayerLooper?
+    let player: AVPlayer
     @Published private(set) var failed = false
-    private var statusObservation: NSKeyValueObservation?
+    private var observations: [NSKeyValueObservation] = []
+    private var cancellables = Set<AnyCancellable>()
 
     init(url: URL) {
         let item = AVPlayerItem(url: url)
         item.preferredForwardBufferDuration = 4
-        looper = AVPlayerLooper(player: player, templateItem: item)
-        player.actionAtItemEnd = .advance
-        statusObservation = player.observe(\.currentItem?.status, options: [.new]) { [weak self] p, _ in
-            let failed = p.currentItem?.status == .failed
+        player = AVPlayer(playerItem: item)
+        player.actionAtItemEnd = .none
+        player.automaticallyWaitsToMinimizeStalling = false
+        NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime, object: item)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.player.seek(to: .zero)
+                if self.player.rate == 0, self.wantsToPlay { self.player.play() }
+            }
+            .store(in: &cancellables)
+        observations.append(item.observe(\.status, options: [.new]) { [weak self] it, _ in
+            let failed = it.status == .failed
             Task { @MainActor in self?.failed = failed }
-        }
+        })
     }
 
-    func play() { player.play() }
-    func pause() { player.pause() }
+    /// Whether the feed wants this video playing (the loop restarts it only then).
+    private var wantsToPlay = false
+
+    func play() {
+        wantsToPlay = true
+        player.play()
+    }
+
+    func pause() {
+        wantsToPlay = false
+        player.pause()
+    }
+
     func restart() {
         player.seek(to: .zero)
     }
@@ -35,10 +59,13 @@ struct PlayerLayerView: UIViewRepresentable {
     let player: AVPlayer
     var gravity: AVLayerVideoGravity = .resizeAspect
     var background: UIColor = .black
+    /// Called once the layer has a frame to draw.
+    var onReady: (() -> Void)? = nil
 
     final class LayerView: UIView {
         override class var layerClass: AnyClass { AVPlayerLayer.self }
         var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+        var readyObservation: NSKeyValueObservation?
     }
 
     func makeUIView(context: Context) -> LayerView {
@@ -46,6 +73,11 @@ struct PlayerLayerView: UIViewRepresentable {
         v.playerLayer.videoGravity = gravity
         v.playerLayer.player = player
         v.backgroundColor = background
+        if let onReady {
+            v.readyObservation = v.playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { layer, _ in
+                if layer.isReadyForDisplay { DispatchQueue.main.async { onReady() } }
+            }
+        }
         return v
     }
 
