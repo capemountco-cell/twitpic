@@ -2474,9 +2474,14 @@ function favouriteAuthors(taste: Map<string, number>): string[] {
 async function forYou(req: Request, p: URLSearchParams, retried = false): Promise<Response> {
   const device = deviceOf(req);
   if (!device) return noDevice();
+  // How long each part of the answer took, logged at the end, so a slow For you can be traced.
+  const t0 = Date.now();
+  const took: Record<string, number> = {};
+  const timed = <T>(name: string, job: Promise<T>): Promise<T> =>
+    job.finally(() => (took[name] = Date.now() - t0));
   const limit = Math.min(Math.max(Number(p.get("limit")) || 30, 1), 60);
   const plan = contentPlan(parseSafety(p.get("safe")), parseAdult(p.get("adult")));
-  const people = await peopleFilterFor(req, p);
+  const people = await timed("people", peopleFilterFor(req, p));
   void classifyPendingPeople();
   const exclude = new Set(
     (p.get("exclude") ?? "")
@@ -2489,7 +2494,7 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
   const cfg = { ...RANGES.live, ...lim.ranges.live };
   const pulls = plan.pull === "safe" ? [false] : plan.pull === "only" ? [true] : [false, true];
   if (plan.pull !== "safe") background(checkPendingAdult().catch(() => {}));
-  const states = await pullStates("live", pulls, cfg.refreshMin);
+  const states = await timed("states", pullStates("live", pulls, cfg.refreshMin));
   // Videos of any age: the viewer decides when they're done, not a date.
   const filter = [plan.where, people === "all" ? "" : `people=eq.${people}`]
     .filter(Boolean)
@@ -2515,18 +2520,21 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
       : ([] as Video[]);
   });
   const [general, adultRows, newest, longTaste, seen, acted, byAuthors] = await Promise.all([
-    shared(`select=*&${filter}&order=like_count.desc&limit=1000`),
+    timed("general", shared(`select=*&${filter}&order=like_count.desc&limit=1000`)),
     // With 18+ on "show" (on "only" every row is 18+ already).
     parseAdult(p.get("adult")) !== "show"
       ? Promise.resolve([] as Video[])
-      : shared(`select=*&${filter}&adult=eq.true&order=like_count.desc&limit=1000`),
-    shared(`select=*&${filter}&order=tweeted_at.desc&limit=1000`).catch(() => [] as Video[]),
-    tasteP,
-    seenBy(device),
-    actedOn(device),
+      : timed("adult", shared(`select=*&${filter}&adult=eq.true&order=like_count.desc&limit=1000`)),
+    timed(
+      "newest",
+      shared(`select=*&${filter}&order=tweeted_at.desc&limit=1000`).catch(() => [] as Video[]),
+    ),
+    timed("taste", tasteP),
+    timed("seen", seenBy(device)),
+    timed("acted", actedOn(device)),
     // The most liked alone leave out what this device is most likely to want: videos from the
     // accounts it engages with (top-ups bring in many with few likes) and the newest ones.
-    byAuthorsP,
+    timed("authors", byAuthorsP),
   ]);
   let rows = mergeUnique(mergeUnique(mergeUnique(general, adultRows), byAuthors), newest);
   // Seen most of those? Read further into the stored videos (most liked first) until there are
@@ -2545,6 +2553,7 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
     if (more.length < FORYOU_DEEP_PAGE) break;
   }
   // The long-run taste plus what the device did in the last few minutes, counted double.
+  took["deep"] = Date.now() - t0;
   const taste = new Map(longTaste);
   for (const [f, d] of await sessionTaste(device, new Map(rows.map((v) => [v.id, v])))) {
     taste.set(f, (taste.get(f) ?? 0) + d * SESSION_BOOST);
@@ -2599,6 +2608,7 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
   };
   // Unseen videos first, always; a video already seen comes back only once nothing unseen is left.
   const videos = rankForYou(unseen, taste, opts);
+  took["ranked"] = Date.now() - t0;
   const rt = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime;
   if (wantsAdult) {
     // Someone who mostly engages with 18+ also gets the ranked 18+ pulls of every window, which
@@ -2649,6 +2659,12 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
       .sort((a, b) => (seen.get(a.id) ?? 0) - (seen.get(b.id) ?? 0));
     videos.push(...notRepeatsOf(again, videos).slice(0, limit - videos.length));
   }
+  console.log(
+    `foryou timing total=${Date.now() - t0}ms retried=${retried} seen=${seen.size} rows=${rows.length} ` +
+      Object.entries(took)
+        .map(([k, v]) => `${k}=${v}`)
+        .join(" "),
+  );
   return json({
     videos,
     personalized: taste.size > 0,

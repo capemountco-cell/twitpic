@@ -349,7 +349,7 @@ struct PaidRefreshButton: View {
     let range: TimeRange
     let refreshedAt: Date?
     var dark = false
-    /// Just the arrow (a green dot right after an update), for the toolbar.
+    /// Just the arrow (faded while a refresh isn't possible yet), for the toolbar.
     var iconOnly = false
     let onDone: () async -> Void
 
@@ -370,9 +370,6 @@ struct PaidRefreshButton: View {
                             XIcon("IconRefresh", size: 20)
                                 .foregroundStyle(cooling ? Color.secondary : Color.primary)
                         }
-                        if cooling && !working {
-                            Circle().fill(Color.green).frame(width: 8, height: 8).offset(x: -9, y: 9)
-                        }
                     }
                     .frame(width: 44, height: 44)
                     .background(Theme.surface, in: Circle())
@@ -383,14 +380,10 @@ struct PaidRefreshButton: View {
                         if working {
                             ProgressView().controlSize(.small).tint(.white)
                         } else {
-                            if cooling { Image(systemName: "checkmark") } else { XIcon("IconRefresh", size: 18) }
+                            XIcon("IconRefresh", size: 18)
                         }
-                        if cooling {
-                            Text("New")
-                        } else {
-                            XIcon("Coin", size: 20)
-                            Text("\(store.costs.refresh)").monospacedDigit()
-                        }
+                        XIcon("Coin", size: 20)
+                        Text("\(store.costs.refresh)").monospacedDigit()
                     }
                     .font(.system(size: 15, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white)
@@ -399,14 +392,13 @@ struct PaidRefreshButton: View {
                     .background(.black.opacity(0.35), in: Capsule())
                     .overlay(Capsule().strokeBorder(Color.white.opacity(0.18)))
                     .contentShape(Capsule())
-                    .opacity(cooling ? 0.6 : 1)
+                    // Right after an update there is nothing to pay for: the button steps aside.
+                    .opacity(cooling && !working ? 0 : 1)
                 } else {
-                    // "Updated 1h ago": a green dot right after an update, a refresh arrow when a paid refresh is possible.
+                    // "Updated 1h ago", with a refresh arrow when a paid refresh is possible.
                     HStack(spacing: 8) {
                         if working {
                             ProgressView().controlSize(.small)
-                        } else if cooling {
-                            Circle().fill(Color.green).frame(width: 8, height: 8)
                         }
                         Text(Self.updatedText(refreshedAt, now: context.date))
                             .foregroundStyle(.secondary)
@@ -425,8 +417,9 @@ struct PaidRefreshButton: View {
             }
             .buttonStyle(.plain)
             .disabled(working || cooling)
+            .accessibilityHidden(dark && cooling && !working)
             .accessibilityLabel(cooling
-                ? "Ranking just updated"
+                ? Self.updatedText(refreshedAt, now: context.date)
                 : "\(Self.updatedText(refreshedAt, now: context.date)). Refresh now for \(store.costs.refresh) coins")
         }
         .confirmationDialog("Refresh this ranking now?", isPresented: $confirm, titleVisibility: .visible) {

@@ -407,7 +407,7 @@ export function PaidRefresh({
   refreshedAt: string | null | undefined;
   onDone: () => void;
   dark?: boolean;
-  /** Just the refresh arrow (a green dot right after an update), for the header. */
+  /** Just the refresh arrow (faded while a refresh isn't possible yet), for the header. */
   iconOnly?: boolean;
 }) {
   const qc = useQueryClient();
@@ -446,6 +446,8 @@ export function PaidRefresh({
   };
 
   if (dark) {
+    // Right after an update there is nothing to pay for: the button steps aside until it can refresh.
+    if (fresh && !busy) return null;
     return (
       <button
         type="button"
@@ -456,8 +458,6 @@ export function PaidRefresh({
         <RefreshIcon className={`size-[18px] ${busy ? "animate-spin" : ""}`} />
         {busy ? (
           "Refreshing…"
-        ) : fresh ? (
-          "New"
         ) : (
           <span className="flex items-center gap-0.5 tabular-nums">
             <CoinIcon className="size-[18px]" />
@@ -468,7 +468,7 @@ export function PaidRefresh({
     );
   }
 
-  // "Updated 1h ago ↻": a green dot right after an update; tapping refreshes for coins (after a confirm).
+  // "Updated 1h ago ↻": tapping refreshes for coins (after a confirm).
   const ago = refreshedAt ? timeAgo(refreshedAt, now) : "";
   const updated = !refreshedAt
     ? "Refresh"
@@ -490,7 +490,7 @@ export function PaidRefresh({
         onClick={confirmRun}
         disabled={busy || fresh}
         title={updated}
-        aria-label={fresh ? "Ranking just updated" : `${updated}. Refresh now for ${cost} coins`}
+        aria-label={fresh ? updated : `${updated}. Refresh now for ${cost} coins`}
         className="relative grid size-11 shrink-0 place-items-center rounded-full border border-line bg-surface transition-colors hover:bg-secondary disabled:cursor-default"
       >
         {busy ? (
@@ -498,12 +498,6 @@ export function PaidRefresh({
         ) : (
           <RefreshIcon
             className={`size-5 ${fresh ? "text-muted-foreground" : "text-foreground"}`}
-          />
-        )}
-        {fresh && !busy && (
-          <span
-            className="absolute right-2 top-2 size-2 rounded-full bg-emerald-500 ring-2 ring-background"
-            aria-hidden
           />
         )}
       </button>
@@ -521,14 +515,10 @@ export function PaidRefresh({
           void run();
       }}
       disabled={busy || fresh}
-      aria-label={fresh ? "Ranking just updated" : `${updated}. Refresh now for ${cost} coins`}
+      aria-label={fresh ? updated : `${updated}. Refresh now for ${cost} coins`}
       className="flex min-h-11 shrink-0 items-center gap-2 rounded-full bg-secondary px-4 text-[14px] font-semibold transition-colors hover:bg-secondary/70 disabled:cursor-default disabled:hover:bg-secondary"
     >
-      {busy ? (
-        <Loader2 className="size-4 animate-spin" aria-hidden />
-      ) : fresh ? (
-        <span className="size-2 rounded-full bg-emerald-500" aria-hidden />
-      ) : null}
+      {busy && <Loader2 className="size-4 animate-spin" aria-hidden />}
       <span className="text-muted-foreground">{busy ? "Refreshing…" : updated}</span>
       {!fresh && !busy && <RefreshIcon className="size-4" />}
     </button>
