@@ -1,9 +1,9 @@
 import Foundation
 
-/// Tiny share links: a video's numeric X id in base 62, e.g. xvideo.omniiii.com/s/2dS64DIYqS5.
+/// Tiny share links: a video's numeric X id in base 62, e.g. xvideo.it.com/s/2dS64DIYqS5.
 /// The website turns /s/<code> back into the video page; no database involved.
 enum Shortlink {
-    static let site = URL(string: "https://xvideo.omniiii.com")!
+    static let site = URL(string: "https://xvideo.it.com")!
     private static let alphabet = Array("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
 
     static func code(for id: String) -> String? {

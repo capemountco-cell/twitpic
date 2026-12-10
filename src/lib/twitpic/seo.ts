@@ -12,7 +12,7 @@ export {
 export type { SeoTopic };
 
 /** The one address search engines should list; every other host points (or redirects) here. */
-export const SITE = "https://xvideo.omniiii.com";
+export const SITE = "https://xvideo.it.com";
 
 /** The canonical link for a path on SITE. */
 export function canonical(path: string) {
@@ -172,7 +172,71 @@ export type SitemapData = {
   videos: { id: string; at: string }[];
   creators: string[];
   topics: string[];
+  trends?: string[];
+  weeks?: string[];
 };
+
+/** Weeks with a top-10 article, newest first (Mondays, YYYY-MM-DD). */
+export async function fetchWeeks(): Promise<string[]> {
+  const u = new URL(API_BASE);
+  u.searchParams.set("action", "seo");
+  u.searchParams.set("kind", "weeks");
+  return (await getJSON<{ weeks?: string[] }>(u.toString())).weeks ?? [];
+}
+
+export type WeekArticle = {
+  start: string;
+  end: string;
+  videos: Video[];
+  baseline: { likeRate: number; repostRate: number; likes: number; count: number };
+};
+
+export async function fetchWeek(start: string): Promise<WeekArticle | null> {
+  const u = new URL(API_BASE);
+  u.searchParams.set("action", "seo");
+  u.searchParams.set("kind", "week");
+  u.searchParams.set("start", start);
+  const res = await fetch(u.toString(), { signal: AbortSignal.timeout(8000) });
+  if (res.status === 400) return null;
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as WeekArticle;
+}
+
+export type { SearchTrend } from "../../../backend/twitpic-api/parse.ts";
+import type { SearchTrend } from "../../../backend/twitpic-api/parse.ts";
+export type TrendSummary = SearchTrend & { videos: number };
+
+/** Today's trending searches (Google Trends, US) and past ones that found videos on X. */
+export async function fetchTrendsIndex(): Promise<{ today: TrendSummary[]; past: TrendSummary[] }> {
+  const u = new URL(API_BASE);
+  u.searchParams.set("action", "seo");
+  u.searchParams.set("kind", "trends");
+  return getJSON(u.toString());
+}
+
+/** One trend with its safe X videos; null when there's no such trend. */
+export async function fetchTrend(
+  slug: string,
+): Promise<{ trend: SearchTrend; videos: Video[] } | null> {
+  const u = new URL(API_BASE);
+  u.searchParams.set("action", "seo");
+  u.searchParams.set("kind", "trend");
+  u.searchParams.set("slug", slug);
+  const res = await fetch(u.toString(), { signal: AbortSignal.timeout(8000) });
+  if (res.status === 404 || res.status === 400) return null;
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as { trend: SearchTrend; videos: Video[] };
+}
+
+/** "Dec 10, 2026" */
+export function trendDate(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
 
 export async function fetchSitemapData(): Promise<SitemapData> {
   const u = new URL(API_BASE);

@@ -16,11 +16,15 @@ import { Route as SavedRouteImport } from './routes/saved'
 import { Route as SearchRouteImport } from './routes/search'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
+import { Route as ArticlesIndexRouteImport } from './routes/articles/index'
+import { Route as ArticlesWeekRouteImport } from './routes/articles/$week'
 import { Route as CreatorHandleRouteImport } from './routes/creator/$handle'
 import { Route as SCodeRouteImport } from './routes/s/$code'
 import { Route as TopicSlugRouteImport } from './routes/topic/$slug'
 import { Route as TrendingIndexRouteImport } from './routes/trending/index'
 import { Route as TrendingPeriodRouteImport } from './routes/trending/$period'
+import { Route as TrendsIndexRouteImport } from './routes/trends/index'
+import { Route as TrendsSlugRouteImport } from './routes/trends/$slug'
 import { Route as VIdRouteImport } from './routes/v/$id'
 
 const IndexRoute = IndexRouteImport.update({
@@ -58,6 +62,16 @@ const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
   path: '/sitemap.xml',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ArticlesIndexRoute = ArticlesIndexRouteImport.update({
+  id: '/articles/',
+  path: '/articles/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ArticlesWeekRoute = ArticlesWeekRouteImport.update({
+  id: '/articles/$week',
+  path: '/articles/$week',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const CreatorHandleRoute = CreatorHandleRouteImport.update({
   id: '/creator/$handle',
   path: '/creator/$handle',
@@ -83,6 +97,16 @@ const TrendingPeriodRoute = TrendingPeriodRouteImport.update({
   path: '/trending/$period',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TrendsIndexRoute = TrendsIndexRouteImport.update({
+  id: '/trends/',
+  path: '/trends/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TrendsSlugRoute = TrendsSlugRouteImport.update({
+  id: '/trends/$slug',
+  path: '/trends/$slug',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const VIdRoute = VIdRouteImport.update({
   id: '/v/$id',
   path: '/v/$id',
@@ -97,12 +121,16 @@ export interface FileRoutesByFullPath {
   '/search': typeof SearchRoute
   '/settings': typeof SettingsRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/articles/$week': typeof ArticlesWeekRoute
   '/creator/$handle': typeof CreatorHandleRoute
   '/s/$code': typeof SCodeRoute
   '/topic/$slug': typeof TopicSlugRoute
   '/trending/$period': typeof TrendingPeriodRoute
+  '/trends/$slug': typeof TrendsSlugRoute
   '/v/$id': typeof VIdRoute
+  '/articles/': typeof ArticlesIndexRoute
   '/trending/': typeof TrendingIndexRoute
+  '/trends/': typeof TrendsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -112,12 +140,16 @@ export interface FileRoutesByTo {
   '/search': typeof SearchRoute
   '/settings': typeof SettingsRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/articles/$week': typeof ArticlesWeekRoute
   '/creator/$handle': typeof CreatorHandleRoute
   '/s/$code': typeof SCodeRoute
   '/topic/$slug': typeof TopicSlugRoute
   '/trending/$period': typeof TrendingPeriodRoute
+  '/trends/$slug': typeof TrendsSlugRoute
   '/v/$id': typeof VIdRoute
+  '/articles': typeof ArticlesIndexRoute
   '/trending': typeof TrendingIndexRoute
+  '/trends': typeof TrendsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -128,12 +160,16 @@ export interface FileRoutesById {
   '/search': typeof SearchRoute
   '/settings': typeof SettingsRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/articles/$week': typeof ArticlesWeekRoute
   '/creator/$handle': typeof CreatorHandleRoute
   '/s/$code': typeof SCodeRoute
   '/topic/$slug': typeof TopicSlugRoute
   '/trending/$period': typeof TrendingPeriodRoute
+  '/trends/$slug': typeof TrendsSlugRoute
   '/v/$id': typeof VIdRoute
+  '/articles/': typeof ArticlesIndexRoute
   '/trending/': typeof TrendingIndexRoute
+  '/trends/': typeof TrendsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -145,12 +181,16 @@ export interface FileRouteTypes {
     | '/search'
     | '/settings'
     | '/sitemap.xml'
+    | '/articles/$week'
     | '/creator/$handle'
     | '/s/$code'
     | '/topic/$slug'
     | '/trending/$period'
+    | '/trends/$slug'
     | '/v/$id'
+    | '/articles/'
     | '/trending/'
+    | '/trends/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -160,12 +200,16 @@ export interface FileRouteTypes {
     | '/search'
     | '/settings'
     | '/sitemap.xml'
+    | '/articles/$week'
     | '/creator/$handle'
     | '/s/$code'
     | '/topic/$slug'
     | '/trending/$period'
+    | '/trends/$slug'
     | '/v/$id'
+    | '/articles'
     | '/trending'
+    | '/trends'
   id:
     | '__root__'
     | '/'
@@ -175,12 +219,16 @@ export interface FileRouteTypes {
     | '/search'
     | '/settings'
     | '/sitemap.xml'
+    | '/articles/$week'
     | '/creator/$handle'
     | '/s/$code'
     | '/topic/$slug'
     | '/trending/$period'
+    | '/trends/$slug'
     | '/v/$id'
+    | '/articles/'
     | '/trending/'
+    | '/trends/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -191,12 +239,16 @@ export interface RootRouteChildren {
   SearchRoute: typeof SearchRoute
   SettingsRoute: typeof SettingsRoute
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
+  ArticlesWeekRoute: typeof ArticlesWeekRoute
   CreatorHandleRoute: typeof CreatorHandleRoute
   SCodeRoute: typeof SCodeRoute
   TopicSlugRoute: typeof TopicSlugRoute
   TrendingPeriodRoute: typeof TrendingPeriodRoute
+  TrendsSlugRoute: typeof TrendsSlugRoute
   VIdRoute: typeof VIdRoute
+  ArticlesIndexRoute: typeof ArticlesIndexRoute
   TrendingIndexRoute: typeof TrendingIndexRoute
+  TrendsIndexRoute: typeof TrendsIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -250,6 +302,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SitemapDotxmlRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/articles/': {
+      id: '/articles/'
+      path: '/articles'
+      fullPath: '/articles/'
+      preLoaderRoute: typeof ArticlesIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/articles/$week': {
+      id: '/articles/$week'
+      path: '/articles/$week'
+      fullPath: '/articles/$week'
+      preLoaderRoute: typeof ArticlesWeekRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/creator/$handle': {
       id: '/creator/$handle'
       path: '/creator/$handle'
@@ -285,6 +351,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TrendingPeriodRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/trends/': {
+      id: '/trends/'
+      path: '/trends'
+      fullPath: '/trends/'
+      preLoaderRoute: typeof TrendsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/trends/$slug': {
+      id: '/trends/$slug'
+      path: '/trends/$slug'
+      fullPath: '/trends/$slug'
+      preLoaderRoute: typeof TrendsSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/v/$id': {
       id: '/v/$id'
       path: '/v/$id'
@@ -303,12 +383,16 @@ const rootRouteChildren: RootRouteChildren = {
   SearchRoute: SearchRoute,
   SettingsRoute: SettingsRoute,
   SitemapDotxmlRoute: SitemapDotxmlRoute,
+  ArticlesWeekRoute: ArticlesWeekRoute,
   CreatorHandleRoute: CreatorHandleRoute,
   SCodeRoute: SCodeRoute,
   TopicSlugRoute: TopicSlugRoute,
   TrendingPeriodRoute: TrendingPeriodRoute,
+  TrendsSlugRoute: TrendsSlugRoute,
   VIdRoute: VIdRoute,
+  ArticlesIndexRoute: ArticlesIndexRoute,
   TrendingIndexRoute: TrendingIndexRoute,
+  TrendsIndexRoute: TrendsIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

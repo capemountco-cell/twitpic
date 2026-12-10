@@ -106,6 +106,22 @@ export function Explore() {
     <nav aria-label="More viral videos" className="mt-12 border-t border-line/60 pt-6">
       <h2 className="text-[17px] font-bold">More viral videos on X</h2>
       <ul className="mt-3 flex flex-wrap gap-2">
+        <li>
+          <Link
+            to="/trends"
+            className="inline-flex min-h-10 items-center rounded-full bg-surface px-4 text-[14px] font-semibold hover:bg-secondary"
+          >
+            Trending searches
+          </Link>
+        </li>
+        <li>
+          <Link
+            to="/articles"
+            className="inline-flex min-h-10 items-center rounded-full bg-surface px-4 text-[14px] font-semibold hover:bg-secondary"
+          >
+            Weekly top 10
+          </Link>
+        </li>
         {(Object.keys(TRENDING) as TrendingPeriod[]).map((p) => (
           <li key={p}>
             <Link

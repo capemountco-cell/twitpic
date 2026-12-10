@@ -5,4 +5,4 @@ Disallow: /search
 Disallow: /saved
 Disallow: /settings
 
-Sitemap: https://xvideo.omniiii.com/sitemap.xml
+Sitemap: https://xvideo.it.com/sitemap.xml

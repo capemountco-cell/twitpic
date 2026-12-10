@@ -19,6 +19,10 @@ export const Route = createFileRoute("/sitemap.xml")({
         const urls: string[] = [
           entry("/", now, "hourly", "1.0"),
           ...Object.keys(TRENDING).map((p) => entry(`/trending/${p}`, now, "hourly", "0.9")),
+          entry("/trends", now, "hourly", "0.9"),
+          entry("/articles", now, "weekly", "0.8"),
+          ...(data.weeks ?? []).map((w) => entry(`/articles/${w}`, undefined, "weekly", "0.7")),
+          ...(data.trends ?? []).map((t) => entry(`/trends/${t}`, undefined, "daily", "0.7")),
           ...data.topics.map((t) => entry(`/topic/${t}`, now, "daily", "0.8")),
           ...data.creators.map((h) => entry(`/creator/${h}`, undefined, "weekly", "0.5")),
           ...data.videos.map((v) => entry(`/v/${v.id}`, v.at, undefined, "0.6")),

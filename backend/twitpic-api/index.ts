@@ -51,6 +51,13 @@ import {
   seoIndexable,
   SEO_TOPICS,
   SEO_BLOCKED_TAGS,
+  seoSafe,
+  parseTrendsRss,
+  parseWeek,
+  weekStart,
+  weekEnd,
+  median,
+  type SearchTrend,
   fxStatusToVideo,
   fxVideo,
   toVideo,
@@ -3003,6 +3010,29 @@ async function seo(p: URLSearchParams): Promise<Response> {
     );
     return json({ videos }, 200, 600);
   }
+  if (kind === "trends") {
+    const body = await cached("seo|trends", 5 * 60_000, 60 * 60_000, trendsIndex);
+    return json(body, 200, 300);
+  }
+  if (kind === "trend") {
+    const slug = p.get("slug") ?? "";
+    if (!/^[a-z0-9-]{2,80}$/.test(slug)) return json({ error: "Bad trend" }, 400);
+    const body = await cached(`seo|trend|${slug}`, 5 * 60_000, 60 * 60_000, () => trendPage(slug));
+    if (!body) return json({ error: "Unknown trend" }, 404);
+    return json(body, 200, 300);
+  }
+  if (kind === "weeks") {
+    const data = await cached("seo|sitemap", 60 * 60_000, 24 * 60 * 60_000, seoSitemap);
+    return json({ weeks: data.weeks }, 200, 3600);
+  }
+  if (kind === "week") {
+    const start = parseWeek(p.get("start") ?? "");
+    if (!start || start > weekStart(new Date())) return json({ error: "Bad week" }, 400);
+    const body = await cached(`seo|week|${start}`, 30 * 60_000, 6 * 60 * 60_000, () =>
+      weekArticle(start),
+    );
+    return json(body, 200, 1800);
+  }
   if (kind === "sitemap") {
     const body = await cached("seo|sitemap", 60 * 60_000, 24 * 60 * 60_000, seoSitemap);
     return json(body, 200, 3600);
@@ -3049,7 +3079,211 @@ async function seoSitemap() {
       .slice(0, 2000)
       .map(([h]) => h),
     topics: SEO_TOPICS.filter((t) => (perTag.get(t.tag) ?? 0) >= 4).map((t) => t.slug),
+    weeks: weeksWithVideos(ok.map((r) => r.tweeted_at)),
+    trends: (await trendsWithVideos())
+      .filter((t) => t.videos >= TREND_MIN_VIDEOS)
+      .map((t) => t.slug),
   };
+}
+
+// ---------- weekly articles ----------
+
+/** Weeks (newest first) with enough indexable videos for a top 10, at most a year back. */
+function weeksWithVideos(dates: string[]): string[] {
+  const n = new Map<string, number>();
+  for (const d of dates) {
+    const w = weekStart(new Date(d));
+    n.set(w, (n.get(w) ?? 0) + 1);
+  }
+  return [...n.entries()]
+    .filter(([, c]) => c >= 10)
+    .map(([w]) => w)
+    .sort()
+    .reverse()
+    .slice(0, 52);
+}
+
+/**
+ * A week's ten most viral indexable videos (one per re-upload), with what was typical for the
+ * week's viral videos, so the article can say what set each one apart. Nothing here is invented.
+ */
+async function weekArticle(start: string) {
+  const end = weekEnd(start);
+  const rows = (
+    await loadRows(
+      `select=*&${SEO_WHERE}&tweeted_at=gte.${start}T00:00:00Z&tweeted_at=lt.${end}T00:00:00Z` +
+        "&order=like_count.desc&limit=200",
+    )
+  ).filter(seoIndexable);
+  const seen = new Set<string>();
+  const top: Video[] = [];
+  for (const v of rows) {
+    const key = v.posterHash ?? v.id;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    top.push(v);
+    if (top.length === 10) break;
+  }
+  const withViews = rows.filter((v) => v.stats.views > 0);
+  return {
+    start,
+    end,
+    videos: top,
+    baseline: {
+      likeRate: median(withViews.map((v) => v.stats.likes / v.stats.views)),
+      repostRate: median(
+        rows.filter((v) => v.stats.likes > 0).map((v) => v.stats.retweets / v.stats.likes),
+      ),
+      likes: median(rows.map((v) => v.stats.likes)),
+      count: rows.length,
+    },
+  };
+}
+
+// ---------- daily trending searches (Google Trends → pages of X videos) ----------
+
+/** Today's trending searches in the US (tweet_ids hold SearchTrend JSON), pulled every few hours. */
+const GT_LIST = "gtrends:us";
+/** Every trend seen, newest first (SearchTrend JSON), so a trend's page outlives its day. */
+const GT_ARCHIVE = "gtrends:archive";
+/** Trend slugs still to search on X. */
+const GT_QUEUE = "gtrends:queue";
+const GT_LOCK = "gtrends:lock";
+const GT_REFRESH_MIN = 180;
+/** How many of the day's trends get an X search (each costs a search's credits). */
+const GT_SEARCH_TOP = 20;
+const GT_ARCHIVE_MAX = 1500;
+/** A trend's page is worth listing once it has this many videos. */
+const TREND_MIN_VIDEOS = 3;
+const trendKey = (slug: string) => `gtrend:${slug}`;
+
+function readTrends(f: Fetch | null): SearchTrend[] {
+  const out: SearchTrend[] = [];
+  for (const s of f?.tweet_ids ?? []) {
+    try {
+      out.push(JSON.parse(s) as SearchTrend);
+    } catch {
+      // skip a damaged entry
+    }
+  }
+  return out;
+}
+
+/**
+ * A step per visit, as the warm-up does: every few hours read Google Trends' daily list, then
+ * search X for one queued trend at a time (as a viewer with safe settings, never charged).
+ */
+async function trendStep(): Promise<void> {
+  if (await claim(GT_LIST, GT_REFRESH_MIN)) {
+    try {
+      const r = await fetch("https://trends.google.com/trending/rss?geo=US", {
+        headers: { "User-Agent": "Mozilla/5.0 (compatible; xvideo/1.0)" },
+        signal: AbortSignal.timeout(10000),
+      });
+      const trends = r.ok ? parseTrendsRss(await r.text()) : [];
+      if (!trends.length) throw new Error(`rss ${r.status}`);
+      await saveFetchIds(
+        GT_LIST,
+        trends.map((t) => JSON.stringify(t)),
+        new Date().toISOString(),
+      );
+      const archive = readTrends(await getFetch(GT_ARCHIVE));
+      const known = new Set(trends.map((t) => t.slug));
+      const merged = [...trends, ...archive.filter((t) => !known.has(t.slug))].slice(
+        0,
+        GT_ARCHIVE_MAX,
+      );
+      await saveFetchIds(
+        GT_ARCHIVE,
+        merged.map((t) => JSON.stringify(t)),
+      );
+      await saveFetchIds(
+        GT_QUEUE,
+        trends.slice(0, GT_SEARCH_TOP).map((t) => t.slug),
+      );
+      memo.delete("seo|trends");
+      console.log(
+        `gtrends: ${trends.length} trends, ${Math.min(trends.length, GT_SEARCH_TOP)} queued`,
+      );
+    } catch (e) {
+      console.error("gtrends list", e);
+      // Try again in a quarter of an hour.
+      await saveFetchIds(
+        GT_LIST,
+        (await getFetch(GT_LIST))?.tweet_ids ?? [],
+        new Date(Date.now() - (GT_REFRESH_MIN - 15) * 60_000).toISOString(),
+      );
+    }
+  }
+  const queue = await getFetch(GT_QUEUE);
+  const slug = queue?.tweet_ids[0];
+  if (!slug || !(await claim(GT_LOCK, 2))) return;
+  try {
+    await saveFetchIds(GT_QUEUE, queue!.tweet_ids.slice(1));
+    const trend = readTrends(await getFetch(GT_LIST)).find((t) => t.slug === slug);
+    if (!trend) return;
+    const res = await search(
+      new Request("http://trends/?action=search", {
+        method: "POST",
+        headers: { "X-Twitpic-Device": WARM_DEVICE, "Content-Type": "application/json" },
+        body: JSON.stringify({ q: trend.q }),
+      }),
+      true,
+    ).catch(() => null);
+    const body = res?.ok
+      ? ((await res.json().catch(() => null)) as { videos?: Video[] } | null)
+      : null;
+    if (!res?.ok) await res?.body?.cancel();
+    const ids = (body?.videos ?? []).filter(seoSafe).map((v) => v.id);
+    if (ids.length) await saveFetchIds(trendKey(slug), ids, new Date().toISOString());
+    memo.delete(`seo|trend|${slug}`);
+    console.log(`gtrends: ${trend.q} → ${ids.length} videos (${res?.status ?? "failed"})`);
+  } finally {
+    await db(`twitpic_fetches?fetch_key=eq.${encodeURIComponent(GT_LOCK)}`, {
+      method: "PATCH",
+      headers: { Prefer: "return=minimal" },
+      body: JSON.stringify({ fetched_at: "1970-01-01T00:00:00Z" }),
+    }).catch(() => null);
+  }
+}
+
+/** Archived trends with how many videos each found (newest first). */
+async function trendsWithVideos(): Promise<(SearchTrend & { videos: number })[]> {
+  const archive = readTrends(await getFetch(GT_ARCHIVE));
+  const r = await db(
+    "twitpic_fetches?select=fetch_key,tweet_ids&fetch_key=like.gtrend:*&limit=5000",
+  );
+  const counts = new Map<string, number>();
+  if (r.ok) {
+    for (const f of (await r.json()) as { fetch_key: string; tweet_ids: string[] }[]) {
+      counts.set(f.fetch_key.slice("gtrend:".length), f.tweet_ids.length);
+    }
+  }
+  return archive.map((t) => ({ ...t, videos: counts.get(t.slug) ?? 0 }));
+}
+
+/** The trends list page: today's trends, then the past ones that found videos. */
+async function trendsIndex() {
+  const all = await trendsWithVideos();
+  const today = new Set(readTrends(await getFetch(GT_LIST)).map((t) => t.slug));
+  return {
+    today: all.filter((t) => today.has(t.slug)),
+    past: all.filter((t) => !today.has(t.slug) && t.videos >= TREND_MIN_VIDEOS).slice(0, 300),
+  };
+}
+
+/** One trend's page: the trend, its news and its safe X videos, most liked first. */
+async function trendPage(slug: string) {
+  const trend = readTrends(await getFetch(GT_ARCHIVE)).find((t) => t.slug === slug);
+  if (!trend) return null;
+  const ids = (await getFetch(trendKey(slug)))?.tweet_ids ?? [];
+  const videos = ids.length
+    ? (await loadRows(`select=*&tweet_id=in.(${ids.map((i) => `"${i}"`).join(",")})`))
+        .filter(seoSafe)
+        .sort((a, b) => b.stats.likes - a.stats.likes)
+        .slice(0, 40)
+    : [];
+  return { trend, videos };
 }
 
 async function video(p: URLSearchParams): Promise<Response> {
@@ -3170,6 +3404,7 @@ Deno.serve(async (req) => {
             .EdgeRuntime;
           if (rt) rt.waitUntil(warmUp);
         }
+        background(trendStep().catch((e) => console.error("gtrends", e)));
         return await forYou(req, p);
       case "checkout_done":
         return checkoutDone(p);
@@ -3178,6 +3413,7 @@ Deno.serve(async (req) => {
       case "video":
         return await video(p);
       case "seo":
+        background(trendStep().catch((e) => console.error("gtrends", e)));
         return await seo(p);
       case "topics":
         return await topics();

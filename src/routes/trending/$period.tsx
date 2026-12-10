@@ -1,6 +1,7 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
 import { SeoPage } from "@/components/twitpic/SeoPage";
 import {
+  SITE,
   TRENDING,
   canonical,
   fetchTrending,
@@ -33,7 +34,7 @@ export const Route = createFileRoute("/trending/$period")({
         { name: "description", content: t.blurb },
         { property: "og:title", content: title },
         { property: "og:description", content: t.blurb },
-        { property: "og:url", content: `https://xvideo.omniiii.com${path}` },
+        { property: "og:url", content: `${SITE}${path}` },
         ...(loaderData.videos[0]?.video.poster
           ? [{ property: "og:image", content: loaderData.videos[0].video.poster }]
           : []),

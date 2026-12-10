@@ -475,6 +475,9 @@ export function creditsFor(tweets: number): number {
 }
 
 /** Web origins Stripe may send buyers back to: Lovable hosting, local dev, or ones listed in `extra`. */
+/** The site's own domains, allowed as checkout return addresses. */
+const SITE_HOSTS: ReadonlySet<string> = new Set(["xvideo.it.com", "xvideo.omniiii.com"]);
+
 export function isAllowedOrigin(origin: string | null | undefined, extra: string[] = []): boolean {
   if (!origin) return false;
   let u: URL;
@@ -487,6 +490,8 @@ export function isAllowedOrigin(origin: string | null | undefined, extra: string
   if (extra.includes(origin)) return true;
   if (u.protocol === "http:") return u.hostname === "localhost" || u.hostname === "127.0.0.1";
   if (u.protocol !== "https:") return false;
+  // xvideo's own domains.
+  if (SITE_HOSTS.has(u.hostname)) return true;
   return [".lovable.app", ".lovableproject.com", ".lovable.dev"].some((d) =>
     u.hostname.endsWith(d),
   );
@@ -1958,9 +1963,13 @@ export function seoTopic(slug: string): SeoTopic | null {
  * 18+ check found or thought suggestive, nothing with sexual tags, and only videos with real reach.
  */
 export function seoIndexable(v: Video): boolean {
+  return seoSafe(v) && v.stats.likes >= SEO_MIN_LIKES;
+}
+
+/** seoIndexable without the reach: safe to show on a page search engines read. */
+export function seoSafe(v: Video): boolean {
   if (v.sensitive || v.adult || v.suggestive) return false;
-  if (v.tags?.some((t) => SEO_BLOCKED_TAGS.has(t))) return false;
-  return v.stats.likes >= SEO_MIN_LIKES;
+  return !v.tags?.some((t) => SEO_BLOCKED_TAGS.has(t));
 }
 
 export const SEO_BLOCKED_TAGS: ReadonlySet<string> = new Set([
@@ -1982,4 +1991,102 @@ export const SEO_WHERE = `hidden=is.false&sensitive=is.false&adult=not.is.true&l
 /** A creator handle as an address segment (X handles: letters, digits, underscore). */
 export function seoHandle(h: string): string | null {
   return /^[A-Za-z0-9_]{1,15}$/.test(h) ? h : null;
+}
+
+// ---- daily trending searches (Google Trends) ----
+
+/** One of the day's trending searches, with the news Google links to it. */
+export type SearchTrend = {
+  slug: string;
+  q: string;
+  /** "100K+" as Google gives it. */
+  traffic: string | null;
+  /** When it started trending (ISO). */
+  at: string;
+  news: { title: string; url: string; source: string }[];
+};
+
+/** "Spaceballs 2!" → "spaceballs-2"; null when nothing usable is left. */
+export function trendSlug(q: string): string | null {
+  const s = q
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80)
+    .replace(/-+$/g, "");
+  return s.length >= 2 ? s : null;
+}
+
+function xmlText(s: string): string {
+  return s
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;|&#39;/g, "'")
+    .replace(/&amp;/g, "&")
+    .trim();
+}
+
+function tag(block: string, name: string): string | null {
+  const m = block.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`));
+  return m ? xmlText(m[1]!) : null;
+}
+
+/** Google Trends' daily RSS (trends.google.com/trending/rss) as trends, in its order. */
+export function parseTrendsRss(xml: string): SearchTrend[] {
+  const out: SearchTrend[] = [];
+  const seen = new Set<string>();
+  for (const [, item] of xml.matchAll(/<item>([\s\S]*?)<\/item>/g)) {
+    const q = tag(item!, "title");
+    const slug = q ? trendSlug(q) : null;
+    if (!q || !slug || seen.has(slug)) continue;
+    seen.add(slug);
+    const date = tag(item!, "pubDate");
+    const at =
+      date && !Number.isNaN(Date.parse(date))
+        ? new Date(date).toISOString()
+        : new Date(0).toISOString();
+    const news: SearchTrend["news"] = [];
+    for (const [, n] of item!.matchAll(/<ht:news_item>([\s\S]*?)<\/ht:news_item>/g)) {
+      const title = tag(n!, "ht:news_item_title");
+      const url = tag(n!, "ht:news_item_url");
+      const source = tag(n!, "ht:news_item_source") ?? "";
+      if (title && url && /^https:\/\//.test(url)) news.push({ title, url, source });
+    }
+    out.push({ slug, q, traffic: tag(item!, "ht:approx_traffic"), at, news: news.slice(0, 4) });
+  }
+  return out;
+}
+
+// ---- weekly articles ----
+
+/** The Monday (UTC) that starts the week holding `d`, as YYYY-MM-DD. */
+export function weekStart(d: Date): string {
+  const day = (d.getUTCDay() + 6) % 7; // Monday 0 … Sunday 6
+  const m = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - day));
+  return m.toISOString().slice(0, 10);
+}
+
+/** A week's start if `s` is a Monday as YYYY-MM-DD, else null. */
+export function parseWeek(s: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const d = new Date(`${s}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) || weekStart(d) !== s ? null : s;
+}
+
+/** The day after the week's Sunday, YYYY-MM-DD. */
+export function weekEnd(start: string): string {
+  return new Date(Date.parse(`${start}T00:00:00Z`) + 7 * 86_400_000).toISOString().slice(0, 10);
+}
+
+/** The middle value (0 for none). */
+export function median(xs: number[]): number {
+  if (!xs.length) return 0;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
 }
