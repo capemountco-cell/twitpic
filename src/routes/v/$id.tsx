@@ -25,8 +25,13 @@ import {
 
 const GENERIC = "Watch this trending video from X on xvideo.";
 
-/** The link-preview picture: the video's poster with a play button, made by the API. */
-const previewImage = (id: string) => `${API_BASE}?action=og&id=${encodeURIComponent(id)}`;
+/**
+ * The link-preview picture: the video's poster with a play button, made by the API. Off until the
+ * API that makes it is deployed; until then previews show the plain poster.
+ */
+const PLAY_PREVIEWS = false;
+const previewImage = (id: string) =>
+  PLAY_PREVIEWS ? `${API_BASE}?action=og&id=${encodeURIComponent(id)}` : null;
 
 /** X sends post text with HTML entities (&amp;gt; …); the head escapes it again, so undo them. */
 const unescapeX = (s: string) =>
@@ -86,7 +91,7 @@ export const Route = createFileRoute("/v/$id")({
       .trim();
     const text = plain ? plain.slice(0, 200) : GENERIC;
     // With a poster, the preview shows it with a play button in the middle.
-    const poster = v.video.poster ? previewImage(v.id) : null;
+    const poster = v.video.poster ? (previewImage(v.id) ?? v.video.poster) : null;
     return {
       meta: [
         { title },
