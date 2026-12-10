@@ -372,8 +372,13 @@ final class TopNoticeTests: XCTestCase {
         let women = APIClient().feedURL(range: .live, sort: .trending, filter: ContentFilter(people: .female))
         XCTAssertTrue(women.absoluteString.contains("people=female"))
         XCTAssertFalse(APIClient().feedURL(range: .live, sort: .trending).absoluteString.contains("people="))
-        XCTAssertEqual(ContentFilter(people: .male).rawValue, "hide-hide-male")
-        XCTAssertEqual(ContentFilter.safe.rawValue, "hide-hide")
+        // Straight is the default couples choice, so it is part of every key and request.
+        XCTAssertEqual(ContentFilter(people: .male).rawValue, "hide-hide-male-pstraight")
+        XCTAssertEqual(ContentFilter.safe.rawValue, "hide-hide-pstraight")
+        XCTAssertEqual(ContentFilter(pairing: .all).rawValue, "hide-hide")
+        XCTAssertEqual(Settings.contentFilter(sensitive: "", adult: "", pairing: "gay").pairing, .gay)
+        XCTAssertEqual(Settings.contentFilter(sensitive: "", adult: "", pairing: "bogus").pairing, .straight)
+        XCTAssertTrue(APIClient().feedURL(range: .live, sort: .trending).absoluteString.contains("pair=straight"))
 
         let json = """
         {"balance":1200,"costs":{"search":1,"refresh":2,"people":1000},"packs":[],"refreshCooldownMin":5,
