@@ -36,6 +36,7 @@ struct RootView: View {
     @State private var barHeight: CGFloat = 140
     /// For you shows only the video until a tap brings the logo, buttons, caption and bars back.
     @State private var feedChrome = false
+    @State private var feedLoadingMore = false
     private var immersive: Bool { tab == .live && !searching && !feedChrome }
     @FocusState private var fieldFocused: Bool
     @AppStorage(Settings.ageGateKey) private var ageGateAnswered = false
@@ -45,7 +46,7 @@ struct RootView: View {
     var body: some View {
         ZStack {
             page(RankingView(), shown: tab == .ranking && !searching)
-            page(LiveFeedView(isActive: tab == .live && !searching, chrome: $feedChrome) { tab = .ranking },
+            page(LiveFeedView(isActive: tab == .live && !searching, chrome: $feedChrome, loadingMore: $feedLoadingMore) { tab = .ranking },
                  shown: tab == .live && !searching)
             page(LibraryView(), shown: tab == .like && !searching)
             page(SearchView(query: $query, request: request), shown: searching)
@@ -72,6 +73,16 @@ struct RootView: View {
         }
         .statusBarHidden(immersive)
         .animation(.easeInOut(duration: 0.2), value: immersive)
+        // Over everything, along the very bottom edge: where the next video would come in.
+        .overlay(alignment: .bottom) {
+            if onFeed && feedLoadingMore {
+                LoadMoreBar()
+                    .ignoresSafeArea(edges: .bottom)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: feedLoadingMore)
         .overlay(alignment: .top) { TopNoticeView(notice: notice) }
         // A video that can't be shown never dead-ends: back to the Top feed, with the notice.
         .onChange(of: notice.serial) { _, _ in

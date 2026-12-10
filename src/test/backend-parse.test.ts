@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { sortSearchResults } from "@/lib/twitpic/types";
 import {
+  looksRemoved,
   hashSecret,
   interleave,
   localSearchFilter,
@@ -822,5 +823,17 @@ describe("search relevance filter", () => {
     expect(parseLimits({}).searchPages).toBe(10);
     expect(parseLimits({ searchPages: 4 }).searchPages).toBe(4);
     expect(parseLimits({ searchPages: 50 }).searchPages).toBe(10);
+  });
+});
+
+describe("looksRemoved", () => {
+  it("drops X's takedown card and posters nobody could read", () => {
+    expect(looksRemoved({ poster_hash: "a:b:c", visual_tags: ["removed-notice"] })).toBe(true);
+    expect(looksRemoved({ poster_hash: "::", visual_tags: [] })).toBe(true);
+  });
+  it("keeps videos still waiting for a look, or with a readable poster", () => {
+    expect(looksRemoved({ poster_hash: "::", visual_tags: null })).toBe(false);
+    expect(looksRemoved({ poster_hash: "::", visual_tags: ["sports"] })).toBe(false);
+    expect(looksRemoved({ poster_hash: "a:b:c", visual_tags: [] })).toBe(false);
   });
 });

@@ -88,6 +88,7 @@ import {
   toRow,
   parseLookAnswer,
   VISUAL_TAGS,
+  REMOVED_TAG,
   parsePeopleFilter,
   type People,
   type PeopleFilter,
@@ -949,6 +950,23 @@ async function hashPosters(ids: string[]): Promise<void> {
     }
   };
   await Promise.all(Array.from({ length: 10 }, worker));
+  await hideDeadPosters();
+}
+
+/**
+ * Hides videos whose poster neither we nor the vision model could read (see looksRemoved): X's
+ * copyright takedowns leave exactly that, and the video itself plays only a "not displayed" card.
+ */
+async function hideDeadPosters(): Promise<void> {
+  const r = await db("twitpic_videos?poster_hash=eq.%3A%3A&visual_tags=eq.%7B%7D&hidden=is.false", {
+    method: "PATCH",
+    headers: { Prefer: "return=representation" },
+    body: JSON.stringify({ hidden: true }),
+  }).catch(() => null);
+  if (r?.ok) {
+    const n = ((await r.json()) as unknown[]).length;
+    if (n) console.log(`hid ${n} removed videos`);
+  }
 }
 
 // ---------- 18+ check (which sensitive videos are adult content) ----------
@@ -1140,11 +1158,16 @@ async function classifyPendingPeople(): Promise<void> {
         await db(`twitpic_videos?tweet_id=eq.${row.tweet_id}`, {
           method: "PATCH",
           headers: { Prefer: "return=minimal" },
-          body: JSON.stringify({ people: look.people, visual_tags: look.tags }),
+          body: JSON.stringify({
+            people: look.people,
+            visual_tags: look.tags,
+            ...(look.tags.includes(REMOVED_TAG) ? { hidden: true } : {}),
+          }),
         });
       }
     };
     await Promise.all(Array.from({ length: 6 }, worker));
+    await hideDeadPosters();
   })()
     .catch((e) => console.error("people", String(e)))
     .finally(() => rows.forEach((x) => classifyingPeople.delete(x.tweet_id)));
@@ -1180,7 +1203,11 @@ async function lookBackfill(req: Request, p: URLSearchParams): Promise<Response>
     await db(`twitpic_videos?tweet_id=eq.${row.tweet_id}`, {
       method: "PATCH",
       headers: { Prefer: "return=minimal" },
-      body: JSON.stringify({ people: look.people, visual_tags: look.tags }),
+      body: JSON.stringify({
+        people: look.people,
+        visual_tags: look.tags,
+        ...(look.tags.includes(REMOVED_TAG) ? { hidden: true } : {}),
+      }),
     });
     tagged++;
   };
@@ -1218,7 +1245,9 @@ async function lookOf(poster: string): Promise<{ people: People; tags: string[] 
               'women or girls, "male" if men or boys, "mixed" if both clearly appear, "none" if no ' +
               "person is clearly visible. tags: up to 8 that clearly fit, only from this list: " +
               VISUAL_TAGS.join(", ") +
-              ".",
+              '. Use "removed-notice" (alone) when the picture is a notice instead of footage, such ' +
+              'as "Video not displayed", "This media has been removed", "unavailable" or a ' +
+              "copyright-report message.",
           },
           {
             role: "user",
