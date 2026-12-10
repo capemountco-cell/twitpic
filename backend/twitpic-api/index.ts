@@ -1271,7 +1271,7 @@ async function feed(req: Request, p: URLSearchParams): Promise<Response> {
   const pulls = plan.pull === "safe" ? [false] : plan.pull === "only" ? [true] : [false, true];
   // Waiting videos get their 18+ check after the answer is sent, not before it.
   if (plan.pull !== "safe") background(checkPendingAdult().catch(() => {}));
-  const states = await Promise.all(pulls.map((s) => ensureFresh(range, s, cfg.refreshMin)));
+  const states = await pullStates(range, pulls, cfg.refreshMin);
   const build = () => feedBody(range, sort, limit, offset, where, states, cfg, lim);
   // The same page for everyone who asks for it: kept in memory and keyed by when each pull last
   // ran, so a refresh (paid or scheduled) shows at once while repeat visits skip the heavy reads.
@@ -1395,6 +1395,23 @@ async function feedBody(
 const EXTRA_MIN_HOURS = 12;
 /** …and never further than this. */
 const EXTRA_DAYS = 7;
+
+/**
+ * The state of each pull a page needs, refreshing stale ones. Read from the database at most every
+ * few seconds per isolate: each read is a round trip, and a page served from memory needs none.
+ */
+function pullStates(range: Range, pulls: boolean[], refreshMin: number) {
+  return cached(`states|${range}|${pulls.join(",")}`, STATES_FRESH_MS, STATES_STALE_MS, () =>
+    Promise.all(pulls.map((s) => ensureFresh(range, s, refreshMin))),
+  );
+}
+const STATES_FRESH_MS = 15_000;
+const STATES_STALE_MS = 2 * 60_000;
+
+/** Forgets the remembered pull states, so a refresh just paid for shows on the next page load. */
+function forgetStates(): void {
+  for (const k of memo.keys()) if (k.startsWith("states|")) memo.delete(k);
+}
 
 /** Refreshes a pull if it's stale (waiting only when there's nothing to show yet); returns its state. */
 async function ensureFresh(range: Range, sensitive: boolean, refreshMin: number) {
@@ -1999,6 +2016,7 @@ async function paidRefresh(req: Request): Promise<Response> {
       502,
     );
   }
+  forgetStates();
   return json({ refreshedAt: lastRefresh(await getFetch(key)), balance });
 }
 
@@ -2471,7 +2489,7 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
   const cfg = { ...RANGES.live, ...lim.ranges.live };
   const pulls = plan.pull === "safe" ? [false] : plan.pull === "only" ? [true] : [false, true];
   if (plan.pull !== "safe") background(checkPendingAdult().catch(() => {}));
-  const states = await Promise.all(pulls.map((s) => ensureFresh("live", s, cfg.refreshMin)));
+  const states = await pullStates("live", pulls, cfg.refreshMin);
   // Videos of any age: the viewer decides when they're done, not a date.
   const filter = [plan.where, people === "all" ? "" : `people=eq.${people}`]
     .filter(Boolean)
