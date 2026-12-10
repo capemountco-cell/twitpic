@@ -1504,6 +1504,19 @@ async function takeFreeSearch(): Promise<boolean> {
   return n <= (await getLimits()).freeSearchesPerDay;
 }
 
+/** The usage counter of a device's free refreshes (twitpic_usage, one row per day). */
+const freeRefreshKey = (device: string) => `free-refresh:${device}`;
+
+/** Free refreshes this device has left today. */
+async function freeRefreshesLeft(device: string): Promise<number> {
+  const day = new Date().toISOString().slice(0, 10);
+  const r = await db(
+    `twitpic_usage?caller=eq.${encodeURIComponent(freeRefreshKey(device))}&day=eq.${day}&select=calls`,
+  );
+  const used = r.ok ? Number(((await r.json()) as { calls: number }[])[0]?.calls ?? 0) : 0;
+  return Math.max(0, (await getLimits()).freeRefreshesPerDay - used);
+}
+
 async function wallet(req: Request): Promise<Response> {
   const device = deviceOf(req);
   if (!device) return noDevice();
@@ -1512,6 +1525,7 @@ async function wallet(req: Request): Promise<Response> {
   return json({
     balance: await balanceOf(device),
     freeSearchesLeft: await freeSearchesLeft(),
+    freeRefreshesLeft: await freeRefreshesLeft(device),
     costs: { search: lim.searchCost, refresh: lim.refreshCost, people: lim.peopleFilterCost },
     unlocks: await unlocksOf(device),
     packs: lim.packs,
@@ -1995,9 +2009,11 @@ async function paidRefresh(req: Request): Promise<Response> {
   }
   if (lim.paused || (await creditsToday()) >= lim.dailyCreditCap) return budgetSpent();
 
-  const charge = (reason: string) => (cost > 0 ? spend(device, cost, reason) : balanceOf(device));
-  const giveBack = (reason: string) =>
-    cost > 0 ? refund(device, cost, reason) : balanceOf(device);
+  // The first few refreshes of each day are free (counted only once one works).
+  const freeLeft = cost > 0 ? await freeRefreshesLeft(device) : 0;
+  const paid = cost > 0 && freeLeft === 0;
+  const charge = (reason: string) => (paid ? spend(device, cost, reason) : balanceOf(device));
+  const giveBack = (reason: string) => (paid ? refund(device, cost, reason) : balanceOf(device));
   const balance = await charge(`refresh: ${range}`);
   if (balance === null) return notEnough(await balanceOf(device), cost);
   if (!(await claim(key, cooldown))) {
@@ -2017,7 +2033,17 @@ async function paidRefresh(req: Request): Promise<Response> {
     );
   }
   forgetStates();
-  return json({ refreshedAt: lastRefresh(await getFetch(key)), balance });
+  let left = freeLeft;
+  if (!paid && cost > 0) {
+    const used = await rpcNumber("twitpic_bump_usage", { p_caller: freeRefreshKey(device) });
+    left = Math.max(0, lim.freeRefreshesPerDay - used);
+  }
+  return json({
+    refreshedAt: lastRefresh(await getFetch(key)),
+    balance,
+    free: !paid,
+    freeRefreshesLeft: left,
+  });
 }
 
 // ---------- Stripe ----------

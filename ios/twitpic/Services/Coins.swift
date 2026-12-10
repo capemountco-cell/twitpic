@@ -11,6 +11,8 @@ final class CoinStore {
     private(set) var balance = 0
     /// Searches left today in the pool everyone shares before searches cost coins (nil until loaded).
     private(set) var freeSearchesLeft: Int?
+    /// Free ranking refreshes left today (0 once they're used, or on an older server).
+    private(set) var freeRefreshesLeft = 0
     private(set) var packs: [CoinPack] = [
         CoinPack(id: "small", coins: 50, cents: 99), CoinPack(id: "large", coins: 300, cents: 499),
         CoinPack(id: "xl", coins: 800, cents: 1199), CoinPack(id: "max", coins: 2000, cents: 2499),
@@ -48,6 +50,7 @@ final class CoinStore {
         if let w = try? await api.wallet() {
             balance = w.balance
             freeSearchesLeft = w.freeSearchesLeft
+            freeRefreshesLeft = w.freeRefreshesLeft ?? 0
             packs = w.packs
             costs = w.costs
             cooldownMin = w.refreshCooldownMin
@@ -60,6 +63,10 @@ final class CoinStore {
     }
 
     func set(balance: Int) { self.balance = balance }
+    func set(freeRefreshesLeft: Int) { self.freeRefreshesLeft = freeRefreshesLeft }
+
+    /// The next refresh is one of today's free ones.
+    var refreshIsFree: Bool { costs.refresh > 0 && freeRefreshesLeft > 0 }
 
     /// The Women / Men filter's one-time price.
     var peopleCost: Int { costs.people ?? 1000 }

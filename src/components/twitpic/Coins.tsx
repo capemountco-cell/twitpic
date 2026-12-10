@@ -3,7 +3,13 @@ import { ChevronLeft, Loader2, X } from "lucide-react";
 import { CoinIcon, RefreshIcon } from "./icons";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ApiError, claimCoins, refreshRanking, startCheckout } from "@/lib/twitpic/api";
+import {
+  ApiError,
+  claimCoins,
+  refreshRanking,
+  startCheckout,
+  type Wallet,
+} from "@/lib/twitpic/api";
 import {
   closeCoins,
   daysLeft,
@@ -13,6 +19,7 @@ import {
   setBalance,
   useCoinsDialog,
   useWallet,
+  WALLET_KEY,
 } from "@/lib/twitpic/coins";
 import { timeAgo } from "@/lib/twitpic/format";
 import type { Range } from "@/lib/twitpic/types";
@@ -414,6 +421,12 @@ export function PaidRefresh({
   const w = useWallet();
   const [busy, setBusy] = useState(false);
   const cost = w.data?.costs.refresh ?? 2;
+  // The first refreshes of each day are free.
+  const freeLeft = cost > 0 ? (w.data?.freeRefreshesLeft ?? 0) : 0;
+  const priceText =
+    freeLeft > 0
+      ? `free (${freeLeft} free ${freeLeft === 1 ? "refresh" : "refreshes"} left today)`
+      : `for ${cost} coins`;
   const cooldownMs = (w.data?.refreshCooldownMin ?? 5) * 60_000;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -423,7 +436,7 @@ export function PaidRefresh({
   const fresh = !!refreshedAt && now - Date.parse(refreshedAt) < cooldownMs;
 
   const run = async () => {
-    if ((w.data?.balance ?? 0) < cost) {
+    if (freeLeft === 0 && (w.data?.balance ?? 0) < cost) {
       openCoins(`Refreshing pulls the newest videos from X for everyone. It costs ${cost} coins.`);
       return;
     }
@@ -431,6 +444,12 @@ export function PaidRefresh({
     try {
       const r = await refreshRanking(range);
       setBalance(qc, r.balance);
+      if (typeof r.freeRefreshesLeft === "number") {
+        const left = r.freeRefreshesLeft;
+        qc.setQueryData<Wallet>(WALLET_KEY, (old) =>
+          old ? { ...old, freeRefreshesLeft: left } : old,
+        );
+      }
       toast.success("Ranking updated");
       onDone();
     } catch (e) {
@@ -458,6 +477,8 @@ export function PaidRefresh({
         <RefreshIcon className={`size-[18px] ${busy ? "animate-spin" : ""}`} />
         {busy ? (
           "Refreshing…"
+        ) : freeLeft > 0 ? (
+          "Free"
         ) : (
           <span className="flex items-center gap-0.5 tabular-nums">
             <CoinIcon className="size-[18px]" />
@@ -478,7 +499,7 @@ export function PaidRefresh({
   const confirmRun = () => {
     if (
       window.confirm(
-        `${updated}. Refresh this ranking now for ${cost} coins? It pulls the newest videos from X for everyone.`,
+        `${updated}. Refresh this ranking now ${priceText}? It pulls the newest videos from X for everyone.`,
       )
     )
       void run();
@@ -490,7 +511,7 @@ export function PaidRefresh({
         onClick={confirmRun}
         disabled={busy || fresh}
         title={updated}
-        aria-label={fresh ? updated : `${updated}. Refresh now for ${cost} coins`}
+        aria-label={fresh ? updated : `${updated}. Refresh now ${priceText}`}
         className="relative grid size-11 shrink-0 place-items-center rounded-full border border-line bg-surface transition-colors hover:bg-secondary disabled:cursor-default"
       >
         {busy ? (
@@ -509,13 +530,13 @@ export function PaidRefresh({
       onClick={() => {
         if (
           window.confirm(
-            `Refresh this ranking now for ${cost} coins? It pulls the newest videos from X for everyone.`,
+            `Refresh this ranking now ${priceText}? It pulls the newest videos from X for everyone.`,
           )
         )
           void run();
       }}
       disabled={busy || fresh}
-      aria-label={fresh ? updated : `${updated}. Refresh now for ${cost} coins`}
+      aria-label={fresh ? updated : `${updated}. Refresh now ${priceText}`}
       className="flex min-h-11 shrink-0 items-center gap-2 rounded-full bg-secondary px-4 text-[14px] font-semibold transition-colors hover:bg-secondary/70 disabled:cursor-default disabled:hover:bg-secondary"
     >
       {busy && <Loader2 className="size-4 animate-spin" aria-hidden />}

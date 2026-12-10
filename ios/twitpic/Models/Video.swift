@@ -96,6 +96,8 @@ struct Wallet: Codable, Sendable {
     }
     let balance: Int
     var freeSearchesLeft: Int?
+    /// Ranking refreshes this device has left free today; after that a refresh costs coins.
+    var freeRefreshesLeft: Int?
     let costs: Costs
     let packs: [CoinPack]
     let refreshCooldownMin: Int
@@ -151,6 +153,8 @@ struct CoinOffer: Identifiable, Equatable {
 struct RefreshResult: Codable, Sendable {
     let refreshedAt: Date?
     let balance: Int
+    /// Free refreshes this device has left today (older servers leave it out).
+    var freeRefreshesLeft: Int?
 }
 
 struct CheckoutStart: Codable, Sendable {

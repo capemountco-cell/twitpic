@@ -282,13 +282,14 @@ final class PreviewPickerTests: XCTestCase {
 final class CoinTests: XCTestCase {
     func testDecodesWallet() throws {
         let json = """
-        {"balance":12,"freeSearchesLeft":99,"costs":{"search":1,"refresh":2},
+        {"balance":12,"freeSearchesLeft":99,"freeRefreshesLeft":3,"costs":{"search":1,"refresh":2},
          "packs":[{"id":"small","coins":50,"cents":99},{"id":"large","coins":300,"cents":499}],
          "refreshCooldownMin":5,"payments":true}
         """
         let w = try JSON.decoder.decode(Wallet.self, from: Data(json.utf8))
         XCTAssertEqual(w.balance, 12)
         XCTAssertEqual(w.freeSearchesLeft, 99)
+        XCTAssertEqual(w.freeRefreshesLeft, 3)
         XCTAssertEqual(w.costs.refresh, 2)
         XCTAssertEqual(w.packs.map(\.price), ["$0.99", "$4.99"])
     }

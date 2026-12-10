@@ -94,6 +94,8 @@ export type Wallet = {
   balance: number;
   /** Free searches left today in the pool everyone shares; after that a search costs a coin. */
   freeSearchesLeft: number;
+  /** Ranking refreshes this browser has left free today; after that a refresh costs coins. */
+  freeRefreshesLeft?: number;
   costs: { search: number; refresh: number; people?: number };
   /** One-time features this browser has bought, e.g. ["people"]. */
   unlocks?: string[];
@@ -137,7 +139,10 @@ export const searchVideos = (q: string, signal?: AbortSignal) =>
 
 /** Pulls a fresh ranking from X for everyone. Costs 2 coins. */
 export const refreshRanking = (range: Range) =>
-  post<{ refreshedAt: string | null; balance: number }>("refresh", { range, ...contentBody() });
+  post<{ refreshedAt: string | null; balance: number; free?: boolean; freeRefreshesLeft?: number }>(
+    "refresh",
+    { range, ...contentBody() },
+  );
 
 /** Starts Stripe Checkout for a coin pack; returns the page to send the buyer to. */
 export const startCheckout = (pack: string) =>

@@ -382,8 +382,12 @@ struct PaidRefreshButton: View {
                         } else {
                             XIcon("IconRefresh", size: 18)
                         }
-                        XIcon("Coin", size: 20)
-                        Text("\(store.costs.refresh)").monospacedDigit()
+                        if store.refreshIsFree {
+                            Text("Free")
+                        } else {
+                            XIcon("Coin", size: 20)
+                            Text("\(store.costs.refresh)").monospacedDigit()
+                        }
                     }
                     .font(.system(size: 15, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white)
@@ -420,12 +424,12 @@ struct PaidRefreshButton: View {
             .accessibilityHidden(dark && cooling && !working)
             .accessibilityLabel(cooling
                 ? Self.updatedText(refreshedAt, now: context.date)
-                : "\(Self.updatedText(refreshedAt, now: context.date)). Refresh now for \(store.costs.refresh) coins")
+                : "\(Self.updatedText(refreshedAt, now: context.date)). Refresh now \(priceText)")
         }
         .confirmationDialog("Refresh this ranking now?", isPresented: $confirm, titleVisibility: .visible) {
-            Button("Refresh for \(store.costs.refresh) coins") { Task { await run() } }
+            Button(store.refreshIsFree ? "Refresh for free" : "Refresh for \(store.costs.refresh) coins") { Task { await run() } }
         } message: {
-            Text("Rankings update on their own every few minutes. A refresh pulls the newest videos from X right away. You have \(store.balance) coins.")
+            Text("Rankings update on their own every few minutes. A refresh pulls the newest videos from X right away. \(store.refreshIsFree ? "Free refreshes left today: \(store.freeRefreshesLeft)." : "You have \(store.balance) coins.")")
         }
         .alert(message ?? "", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("OK", role: .cancel) {}
@@ -438,8 +442,12 @@ struct PaidRefreshButton: View {
         return ago == "now" ? "Updated just now" : "Updated \(ago) ago"
     }
 
+    private var priceText: String {
+        store.refreshIsFree ? "free" : "for \(store.costs.refresh) coins"
+    }
+
     private func tap() {
-        if store.balance < store.costs.refresh {
+        if !store.refreshIsFree && store.balance < store.costs.refresh {
             store.open("Refreshing a ranking costs \(store.costs.refresh) coins.")
         } else {
             confirm = true
@@ -452,6 +460,7 @@ struct PaidRefreshButton: View {
         do {
             let r = try await store.api.refresh(range: range, filter: Settings.contentFilter())
             store.set(balance: r.balance)
+            if let left = r.freeRefreshesLeft { store.set(freeRefreshesLeft: left) }
             await onDone()
         } catch APIError.notEnoughCoins(let balance, let cost) {
             store.set(balance: balance)
