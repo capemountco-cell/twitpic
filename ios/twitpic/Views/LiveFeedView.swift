@@ -26,6 +26,11 @@ final class LiveFeedModel {
         await load(filter: filter, reset: true)
     }
 
+    /// The viewer has reached the last video: ask for the next page now, whatever the throttle says.
+    func loadMoreAtEnd(filter: ContentFilter) async {
+        await load(filter: filter, reset: false)
+    }
+
     /// Loads the next page once the viewer is five videos from the end.
     func loadMoreIfNeeded(current id: String?, filter: ContentFilter) async {
         guard emptyAt.map({ Date().timeIntervalSince($0) > 20 }) ?? true, let id, let i = videos.firstIndex(where: { $0.id == id }), i >= videos.count - 5 else { return }
@@ -60,6 +65,9 @@ struct LiveFeedView: View {
     let isActive: Bool
     /// Off: only the video shows. A tap on the video turns the logo, buttons, caption and bars on or off.
     @Binding var chrome: Bool
+    /// On while the viewer sits on the last video and the next page is on its way: the app shows a
+    /// bar along the bottom edge, where the next video will come in.
+    @Binding var loadingMore: Bool
     /// Switches to the Top tab (the error screen's second button).
     var onBrowseTop: () -> Void = {}
     @Environment(\.bottomBarHeight) private var barHeight
@@ -120,10 +128,28 @@ struct LiveFeedView: View {
             Task { await model.loadMoreIfNeeded(current: id, filter: filter) }
         }
         .onChange(of: model.generation) { _, _ in current = model.videos.first?.id }
+        // On the last video there is nothing to swipe to: keep asking until the next page lands,
+        // and say so with the loading bar meanwhile.
+        .onChange(of: atEnd, initial: true) { _, end in loadingMore = end && isActive }
+        .onChange(of: isActive) { _, active in loadingMore = atEnd && active }
+        .task(id: atEnd) {
+            guard atEnd else { return }
+            while atEnd, !Task.isCancelled {
+                await model.loadMoreAtEnd(filter: filter)
+                try? await Task.sleep(for: .seconds(4))
+            }
+        }
+        .onDisappear { loadingMore = false }
         // Loading, an error or an empty feed keep the bars, so the viewer can always get elsewhere.
         // Once videos arrive, only the video shows.
         .onChange(of: model.videos.isEmpty, initial: true) { _, empty in chrome = empty }
         .onChange(of: model.error != nil) { _, failed in if failed { chrome = true } }
+    }
+
+    /// The viewer is on the last video loaded so far.
+    private var atEnd: Bool {
+        guard !model.isLoading, model.error == nil, let last = model.videos.last?.id else { return false }
+        return (current ?? model.videos.first?.id) == last
     }
 
     private var feed: some View {
@@ -402,5 +428,29 @@ struct AmbientBackdrop: View {
             .clipped()
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+    }
+}
+
+/// A thin bar along the bottom edge, where the next video comes in: black, filling with white as
+/// the next page loads. The wait has no real percentage, so it eases toward full and finishes when
+/// the videos arrive (the bar is removed then).
+struct LoadMoreBar: View {
+    @State private var progress: CGFloat = 0.04
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Rectangle().fill(.black)
+                Rectangle().fill(.white).frame(width: geo.size.width * progress)
+            }
+        }
+        .frame(height: 4)
+        .onAppear {
+            withAnimation(.easeOut(duration: 2.5)) { progress = 0.6 }
+            withAnimation(.easeOut(duration: 12).delay(2.5)) { progress = 0.92 }
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Loading more videos")
+        .accessibilityAddTraits(.updatesFrequently)
     }
 }

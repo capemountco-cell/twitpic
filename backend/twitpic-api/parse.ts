@@ -133,7 +133,25 @@ export const VISUAL_TAGS = [
   "nature",
   "text-on-screen",
   "cartoon",
+  // not a real video: X's "video not displayed / removed / unavailable" card (hidden from every list)
+  "removed-notice",
 ] as const;
+
+/** The tag that marks a poster as X's takedown or unavailable card rather than footage. */
+export const REMOVED_TAG = "removed-notice";
+
+/**
+ * A video to drop: its poster is X's takedown card, or neither we (poster_hash "::") nor the vision
+ * model (no tags) could read its poster, which is what a copyright-removed video's poster looks like.
+ */
+export function looksRemoved(row: {
+  poster_hash?: string | null;
+  visual_tags?: string[] | null;
+}): boolean {
+  const tags = row.visual_tags;
+  if (tags?.includes(REMOVED_TAG)) return true;
+  return row.poster_hash === "::" && Array.isArray(tags) && tags.length === 0;
+}
 const VISUAL_TAG_SET: ReadonlySet<string> = new Set(VISUAL_TAGS);
 
 /** The look classifier's answer ({"people": ..., "tags": [...]}) as who is shown and known tags. */
