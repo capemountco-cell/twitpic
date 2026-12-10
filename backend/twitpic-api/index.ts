@@ -83,6 +83,7 @@ import {
   dedupeVideos,
   posterHashes,
   needsPosterHash,
+  colorSignature,
   tinyPoster,
   interleave,
   toRow,
@@ -929,7 +930,11 @@ async function posterHash(url: string | null): Promise<string> {
     const o = i * 4;
     gray[i] = 0.299 * img.data[o]! + 0.587 * img.data[o + 1]! + 0.114 * img.data[o + 2]!;
   }
-  return posterHashes(gray, img.width, img.height);
+  return (
+    posterHashes(gray, img.width, img.height) +
+    "|" +
+    colorSignature(img.data, img.width, img.height)
+  );
 }
 
 async function hashPosters(ids: string[]): Promise<void> {

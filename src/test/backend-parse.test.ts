@@ -4,6 +4,9 @@ import {
   looksRemoved,
   parseTopics,
   topicWhere,
+  colorSignature,
+  colorOf,
+  sameEvent,
   topicCost,
   hashSecret,
   interleave,
@@ -859,5 +862,42 @@ describe("topic prices", () => {
   it("makes violence free by default and keeps memes paid", () => {
     expect(topicCost(DEFAULT_LIMITS, "violence")).toBe(0);
     expect(topicCost(DEFAULT_LIMITS, "memes")).toBe(300);
+  });
+});
+
+describe("same event, other angle", () => {
+  // A picture whose pixels are all one colour, as RGBA.
+  const flat = (r: number, g: number, b: number, n = 64) =>
+    Array.from({ length: n }, () => [r, g, b, 255]).flat();
+  const hash = (rgba: number[]) =>
+    `0123456789abcdef::|${colorSignature(rgba, 8, rgba.length / 32)}`;
+  const purple = hash([...flat(150, 80, 220, 48), ...flat(240, 230, 250, 16)]);
+  const purple2 = hash([...flat(140, 90, 210, 44), ...flat(250, 240, 250, 20)]);
+  const street = hash([...flat(120, 110, 100, 40), ...flat(40, 120, 60, 24)]);
+  const at = (h: number) => new Date(Date.UTC(2026, 11, 10, h)).toISOString();
+
+  it("needs a colour signature to be redone", () => {
+    expect(needsPosterHash("a:b:c")).toBe(true);
+    expect(needsPosterHash(purple)).toBe(false);
+    expect(needsPosterHash("::")).toBe(false);
+    expect(colorOf(purple)?.length).toBe(64);
+  });
+  it("groups clips of one moment posted close together", () => {
+    const tags = ["dancing", "dress", "group"];
+    expect(
+      sameEvent(
+        { posterHash: purple, createdAt: at(10), tags, people: "mixed" },
+        { posterHash: purple2, createdAt: at(11), tags: ["dancing", "dress"], people: "mixed" },
+      ),
+    ).toBe(true);
+  });
+  it("keeps apart other colours, other days, other people or other scenes", () => {
+    const a = { posterHash: purple, createdAt: at(10), tags: ["dancing", "dress"] };
+    expect(sameEvent(a, { posterHash: street, createdAt: at(10), tags: a.tags })).toBe(false);
+    expect(sameEvent(a, { ...a, posterHash: purple2, createdAt: at(23) })).toBe(false);
+    expect(sameEvent(a, { ...a, posterHash: purple2, tags: ["sports", "outdoors"] })).toBe(false);
+    expect(
+      sameEvent({ ...a, people: "female" }, { ...a, posterHash: purple2, people: "male" }),
+    ).toBe(false);
   });
 });
