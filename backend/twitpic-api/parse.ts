@@ -1586,22 +1586,21 @@ export function rankForYou(
   const minMatch = o.related ?? RELATED_MATCH;
   const pops = candidates.map((v) => Math.log10(1 + trendScore(v, o.nowMs, o.weights, o.gravity)));
   const top = Math.max(1e-9, ...pops);
-  const all = candidates
-    .map((v, i) => {
-      const pop = 0.15 + 0.85 * ((pops[i] ?? 0) / top);
-      const hours = Math.max(0, (o.nowMs - Date.parse(v.createdAt)) / 3_600_000);
-      const novelty = 0.5 + 0.5 * Math.exp(-hours / 72);
-      const raw = matchScore(videoFeatures(v), taste);
-      const match = raw * (o.kindBoost?.[kindOf(v)] ?? 1);
-      return {
-        v,
-        handle: v.author.handle.toLowerCase(),
-        pop,
-        raw,
-        match,
-        score: pop * match * novelty,
-      };
-    });
+  const all = candidates.map((v, i) => {
+    const pop = 0.15 + 0.85 * ((pops[i] ?? 0) / top);
+    const hours = Math.max(0, (o.nowMs - Date.parse(v.createdAt)) / 3_600_000);
+    const novelty = 0.5 + 0.5 * Math.exp(-hours / 72);
+    const raw = matchScore(videoFeatures(v), taste);
+    const match = raw * (o.kindBoost?.[kindOf(v)] ?? 1);
+    return {
+      v,
+      handle: v.author.handle.toLowerCase(),
+      pop,
+      raw,
+      match,
+      score: pop * match * novelty,
+    };
+  });
   const scored = all.filter((s) => !blocked.has(s.handle));
   const strong = tasteStrength(taste) >= TASTE_ESTABLISHED;
   const byScore = (a: { score: number }, b: { score: number }) => b.score - a.score;
