@@ -29,6 +29,9 @@ struct RootView: View {
     @State private var request: SearchRequest?
     @State private var searching = false
     @State private var suggestions: [String] = []
+    @AppStorage("recentSearches") private var recentRaw = ""
+    /// The bar's opacity: on a tap it jumps to the top unseen, then fades in there.
+    @State private var barOpacity = 1.0
     /// Height of the search field and tabs, so scrolling screens can end above them.
     @State private var barHeight: CGFloat = 140
     /// For you shows only the video until a tap brings the logo, buttons, caption and bars back.
@@ -63,11 +66,10 @@ struct RootView: View {
         .overlay(alignment: typing ? .top : .bottom) {
             bottomBar
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if !typing { barHeight = $0 } }
-                .opacity(immersive ? 0 : 1)
+                .opacity(immersive ? 0 : barOpacity)
                 .allowsHitTesting(!immersive)
                 .accessibilityHidden(immersive)
         }
-        .animation(.easeOut(duration: 0.22), value: typing)
         .statusBarHidden(immersive)
         .animation(.easeInOut(duration: 0.2), value: immersive)
         .overlay(alignment: .top) { TopNoticeView(notice: notice) }
@@ -98,6 +100,13 @@ struct RootView: View {
             }
         }
         .onChange(of: fieldFocused) { _, focused in
+            // One tap puts the bar at the top: it moves there unseen and fades in, never slides.
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) { barOpacity = 0 }
+            DispatchQueue.main.async {
+                withAnimation(.easeOut(duration: 0.2)) { barOpacity = 1 }
+            }
             if focused { withAnimation(.easeOut(duration: 0.2)) { searching = true } }
         }
     }
@@ -111,8 +120,15 @@ struct RootView: View {
             .environment(\.previewsPaused, !shown)
     }
 
-    /// Typing in the field: the bar sits at the top with its suggestions below it.
-    private var typing: Bool { fieldFocused && !query.trimmingCharacters(in: .whitespaces).isEmpty }
+    /// The field is in use: the bar sits at the top, with suggestions (or recent searches) below it.
+    private var typing: Bool { fieldFocused }
+
+    /// Under the field at the top: suggestions for what's typed, or recent searches before that.
+    private var listed: [String] {
+        query.trimmingCharacters(in: .whitespaces).isEmpty
+            ? recentRaw.split(separator: "\n").map(String.init)
+            : suggestions
+    }
 
     /// The search field sits on top; the three tabs, icons only, sit under it. While typing, the
     /// whole bar moves to the top: the full-width field, then the suggestions dropping down.
@@ -140,14 +156,14 @@ struct RootView: View {
                 .padding(.horizontal, 18)
                 .frame(height: 50)
                 .background(onFeed ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Color(.secondarySystemBackground)), in: Capsule())
-                .overlay(Capsule().strokeBorder(fieldFocused ? Theme.accent : onFeed ? Color.white.opacity(0.2) : Color(.separator)))
+                .overlay(Capsule().strokeBorder(fieldFocused ? Color.white : onFeed ? Color.white.opacity(0.2) : Color(.separator)))
                 .contentShape(Capsule())
                 .onTapGesture { fieldFocused = true }
             }
-            if typing, !suggestions.isEmpty {
+            if typing, !listed.isEmpty {
                 // Where Recent was, as the same plain rows: no floating card.
                 SuggestionList(
-                    items: suggestions,
+                    items: listed,
                     typed: query,
                     onPick: { s in
                         query = s
