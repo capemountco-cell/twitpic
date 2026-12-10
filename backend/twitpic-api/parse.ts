@@ -1769,6 +1769,66 @@ export function notRepeatsOf(candidates: Video[], seen: Video[]): Video[] {
   return candidates.filter((v) => !seenIds.has(v.id) && kept.has(v.id));
 }
 
+/** Clips of one story (fan accounts re-cutting the same moment) stay at least this many apart. */
+export const STORY_GAP = 3;
+
+const STORY_WORD = /[#@]?[\p{L}\p{N}_]{3,}/gu;
+/** Hashtags (kept with their "#") and the words of a post, lower-cased, links and mentions left out. */
+export function storyWords(text: string): string[] {
+  const clean = text.toLowerCase().replace(/https?:\/\/\S+/g, " ");
+  const out = new Set<string>();
+  for (const m of clean.matchAll(STORY_WORD)) {
+    const w = m[0];
+    if (w.startsWith("@") || /^\d+$/.test(w)) continue;
+    out.add(w);
+  }
+  return [...out];
+}
+
+/**
+ * Reorders a ranked list so videos of the same story don't come within STORY_GAP of each other
+ * (or of the `before` videos the viewer is about to watch): two videos are one story when they share
+ * a hashtag, or two words that are rare among the candidates (a name, a phrase from the scene).
+ * Each slot takes the best-ranked video that fits, else the best-ranked one left. Returns `limit`.
+ */
+export function spreadStories(ranked: Video[], before: Video[], limit: number): Video[] {
+  const words = new Map<string, string[]>();
+  const df = new Map<string, number>();
+  for (const v of [...ranked, ...before]) {
+    const ws = storyWords(v.text);
+    words.set(v.id, ws);
+    for (const w of ws) df.set(w, (df.get(w) ?? 0) + 1);
+  }
+  const all = ranked.length + before.length;
+  // A word in more than 1 in 20 posts (and at least 3) is ordinary language, not a story.
+  const rareMax = Math.max(3, Math.ceil(all / 20));
+  const keys = (v: Video) => {
+    const ws = words.get(v.id) ?? [];
+    return {
+      tags: new Set(ws.filter((w) => w.startsWith("#") && (df.get(w) ?? 0) <= rareMax * 4)),
+      rare: new Set(ws.filter((w) => !w.startsWith("#") && (df.get(w) ?? 0) <= rareMax)),
+    };
+  };
+  const sameStory = (a: Video, b: Video) => {
+    const ka = keys(a);
+    const kb = keys(b);
+    for (const t of ka.tags) if (kb.tags.has(t)) return true;
+    let shared = 0;
+    for (const w of ka.rare) if (kb.rare.has(w) && ++shared >= 2) return true;
+    return false;
+  };
+  const out: Video[] = [];
+  const recent = before.slice(-STORY_GAP);
+  const left = [...ranked];
+  while (out.length < limit && left.length) {
+    const near = [...recent, ...out].slice(-STORY_GAP);
+    let i = left.findIndex((v) => !near.some((n) => sameStory(v, n)));
+    if (i < 0) i = 0;
+    out.push(left.splice(i, 1)[0]!);
+  }
+  return out;
+}
+
 // ---- coin usage (the Coins sheet) ----
 
 export type LedgerRow = { delta: number; reason: string; created_at: string };

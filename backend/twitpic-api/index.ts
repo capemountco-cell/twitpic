@@ -78,6 +78,8 @@ import {
   searchQuery,
   sortVideos,
   capDiversity,
+  spreadStories,
+  STORY_GAP,
   dedupeVideos,
   posterHashes,
   needsPosterHash,
@@ -2553,12 +2555,12 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
   const plan = contentPlan(parseSafety(p.get("safe")), parseAdult(p.get("adult")));
   const people = await timed("people", peopleFilterFor(req, p));
   void classifyPendingPeople();
-  const exclude = new Set(
-    (p.get("exclude") ?? "")
-      .split(",")
-      .filter((i) => /^\d{1,25}$/.test(i))
-      .slice(0, 300),
-  );
+  // The client's list, in order: sent already (most recent last), not necessarily watched yet.
+  const excludeList = (p.get("exclude") ?? "")
+    .split(",")
+    .filter((i) => /^\d{1,25}$/.test(i))
+    .slice(-300);
+  const exclude = new Set(excludeList);
   const lim = await getLimits();
   // Keep the live window pulling as the Live tab did (same schedule, same credit cap).
   const cfg = { ...RANGES.live, ...lim.ranges.live };
@@ -2664,11 +2666,18 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
   )[0];
   const wantsAdult = favouriteKind?.[0] === "adult" && favouriteKind[1] >= 1.5;
   const now = Date.now();
-  // Never a re-post or re-upload of a video already seen (it has a new id, the same picture).
-  const seenVideos = rows.filter((v) => seen.has(v.id));
+  // Never a re-post or re-upload of a video already seen or already sent (it has a new id, the
+  // same picture): those it is compared with are read even when this page's pool left them out.
+  const shownIds = [
+    ...new Set([
+      ...excludeList,
+      ...[...seen.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id),
+    ]),
+  ].slice(0, 400);
+  const sentVideos = await timed("sent", videosByIds(shownIds, byIdAll(rows)));
   const unseen = notRepeatsOf(
     pool.filter((v) => !seen.has(v.id)),
-    seenVideos,
+    sentVideos,
   );
   // Spread each account out: at most 3 of its videos per 30 minutes, at least 8 minutes apart.
   // Videos already sent but not yet viewed (the client's list) count as shown now.
@@ -2690,7 +2699,18 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
     kindBoost,
   };
   // Unseen videos first, always; a video already seen comes back only once nothing unseen is left.
-  const videos = rankForYou(unseen, taste, opts);
+  // Ranked three deep, then spread so clips of one story (fan re-cuts of the same moment) don't
+  // come back to back, the client's last videos included.
+  const sentById = new Map(sentVideos.map((v) => [v.id, v]));
+  const lastSent = excludeList
+    .slice(-STORY_GAP)
+    .map((id) => sentById.get(id))
+    .filter((v): v is Video => !!v);
+  const videos = spreadStories(
+    rankForYou(unseen, taste, { ...opts, limit: limit * 3 }),
+    lastSent,
+    limit,
+  );
   took["ranked"] = Date.now() - t0;
   const rt = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime;
   if (wantsAdult) {
@@ -2755,6 +2775,23 @@ async function forYou(req: Request, p: URLSearchParams, retried = false): Promis
     error:
       !videos.length && states[0]?.error ? "The live video source is unavailable right now." : null,
   });
+}
+
+const byIdAll = (vs: Video[]) => new Map(vs.map((v) => [v.id, v]));
+
+/** These videos, from `known` where possible, the rest read from the database (hidden ones too). */
+async function videosByIds(ids: string[], known: Map<string, Video>): Promise<Video[]> {
+  const missing = ids.filter((id) => !known.has(id));
+  const read: Video[] = [];
+  for (let i = 0; i < missing.length; i += 150) {
+    const chunk = missing.slice(i, i + 150);
+    const r = await db(
+      `twitpic_videos?select=*&tweet_id=in.(${chunk.map((id) => `"${id}"`).join(",")})`,
+    ).catch(() => null);
+    if (r?.ok) read.push(...((await r.json()) as Row[]).map(fromRow));
+  }
+  const readById = byIdAll(read);
+  return ids.map((id) => known.get(id) ?? readById.get(id)).filter((v): v is Video => !!v);
 }
 
 async function tasteReset(req: Request): Promise<Response> {
