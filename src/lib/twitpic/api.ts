@@ -245,7 +245,7 @@ export const resetTaste = () => post<{ ok: boolean }>("taste_reset", {});
  * Tells the server how many seconds a feed video took to start playing, so slow starts on real
  * phones show in its logs. A beacon: it never delays anything, and a lost one doesn't matter.
  */
-export function reportStart(video: Video, seconds: number): void {
+export function reportStart(video: Video, seconds: number, left = false): void {
   try {
     const u = new URL(API_BASE);
     u.searchParams.set("action", "perf");
@@ -253,6 +253,8 @@ export function reportStart(video: Video, seconds: number): void {
     const body = JSON.stringify({
       id: video.id,
       s: Math.round(seconds * 10) / 10,
+      // The viewer swiped on before it started.
+      left,
       host,
       w: video.video.width,
       h: video.video.height,
