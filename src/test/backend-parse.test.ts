@@ -7,6 +7,10 @@ import {
   colorSignature,
   colorOf,
   sameEvent,
+  sceneWords,
+  splitTags,
+  lookFields,
+  parseLookAnswer,
   topicCost,
   hashSecret,
   interleave,
@@ -898,6 +902,55 @@ describe("same event, other angle", () => {
     expect(sameEvent(a, { ...a, posterHash: purple2, tags: ["sports", "outdoors"] })).toBe(false);
     expect(
       sameEvent({ ...a, people: "female" }, { ...a, posterHash: purple2, people: "male" }),
+    ).toBe(false);
+  });
+
+  // The same airport walk filmed by two fans: lit differently, described alike by the vision model.
+  const hall = hash([...flat(150, 80, 220, 36), ...flat(60, 60, 70, 28)]);
+  const scene = sceneWords(
+    "airport terminal, man walking, black jacket, white cap, crowd, cameras",
+  );
+  const scene2 = sceneWords("Airport terminal: man walking in black jacket and white cap, cameras");
+
+  it("turns a scene description into words to compare", () => {
+    expect(scene).toEqual([
+      "airport",
+      "terminal",
+      "man",
+      "walking",
+      "black",
+      "jacket",
+      "white",
+      "cap",
+      "crowd",
+      "camera",
+    ]);
+    expect(sceneWords(42)).toEqual([]);
+    expect(
+      parseLookAnswer('{"people":"male","tags":["outdoors"],"scene":"Red car, rainy street"}'),
+    ).toEqual({
+      people: "male",
+      tags: ["outdoors"],
+      scene: ["red", "car", "rainy", "street"],
+    });
+    expect(splitTags(["sports", "s:stage", "s:red"])).toEqual({
+      tags: ["sports"],
+      scene: ["stage", "red"],
+    });
+    expect(lookFields(["s:stage"])).toEqual({ scene: ["stage"] });
+    expect(lookFields(null)).toEqual({});
+  });
+  it("groups clips the vision model described alike even when their colours differ more", () => {
+    const a = { posterHash: purple, createdAt: at(10), tags: ["indoors"] };
+    const b = { posterHash: hall, createdAt: at(12), tags: ["crowd"] };
+    expect(sameEvent(a, b)).toBe(false);
+    expect(sameEvent({ ...a, scene }, { ...b, scene: scene2 })).toBe(true);
+    // Described alike but nothing alike in colour, or a day apart: other moments.
+    expect(sameEvent({ ...a, scene }, { ...b, posterHash: street, scene: scene2 })).toBe(false);
+    expect(sameEvent({ ...a, scene }, { ...b, createdAt: at(30), scene: scene2 })).toBe(false);
+    // Only a few words in common: not enough.
+    expect(
+      sameEvent({ ...a, scene }, { ...b, scene: sceneWords("airport, man, sunglasses, car") }),
     ).toBe(false);
   });
 });
