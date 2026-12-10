@@ -1315,6 +1315,9 @@ async function lookOf(poster: string): Promise<Look | null> {
               ". When two people share a romantic or sexual moment (kissing, intimate " +
               'embrace, sex), add "pair-mf" for a man and a woman, "pair-mm" for two men, ' +
               '"pair-ff" for two women; judge only from what is shown, never guess. ' +
+              'Use "promo" when the video is an ad or promotion: a product, app or software ' +
+              "showcase or demo, a branded promo graphic or launch card, a sales pitch, a " +
+              "giveaway or a sponsored spot. " +
               'Use "meme" for a meme or reaction/joke edit (captioned image or clip, ' +
               'impact text, a known meme template). Use "violence" for fighting, assault, weapons ' +
               "used on people, shootings, blood or injuries, accidents with people hurt." +
@@ -1702,6 +1705,7 @@ async function wallet(req: Request): Promise<Response> {
       people: lim.peopleFilterCost,
       memes: lim.topicFilterCost,
       violence: lim.violenceFilterCost,
+      ads: 0,
     },
     unlocks: await unlocksOf(device),
     packs: lim.packs,

@@ -138,6 +138,7 @@ describe("playback settings", () => {
       people: "all",
       memes: "show",
       violence: "show",
+      ads: "hide",
       pairing: "straight",
     });
     expect(parseSettings("{oops")).toEqual(DEFAULT_SETTINGS);
@@ -152,6 +153,7 @@ describe("playback settings", () => {
       people: "all",
       memes: "show",
       violence: "show",
+      ads: "hide",
       pairing: "straight",
     });
   });

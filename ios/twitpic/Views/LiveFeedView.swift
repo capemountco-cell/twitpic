@@ -82,8 +82,9 @@ struct LiveFeedView: View {
     @AppStorage(Settings.memesKey) private var memesLevel = ContentLevel.show.rawValue
     @AppStorage(Settings.violenceKey) private var violenceLevel = ContentLevel.show.rawValue
     @AppStorage(Settings.pairingKey) private var pairing = Pairing.straight.rawValue
+    @AppStorage(Settings.adsKey) private var adsLevel = ContentLevel.hide.rawValue
     private var filter: ContentFilter { Settings.contentFilter(sensitive: sensitiveLevel, adult: adultLevel, people: peopleLevel,
-                                                                   memes: memesLevel, violence: violenceLevel, pairing: pairing) }
+                                                                   memes: memesLevel, violence: violenceLevel, ads: adsLevel, pairing: pairing) }
     @Environment(\.modelContext) private var context
 
     var body: some View {

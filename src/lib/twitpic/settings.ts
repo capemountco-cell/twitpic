@@ -21,6 +21,8 @@ export type Settings = {
   /** Paid topic filters (one-time coin unlock each), from the vision model's tags. Show by default. */
   memes: ContentLevel;
   violence: ContentLevel;
+  /** Ads and promos (product or app showcases, promo graphics): free, hidden by default. */
+  ads: ContentLevel;
   /** Who is shown together in romantic or sexual moments. Straight by default; other videos stay. */
   pairing: Pairing;
 };
@@ -33,13 +35,18 @@ export const PAIRINGS: { value: Pairing; label: string }[] = [
   { value: "all", label: "All" },
 ];
 
-export type Topic = "memes" | "violence";
+export type Topic = "memes" | "violence" | "ads";
 export const TOPICS: { key: Topic; label: string; hint: string }[] = [
   { key: "memes", label: "Memes", hint: "Meme edits, captioned clips and reaction videos." },
   {
     key: "violence",
     label: "Violence",
     hint: "Fights, weapons, shootings, injuries and accidents.",
+  },
+  {
+    key: "ads",
+    label: "Ads & promos",
+    hint: "Product and app showcases, promo graphics and sales pitches. Hidden unless you show them.",
   },
 ];
 
@@ -54,6 +61,7 @@ export type ContentChoice = Pick<Settings, "sensitive" | "adult"> & {
   people?: PeopleFilter;
   memes?: ContentLevel;
   violence?: ContentLevel;
+  ads?: ContentLevel;
   pairing?: Pairing;
 };
 
@@ -72,6 +80,7 @@ export const DEFAULT_SETTINGS: Settings = {
   people: "all",
   memes: "show",
   violence: "show",
+  ads: "hide",
   pairing: "straight",
 };
 const KEY = "twitpic.settings.v1";
@@ -95,6 +104,7 @@ export function parseSettings(raw: string | null): Settings {
       people: v.people === "female" || v.people === "male" ? v.people : "all",
       memes: v.memes === "hide" || v.memes === "only" ? v.memes : "show",
       violence: v.violence === "hide" || v.violence === "only" ? v.violence : "show",
+      ads: v.ads === "show" || v.ads === "only" ? v.ads : "hide",
       pairing:
         v.pairing === "gay" || v.pairing === "lesbian" || v.pairing === "all"
           ? v.pairing
@@ -135,6 +145,7 @@ export type ContentParams = {
   people?: "female" | "male";
   memes?: "hide" | "only";
   violence?: "hide" | "only";
+  ads?: "hide" | "only";
   pair?: Pairing;
 };
 
@@ -145,6 +156,7 @@ export function contentParams(s: ContentChoice): ContentParams {
     ...(s.people && s.people !== "all" ? { people: s.people } : {}),
     ...(s.memes && s.memes !== "show" ? { memes: s.memes } : {}),
     ...(s.violence && s.violence !== "show" ? { violence: s.violence } : {}),
+    ...(s.ads && s.ads !== "show" ? { ads: s.ads } : {}),
     ...(s.pairing && s.pairing !== "all" ? { pair: s.pairing } : {}),
   } as ContentParams;
 }
@@ -154,6 +166,7 @@ export const contentKey = (s: ContentChoice) =>
   `${s.sensitive}-${s.adult}${s.people && s.people !== "all" ? `-${s.people}` : ""}` +
   `${s.memes && s.memes !== "show" ? `-m${s.memes}` : ""}` +
   `${s.violence && s.violence !== "show" ? `-v${s.violence}` : ""}` +
+  `${s.ads && s.ads !== "show" ? `-a${s.ads}` : ""}` +
   `${s.pairing && s.pairing !== "all" ? `-p${s.pairing}` : ""}`;
 
 /** The note under the Content settings, saying what the current choice shows. */

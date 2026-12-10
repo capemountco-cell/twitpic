@@ -96,6 +96,8 @@ export const VISUAL_TAGS = [
   // people
   "solo",
   "couple",
+  // an ad or promotion rather than a moment
+  "promo",
   // who is shown together in a romantic or sexual moment (kissing, intimacy, sex)
   "pair-mf",
   "pair-mm",
@@ -257,7 +259,7 @@ export function parseSafety(v: unknown): Safety {
 export type Adult = "hide" | "show" | "only";
 
 /** Topics a viewer can hide or keep to (each a paid unlock), and the vision tag behind each. */
-export const TOPICS = { memes: "meme", violence: "violence" } as const;
+export const TOPICS = { memes: "meme", violence: "violence", ads: "promo" } as const;
 export type Topic = keyof typeof TOPICS;
 export type TopicLevels = Partial<Record<Topic, Adult>>;
 
@@ -307,6 +309,8 @@ export function topicWhere(levels: TopicLevels, pairing: Pairing = "all"): strin
 
 /** A topic filter's one-time price in coins. */
 export function topicCost(lim: Pick<Limits, "topicFilterCost" | "violenceFilterCost">, t: Topic) {
+  // Violence has its own price (free by default); Ads & promos is always free.
+  if (t === "ads") return 0;
   return t === "violence" ? lim.violenceFilterCost : lim.topicFilterCost;
 }
 

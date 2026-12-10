@@ -984,3 +984,12 @@ describe("couples filter", () => {
     );
   });
 });
+
+describe("ads & promos filter", () => {
+  it("hides promo-tagged videos and is always free", () => {
+    expect(topicWhere({ ads: "hide" })).toBe(
+      "and=(or(visual_tags.is.null,visual_tags.not.cs.{promo}))",
+    );
+    expect(parseTopics(new URLSearchParams("ads=hide"))).toEqual({ ads: "hide" });
+  });
+});

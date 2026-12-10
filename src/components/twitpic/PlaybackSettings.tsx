@@ -103,7 +103,7 @@ export function TopicSettings() {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   // Violence is free; Memes is a paid unlock (the wallet has the live prices).
-  const costOf = (t: Topic) => wallet.data?.costs[t] ?? (t === "violence" ? 0 : 300);
+  const costOf = (t: Topic) => wallet.data?.costs[t] ?? (t === "memes" ? 300 : 0);
   const owns = (t: Topic) => costOf(t) === 0 || !!wallet.data?.unlocks?.includes(t);
 
   const buy = async (t: Topic, label: string, v: ContentLevel) => {
@@ -182,8 +182,7 @@ export function TopicSettings() {
         })}
       </div>
       <p className="ml-1 mt-2 text-[13px] leading-[18px] text-muted-foreground">
-        Sorted automatically from each video&apos;s picture, so a few may be off. Both show unless
-        you change them.
+        Sorted automatically from each video&apos;s picture, so a few may be off.
       </p>
     </section>
   );

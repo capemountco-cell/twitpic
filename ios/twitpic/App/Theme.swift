@@ -99,6 +99,8 @@ struct ContentFilter: Equatable {
     /// Paid topic filters (one-time coin unlock each), from the server's vision tags. Show by default.
     var memes: ContentLevel = .show
     var violence: ContentLevel = .show
+    /// Ads and promos (product or app showcases, promo graphics): free, hidden by default.
+    var ads: ContentLevel = .hide
     /// Who is shown together in romantic or sexual moments. Straight by default.
     var pairing: Pairing = .straight
 
@@ -129,6 +131,7 @@ struct ContentFilter: Equatable {
     var rawValue: String {
         "\(sensitive.rawValue)-\(adult.rawValue)" + (people == .all ? "" : "-\(people.rawValue)")
             + (memes == .show ? "" : "-m\(memes.rawValue)") + (violence == .show ? "" : "-v\(violence.rawValue)")
+            + (ads == .show ? "" : "-a\(ads.rawValue)")
             + (pairing == .all ? "" : "-p\(pairing.rawValue)")
     }
 
@@ -139,6 +142,7 @@ struct ContentFilter: Equatable {
          people == .all ? nil : URLQueryItem(name: "people", value: people.rawValue),
          memes == .show ? nil : URLQueryItem(name: "memes", value: memes.rawValue),
          violence == .show ? nil : URLQueryItem(name: "violence", value: violence.rawValue),
+         ads == .show ? nil : URLQueryItem(name: "ads", value: ads.rawValue),
          pairing == .all ? nil : URLQueryItem(name: "pair", value: pairing.rawValue)].compactMap { $0 }
     }
 }
@@ -167,6 +171,8 @@ enum Settings {
     /// Memes and Violence: hide, show or only (ContentLevel raw values). Hide and Only need the unlock.
     static let memesKey = "memesLevel"
     static let violenceKey = "violenceLevel"
+    /// Ads & promos: hide (the default), show or only. Free.
+    static let adsKey = "adsLevel"
     /// Straight, gay, lesbian or all (a Pairing raw value). Free; straight by default.
     static let pairingKey = "pairing"
     /// Set once the viewer has confirmed they are 18 or older.
@@ -182,13 +188,14 @@ enum Settings {
     static let showOnXKey = "showOnX"
 
     static func contentFilter(sensitive: String, adult: String, people: String = "",
-                              memes: String = "", violence: String = "",
+                              memes: String = "", violence: String = "", ads: String = "",
                               pairing: String = Pairing.straight.rawValue) -> ContentFilter {
         ContentFilter(sensitive: ContentLevel(rawValue: sensitive) ?? .hide,
                       adult: ContentLevel(rawValue: adult) ?? .hide,
                       people: PeopleFilter(rawValue: people) ?? .all,
                       memes: ContentLevel(rawValue: memes) ?? .show,
                       violence: ContentLevel(rawValue: violence) ?? .show,
+                      ads: ContentLevel(rawValue: ads) ?? .hide,
                       pairing: Pairing(rawValue: pairing) ?? .straight)
     }
 
@@ -198,6 +205,7 @@ enum Settings {
                       people: defaults.string(forKey: peopleKey) ?? "",
                       memes: defaults.string(forKey: memesKey) ?? "",
                       violence: defaults.string(forKey: violenceKey) ?? "",
+                      ads: defaults.string(forKey: adsKey) ?? "",
                       pairing: defaults.string(forKey: pairingKey) ?? "")
     }
 
