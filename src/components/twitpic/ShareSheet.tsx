@@ -4,9 +4,9 @@ import { track } from "@/lib/twitpic/taste";
 import type { Video } from "@/lib/twitpic/types";
 
 /** The published site. Previews and editor URLs are long and private, so links always point here. */
-const SITE = "https://xvideoz.lovable.app";
+const SITE = "https://xvideo.it.com";
 
-/** The tiny link for a video, e.g. https://xvideoz.lovable.app/s/2dS64DIYqS5. */
+/** The tiny link for a video, e.g. https://xvideo.it.com/s/2dS64DIYqS5. */
 export function tinyURL(v: Video): string {
   if (typeof window === "undefined") return `${SITE}${tinyPath(v.id)}`;
   const { origin, hostname } = window.location;

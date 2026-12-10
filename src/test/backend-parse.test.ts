@@ -41,6 +41,8 @@ import {
   DEFAULT_FEED,
   dedupeVideos,
   dHash,
+  posterHashes,
+  needsPosterHash,
   tinyPoster,
   sizedPoster,
   contentPlan,
@@ -312,6 +314,8 @@ describe("coins and credit guard", () => {
   });
   it("only sends buyers back to known sites", () => {
     expect(isAllowedOrigin("https://twitpic.lovable.app")).toBe(true);
+    expect(isAllowedOrigin("https://xvideo.it.com")).toBe(true);
+    expect(isAllowedOrigin("https://evilxvideo.it.com")).toBe(false);
     expect(isAllowedOrigin("http://localhost:5173")).toBe(true);
     expect(isAllowedOrigin("https://evil.com")).toBe(false);
     expect(isAllowedOrigin("https://lovable.app.evil.com")).toBe(false);
@@ -409,6 +413,48 @@ describe("admin account", () => {
       const c = { ...vid("3", { ms: 46_400 }), posterHash: "0f0f0f0f0f0f0f0f" }; // different picture
       const wide = { ...vid("4", { w: 1280, h: 720 }), posterHash: "f0f0f0f0f0f0f0f0" }; // other shape
       expect(dedupeVideos([a, b, c, wide]).map((v) => v.id)).toEqual(["1", "3", "4"]);
+    });
+
+    it("drops a zoomed-in re-edit when a crop matches at 95% or better", () => {
+      // Whole picture, then the 80% and 64% centre crops.
+      const a = {
+        ...vid("1", { ms: 30_163 }),
+        posterHash: "f0f0f0f0f0f0f0f0:0123456789abcdef:aaaaaaaaaaaaaaaa",
+      };
+      // Its whole picture is the first one's 80% crop, 2 bits off.
+      const zoomed = {
+        ...vid("2", { ms: 2_366 }),
+        posterHash: "0123456789abcdee:1111111111111111:",
+      };
+      // 4 bits off a crop: under 95%, so a different video.
+      const near = { ...vid("3", { ms: 9_000 }), posterHash: "0123456789abc000:2222222222222222:" };
+      // A screen recording a little wider than the original, same picture.
+      const wider = {
+        ...vid("4", { ms: 31_000, w: 2000, h: 1000 }),
+        posterHash: "f0f0f0f0f0f0f0f1",
+      };
+      const tall = vid("5", { ms: 31_000, w: 1000, h: 2000 });
+      expect(
+        dedupeVideos([
+          { ...a, video: { ...a.video, width: 1600, height: 900 } },
+          zoomed,
+          near,
+          wider,
+          { ...tall, posterHash: "f0f0f0f0f0f0f0f0" },
+        ]).map((v) => v.id),
+      ).toEqual(["1", "3", "5"]);
+    });
+
+    it("hashes the whole poster and its centre crops", () => {
+      const w = 36;
+      const h = 64;
+      const ramp = Array.from({ length: w * h }, (_, i) => 255 - ((i % w) * 255) / w);
+      expect(posterHashes(ramp, w, h)).toBe("ffffffffffffffff:ffffffffffffffff:ffffffffffffffff");
+      expect(posterHashes(new Array(w * h).fill(0), w, h)).toBe("::");
+      expect(needsPosterHash(null)).toBe(true);
+      expect(needsPosterHash("f0f0f0f0f0f0f0f0")).toBe(true);
+      expect(needsPosterHash("")).toBe(true);
+      expect(needsPosterHash("::")).toBe(false);
     });
 
     it("hashes a poster by brightness steps and skips flat frames", () => {

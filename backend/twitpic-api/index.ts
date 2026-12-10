@@ -45,6 +45,19 @@ import {
   isVoterId,
   fromRow,
   SUGGESTIVE_SCORE,
+  SEO_WHERE,
+  seoTopic,
+  seoHandle,
+  seoIndexable,
+  SEO_TOPICS,
+  SEO_BLOCKED_TAGS,
+  seoSafe,
+  parseTrendsRss,
+  parseWeek,
+  weekStart,
+  weekEnd,
+  median,
+  type SearchTrend,
   fxStatusToVideo,
   fxVideo,
   toVideo,
@@ -65,7 +78,8 @@ import {
   sortVideos,
   capDiversity,
   dedupeVideos,
-  dHash,
+  posterHashes,
+  needsPosterHash,
   tinyPoster,
   interleave,
   toRow,
@@ -845,7 +859,7 @@ async function loadRows(query: string): Promise<Video[]> {
   const r = await db(`twitpic_videos?${query}&hidden=is.false`);
   if (!r.ok) throw new Error(`db ${r.status}`);
   const rows = (await r.json()) as Row[];
-  hashLater(rows.filter((x) => x.poster_hash == null).map((x) => x.tweet_id));
+  hashLater(rows.filter((x) => needsPosterHash(x.poster_hash)).map((x) => x.tweet_id));
   return rows.map(fromRow);
 }
 
@@ -871,17 +885,22 @@ async function posterHash(url: string | null): Promise<string> {
   if (!tiny) return "";
   const r = await fetch(tiny, { signal: AbortSignal.timeout(8000) });
   if (!r.ok) throw new Error(`poster ${r.status}`);
-  const img = jpeg.decode(new Uint8Array(await r.arrayBuffer()), {
-    useTArray: true,
-    maxResolutionInMP: 1,
-    maxMemoryUsageInMB: 32,
-  });
+  const bytes = new Uint8Array(await r.arrayBuffer());
+  const decode = () =>
+    jpeg.decode(bytes, { useTArray: true, maxResolutionInMP: 1, maxMemoryUsageInMB: 32 });
+  let img: ReturnType<typeof decode>;
+  try {
+    img = decode();
+  } catch {
+    // Not a JPEG we can read: marked as hashed (with nothing to compare), so it isn't retried forever.
+    return "::";
+  }
   const gray = new Float32Array(img.width * img.height);
   for (let i = 0; i < gray.length; i++) {
     const o = i * 4;
     gray[i] = 0.299 * img.data[o]! + 0.587 * img.data[o + 1]! + 0.114 * img.data[o + 2]!;
   }
-  return dHash(gray, img.width, img.height);
+  return posterHashes(gray, img.width, img.height);
 }
 
 async function hashPosters(ids: string[]): Promise<void> {
@@ -2953,6 +2972,326 @@ async function rpcJson(fn: string, args: Record<string, unknown>): Promise<unkno
   return await r.json();
 }
 
+/** How long pages for search engines are kept in memory: they change with the daily rankings. */
+const SEO_FRESH_MS = 10 * 60_000;
+const SEO_STALE_MS = 6 * 60 * 60_000;
+
+/**
+ * Data for the pages search engines read: a topic's or a creator's most liked videos, or the
+ * sitemap's list of everything worth indexing. Only videos seoIndexable passes: no 18+, nothing
+ * X marks sensitive, nothing suggestive, and only videos with real reach.
+ */
+async function seo(p: URLSearchParams): Promise<Response> {
+  const kind = p.get("kind");
+  if (kind === "topic") {
+    const topic = seoTopic(p.get("slug") ?? "");
+    if (!topic) return json({ error: "Unknown topic" }, 404);
+    const videos = await cached(`seo|topic|${topic.slug}`, SEO_FRESH_MS, SEO_STALE_MS, async () =>
+      (
+        await loadRows(
+          `select=*&${SEO_WHERE}&visual_tags=cs.{${topic.tag}}&order=like_count.desc&limit=300`,
+        )
+      )
+        .filter(seoIndexable)
+        .slice(0, 60),
+    );
+    return json({ videos }, 200, 600);
+  }
+  if (kind === "creator") {
+    const handle = seoHandle(p.get("handle") ?? "");
+    if (!handle) return json({ error: "Bad handle" }, 400);
+    const videos = await cached(
+      `seo|creator|${handle.toLowerCase()}`,
+      SEO_FRESH_MS,
+      SEO_STALE_MS,
+      async () =>
+        (
+          await loadRows(
+            `select=*&${SEO_WHERE}&author_handle=ilike.${handle}&order=like_count.desc&limit=120`,
+          )
+        )
+          // ilike reads _ as any character: keep only this exact handle.
+          .filter((v) => v.author.handle.toLowerCase() === handle.toLowerCase() && seoIndexable(v))
+          .slice(0, 60),
+    );
+    return json({ videos }, 200, 600);
+  }
+  if (kind === "trends") {
+    const body = await cached("seo|trends", 5 * 60_000, 60 * 60_000, trendsIndex);
+    return json(body, 200, 300);
+  }
+  if (kind === "trend") {
+    const slug = p.get("slug") ?? "";
+    if (!/^[a-z0-9-]{2,80}$/.test(slug)) return json({ error: "Bad trend" }, 400);
+    const body = await cached(`seo|trend|${slug}`, 5 * 60_000, 60 * 60_000, () => trendPage(slug));
+    if (!body) return json({ error: "Unknown trend" }, 404);
+    return json(body, 200, 300);
+  }
+  if (kind === "weeks") {
+    const data = await cached("seo|sitemap", 60 * 60_000, 24 * 60 * 60_000, seoSitemap);
+    return json({ weeks: data.weeks }, 200, 3600);
+  }
+  if (kind === "week") {
+    const start = parseWeek(p.get("start") ?? "");
+    if (!start || start > weekStart(new Date())) return json({ error: "Bad week" }, 400);
+    const body = await cached(`seo|week|${start}`, 30 * 60_000, 6 * 60 * 60_000, () =>
+      weekArticle(start),
+    );
+    return json(body, 200, 1800);
+  }
+  if (kind === "sitemap") {
+    const body = await cached("seo|sitemap", 60 * 60_000, 24 * 60 * 60_000, seoSitemap);
+    return json(body, 200, 3600);
+  }
+  return json({ error: "Unknown kind" }, 400);
+}
+
+/** Everything the sitemap lists: indexable videos (most liked first), their creators and topics. */
+async function seoSitemap() {
+  type Slim = {
+    tweet_id: string;
+    tweeted_at: string;
+    author_handle: string;
+    adult_score: number | null;
+    visual_tags: string[] | null;
+  };
+  const rows: Slim[] = [];
+  for (let offset = 0; offset < 10_000; offset += 1000) {
+    const r = await db(
+      `twitpic_videos?select=tweet_id,tweeted_at,author_handle,adult_score,visual_tags&${SEO_WHERE}` +
+        `&order=like_count.desc&limit=1000&offset=${offset}`,
+    );
+    if (!r.ok) break;
+    const page = (await r.json()) as Slim[];
+    rows.push(...page);
+    if (page.length < 1000) break;
+  }
+  const ok = rows.filter(
+    (r) =>
+      (r.adult_score ?? 0) < SUGGESTIVE_SCORE &&
+      !(r.visual_tags ?? []).some((t) => SEO_BLOCKED_TAGS.has(t)),
+  );
+  const perCreator = new Map<string, number>();
+  const perTag = new Map<string, number>();
+  for (const r of ok) {
+    perCreator.set(r.author_handle, (perCreator.get(r.author_handle) ?? 0) + 1);
+    for (const t of r.visual_tags ?? []) perTag.set(t, (perTag.get(t) ?? 0) + 1);
+  }
+  return {
+    videos: ok.map((r) => ({ id: r.tweet_id, at: new Date(r.tweeted_at).toISOString() })),
+    creators: [...perCreator.entries()]
+      .filter(([h, n]) => n >= 2 && seoHandle(h))
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 2000)
+      .map(([h]) => h),
+    topics: SEO_TOPICS.filter((t) => (perTag.get(t.tag) ?? 0) >= 4).map((t) => t.slug),
+    weeks: weeksWithVideos(ok.map((r) => r.tweeted_at)),
+    trends: (await trendsWithVideos())
+      .filter((t) => t.videos >= TREND_MIN_VIDEOS)
+      .map((t) => t.slug),
+  };
+}
+
+// ---------- weekly articles ----------
+
+/** Weeks (newest first) with enough indexable videos for a top 10, at most a year back. */
+function weeksWithVideos(dates: string[]): string[] {
+  const n = new Map<string, number>();
+  for (const d of dates) {
+    const w = weekStart(new Date(d));
+    n.set(w, (n.get(w) ?? 0) + 1);
+  }
+  return [...n.entries()]
+    .filter(([, c]) => c >= 10)
+    .map(([w]) => w)
+    .sort()
+    .reverse()
+    .slice(0, 52);
+}
+
+/**
+ * A week's ten most viral indexable videos (one per re-upload), with what was typical for the
+ * week's viral videos, so the article can say what set each one apart. Nothing here is invented.
+ */
+async function weekArticle(start: string) {
+  const end = weekEnd(start);
+  const rows = (
+    await loadRows(
+      `select=*&${SEO_WHERE}&tweeted_at=gte.${start}T00:00:00Z&tweeted_at=lt.${end}T00:00:00Z` +
+        "&order=like_count.desc&limit=200",
+    )
+  ).filter(seoIndexable);
+  const seen = new Set<string>();
+  const top: Video[] = [];
+  for (const v of rows) {
+    const key = v.posterHash ?? v.id;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    top.push(v);
+    if (top.length === 10) break;
+  }
+  const withViews = rows.filter((v) => v.stats.views > 0);
+  return {
+    start,
+    end,
+    videos: top,
+    baseline: {
+      likeRate: median(withViews.map((v) => v.stats.likes / v.stats.views)),
+      repostRate: median(
+        rows.filter((v) => v.stats.likes > 0).map((v) => v.stats.retweets / v.stats.likes),
+      ),
+      likes: median(rows.map((v) => v.stats.likes)),
+      count: rows.length,
+    },
+  };
+}
+
+// ---------- daily trending searches (Google Trends → pages of X videos) ----------
+
+/** Today's trending searches in the US (tweet_ids hold SearchTrend JSON), pulled every few hours. */
+const GT_LIST = "gtrends:us";
+/** Every trend seen, newest first (SearchTrend JSON), so a trend's page outlives its day. */
+const GT_ARCHIVE = "gtrends:archive";
+/** Trend slugs still to search on X. */
+const GT_QUEUE = "gtrends:queue";
+const GT_LOCK = "gtrends:lock";
+const GT_REFRESH_MIN = 180;
+/** How many of the day's trends get an X search (each costs a search's credits). */
+const GT_SEARCH_TOP = 20;
+const GT_ARCHIVE_MAX = 1500;
+/** A trend's page is worth listing once it has this many videos. */
+const TREND_MIN_VIDEOS = 3;
+const trendKey = (slug: string) => `gtrend:${slug}`;
+
+function readTrends(f: Fetch | null): SearchTrend[] {
+  const out: SearchTrend[] = [];
+  for (const s of f?.tweet_ids ?? []) {
+    try {
+      out.push(JSON.parse(s) as SearchTrend);
+    } catch {
+      // skip a damaged entry
+    }
+  }
+  return out;
+}
+
+/**
+ * A step per visit, as the warm-up does: every few hours read Google Trends' daily list, then
+ * search X for one queued trend at a time (as a viewer with safe settings, never charged).
+ */
+async function trendStep(): Promise<void> {
+  if (await claim(GT_LIST, GT_REFRESH_MIN)) {
+    try {
+      const r = await fetch("https://trends.google.com/trending/rss?geo=US", {
+        headers: { "User-Agent": "Mozilla/5.0 (compatible; xvideo/1.0)" },
+        signal: AbortSignal.timeout(10000),
+      });
+      const trends = r.ok ? parseTrendsRss(await r.text()) : [];
+      if (!trends.length) throw new Error(`rss ${r.status}`);
+      await saveFetchIds(
+        GT_LIST,
+        trends.map((t) => JSON.stringify(t)),
+        new Date().toISOString(),
+      );
+      const archive = readTrends(await getFetch(GT_ARCHIVE));
+      const known = new Set(trends.map((t) => t.slug));
+      const merged = [...trends, ...archive.filter((t) => !known.has(t.slug))].slice(
+        0,
+        GT_ARCHIVE_MAX,
+      );
+      await saveFetchIds(
+        GT_ARCHIVE,
+        merged.map((t) => JSON.stringify(t)),
+      );
+      await saveFetchIds(
+        GT_QUEUE,
+        trends.slice(0, GT_SEARCH_TOP).map((t) => t.slug),
+      );
+      memo.delete("seo|trends");
+      console.log(
+        `gtrends: ${trends.length} trends, ${Math.min(trends.length, GT_SEARCH_TOP)} queued`,
+      );
+    } catch (e) {
+      console.error("gtrends list", e);
+      // Try again in a quarter of an hour.
+      await saveFetchIds(
+        GT_LIST,
+        (await getFetch(GT_LIST))?.tweet_ids ?? [],
+        new Date(Date.now() - (GT_REFRESH_MIN - 15) * 60_000).toISOString(),
+      );
+    }
+  }
+  const queue = await getFetch(GT_QUEUE);
+  const slug = queue?.tweet_ids[0];
+  if (!slug || !(await claim(GT_LOCK, 2))) return;
+  try {
+    await saveFetchIds(GT_QUEUE, queue!.tweet_ids.slice(1));
+    const trend = readTrends(await getFetch(GT_LIST)).find((t) => t.slug === slug);
+    if (!trend) return;
+    const res = await search(
+      new Request("http://trends/?action=search", {
+        method: "POST",
+        headers: { "X-Twitpic-Device": WARM_DEVICE, "Content-Type": "application/json" },
+        body: JSON.stringify({ q: trend.q }),
+      }),
+      true,
+    ).catch(() => null);
+    const body = res?.ok
+      ? ((await res.json().catch(() => null)) as { videos?: Video[] } | null)
+      : null;
+    if (!res?.ok) await res?.body?.cancel();
+    const ids = (body?.videos ?? []).filter(seoSafe).map((v) => v.id);
+    if (ids.length) await saveFetchIds(trendKey(slug), ids, new Date().toISOString());
+    memo.delete(`seo|trend|${slug}`);
+    console.log(`gtrends: ${trend.q} → ${ids.length} videos (${res?.status ?? "failed"})`);
+  } finally {
+    await db(`twitpic_fetches?fetch_key=eq.${encodeURIComponent(GT_LOCK)}`, {
+      method: "PATCH",
+      headers: { Prefer: "return=minimal" },
+      body: JSON.stringify({ fetched_at: "1970-01-01T00:00:00Z" }),
+    }).catch(() => null);
+  }
+}
+
+/** Archived trends with how many videos each found (newest first). */
+async function trendsWithVideos(): Promise<(SearchTrend & { videos: number })[]> {
+  const archive = readTrends(await getFetch(GT_ARCHIVE));
+  const r = await db(
+    "twitpic_fetches?select=fetch_key,tweet_ids&fetch_key=like.gtrend:*&limit=5000",
+  );
+  const counts = new Map<string, number>();
+  if (r.ok) {
+    for (const f of (await r.json()) as { fetch_key: string; tweet_ids: string[] }[]) {
+      counts.set(f.fetch_key.slice("gtrend:".length), f.tweet_ids.length);
+    }
+  }
+  return archive.map((t) => ({ ...t, videos: counts.get(t.slug) ?? 0 }));
+}
+
+/** The trends list page: today's trends, then the past ones that found videos. */
+async function trendsIndex() {
+  const all = await trendsWithVideos();
+  const today = new Set(readTrends(await getFetch(GT_LIST)).map((t) => t.slug));
+  return {
+    today: all.filter((t) => today.has(t.slug)),
+    past: all.filter((t) => !today.has(t.slug) && t.videos >= TREND_MIN_VIDEOS).slice(0, 300),
+  };
+}
+
+/** One trend's page: the trend, its news and its safe X videos, most liked first. */
+async function trendPage(slug: string) {
+  const trend = readTrends(await getFetch(GT_ARCHIVE)).find((t) => t.slug === slug);
+  if (!trend) return null;
+  const ids = (await getFetch(trendKey(slug)))?.tweet_ids ?? [];
+  const videos = ids.length
+    ? (await loadRows(`select=*&tweet_id=in.(${ids.map((i) => `"${i}"`).join(",")})`))
+        .filter(seoSafe)
+        .sort((a, b) => b.stats.likes - a.stats.likes)
+        .slice(0, 40)
+    : [];
+  return { trend, videos };
+}
+
 async function video(p: URLSearchParams): Promise<Response> {
   const id = p.get("id") ?? "";
   if (!/^\d{1,25}$/.test(id)) return json({ error: "Bad id" }, 400);
@@ -3071,6 +3410,7 @@ Deno.serve(async (req) => {
             .EdgeRuntime;
           if (rt) rt.waitUntil(warmUp);
         }
+        background(trendStep().catch((e) => console.error("gtrends", e)));
         return await forYou(req, p);
       case "checkout_done":
         return checkoutDone(p);
@@ -3078,6 +3418,9 @@ Deno.serve(async (req) => {
         return json({ error: "Update xvideo: search now costs coins." }, 410);
       case "video":
         return await video(p);
+      case "seo":
+        background(trendStep().catch((e) => console.error("gtrends", e)));
+        return await seo(p);
       case "topics":
         return await topics();
       case "suggest":
