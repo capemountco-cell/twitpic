@@ -567,6 +567,34 @@ export function trendNames(list: unknown[]): string[] {
 }
 
 /**
+ * The "Trending now" chips: today's Google searches that found at least `minVideos` videos (in
+ * Google's order), then X's trends to fill up to `max`, without repeating a topic.
+ */
+export function mergeTopics(
+  google: { q: string; videos: number }[],
+  x: string[],
+  max = 12,
+  minVideos = 3,
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const key = (t: string) =>
+    t
+      .toLowerCase()
+      .replace(/^#/, "")
+      .replace(/[^\p{L}\p{N}]+/gu, "");
+  const add = (t: string) => {
+    const k = key(t);
+    if (!k || seen.has(k) || out.length >= max) return;
+    seen.add(k);
+    out.push(t);
+  };
+  for (const g of google) if (g.videos >= minVideos) add(g.q);
+  for (const t of x) add(t);
+  return out;
+}
+
+/**
  * A PostgREST filter that finds stored videos for a search when X can't be reached: every word must
  * appear in the post's text, author name or handle. Null if nothing searchable is left.
  */
