@@ -1,11 +1,16 @@
 import { BadgeCheck } from "lucide-react";
 
-/** The "xvideo" wordmark. */
+/** The "xvideo" wordmark (bold italic, white). */
 export function Logo({ className = "" }: { className?: string }) {
   return (
-    <span className={`text-[22px] font-extrabold tracking-tight ${className}`}>
-      x<span className="text-primary">video</span>
-    </span>
+    <img
+      src="/xvideo-wordmark.svg"
+      alt="xvideo"
+      width={99}
+      height={24}
+      className={`h-6 w-auto select-none ${className}`}
+      draggable={false}
+    />
   );
 }
 
