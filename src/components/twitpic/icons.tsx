@@ -61,35 +61,32 @@ function Glyph({
   );
 }
 
-const STAR = "M12 2.5l.8 1.6 1.7.3-1.2 1.2.3 1.7-1.6-.8-1.6.8.3-1.7-1.2-1.2 1.7-.3z";
-const SPARK = "M20.5 2.2l.6 1.6 1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6z";
-const HEART = "M12 20.2s-8-4.7-8-10.4A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.8c0 5.7-8 10.4-8 10.4z";
+const FLAME =
+  "M12.5 2.5c.4 3.9 5.5 6 5.5 11.3A6 6 0 0 1 6 13.8c0-2.6 1.3-4.4 2.6-5.9.5 1.4 1.2 2.4 2.3 3.1.6-2.6 1.2-5.4 1.6-8.5z";
+const SPARKS = [
+  "M9.5 5Q10.4 11.1 16.5 12 10.4 12.9 9.5 19 8.6 12.9 2.5 12 8.6 11.1 9.5 5z",
+  "M18 3Q18.4 6.1 21.2 6.5 18.4 6.9 18 10 17.6 6.9 14.8 6.5 17.6 6.1 18 3z",
+  "M18.5 15.6Q18.7 17.3 20.3 17.5 18.7 17.7 18.5 19.4 18.3 17.7 16.7 17.5 18.3 17.3 18.5 15.6z",
+];
+const HEART =
+  "M12 20.5c-.4 0-.8-.1-1.1-.4C6.3 16.3 3 13.3 3 9.4 3 6.6 5.1 4.5 7.8 4.5c1.7 0 3.2.8 4.2 2.1 1-1.3 2.5-2.1 4.2-2.1 2.7 0 4.8 2.1 4.8 4.9 0 3.9-3.3 6.9-7.9 10.7-.3.3-.7.4-1.1.4z";
 
-/** "Top": three ranked bars with a star over the winner. */
+/** "Top": a flame. Outline; the selected tab fills it. */
 export function TopIcon({ className, filled }: IconProps) {
   return (
-    <Glyph className={className}>
-      <g fill={filled ? "currentColor" : "none"}>
-        <rect x="3" y="13" width="5" height="8" rx="1.6" />
-        <rect x="9.5" y="8" width="5" height="13" rx="1.6" />
-        <rect x="16" y="11" width="5" height="10" rx="1.6" />
-        <path d={STAR} />
-      </g>
+    <Glyph className={className} stroke={1.9}>
+      <path d={FLAME} fill={filled ? "currentColor" : "none"} />
     </Glyph>
   );
 }
 
-/** "For you": a play tile with a spark. */
+/** "For you": a large star with two small glints. */
 export function ForYouIcon({ className, filled }: IconProps) {
   return (
-    <Glyph className={className}>
-      <rect x="3" y="4.5" width="15" height="16" rx="4.5" fill={filled ? "currentColor" : "none"} />
-      <path
-        d="M9 9.8v5.4l4.4-2.7z"
-        fill={filled ? "var(--background)" : "none"}
-        stroke={filled ? "var(--background)" : "currentColor"}
-      />
-      <path d={SPARK} fill={filled ? "currentColor" : "none"} />
+    <Glyph className={className} stroke={1.9}>
+      {SPARKS.map((d) => (
+        <path key={d} d={d} fill={filled ? "currentColor" : "none"} />
+      ))}
     </Glyph>
   );
 }
@@ -97,7 +94,7 @@ export function ForYouIcon({ className, filled }: IconProps) {
 /** "Liked": a heart. */
 export function HeartIcon({ className, filled }: IconProps) {
   return (
-    <Glyph className={className}>
+    <Glyph className={className} stroke={1.9}>
       <path d={HEART} fill={filled ? "currentColor" : "none"} />
     </Glyph>
   );
