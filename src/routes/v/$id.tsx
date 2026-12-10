@@ -10,6 +10,17 @@ import { useWatchedHistory } from "@/lib/twitpic/watched";
 import { canWatch, startPlayback, useSettings } from "@/lib/twitpic/settings";
 import { SoundOverlay } from "@/components/twitpic/TapForSound";
 import { showNotice } from "@/components/twitpic/TopNotice";
+import { Explore } from "@/components/twitpic/SeoPage";
+import {
+  SITE,
+  canonical,
+  compactCount,
+  jsonLd,
+  seoIndexable,
+  topicsOf,
+  videoObject,
+  videoTitle,
+} from "@/lib/twitpic/seo";
 
 const GENERIC = "Watch this trending video from X on xvideo.";
 
@@ -33,10 +44,15 @@ export const Route = createFileRoute("/v/$id")({
           { name: "description", content: GENERIC },
           { property: "og:title", content: "Video — xvideo" },
           { property: "og:description", content: GENERIC },
+          { name: "robots", content: "noindex, follow" },
         ],
       };
     }
-    const title = `${v.author.name} on xvideo`;
+    // Search engines see only safe videos with real reach; the rest still preview when shared.
+    const index = seoIndexable(v);
+    const title = index
+      ? `${videoTitle(v)} — @${v.author.handle} on X | xvideo`
+      : `${v.author.name} on xvideo`;
     // One line, without the t.co link X adds to every post with media.
     const plain = v.text
       .replace(/https?:\/\/t\.co\/\S+/g, "")
@@ -66,7 +82,11 @@ export const Route = createFileRoute("/v/$id")({
         { name: "twitter:card", content: "summary_large_image" },
         { name: "twitter:title", content: title },
         { name: "twitter:description", content: text },
+        { property: "og:url", content: `${SITE}/v/${v.id}` },
+        ...(index ? [] : [{ name: "robots", content: "noindex, follow" }]),
       ],
+      links: [canonical(`/v/${v.id}`)],
+      scripts: index ? [jsonLd(videoObject(v))] : [],
     };
   },
   component: VideoPage,
@@ -74,9 +94,13 @@ export const Route = createFileRoute("/v/$id")({
 
 function VideoPage() {
   const { id } = Route.useParams();
+  // The server loads the video for link previews and search engines; the page starts from it, so
+  // it is in the first HTML rather than a loading box.
+  const loaded = Route.useLoaderData().video;
   const q = useQuery({
     queryKey: ["video", id],
     queryFn: ({ signal }) => fetchVideo(id, signal),
+    ...(loaded && loaded.id === id ? { initialData: loaded } : {}),
     retry: false,
   });
   const settings = useSettings();
@@ -143,8 +167,51 @@ function VideoPage() {
               )}
               <Stats video={video} />
               <VideoActions video={video} />
+              <p className="text-[13px] text-muted-foreground">
+                Posted on X by{" "}
+                <a
+                  href={video.url}
+                  target="_blank"
+                  rel="noopener nofollow"
+                  className="font-semibold text-foreground hover:underline"
+                >
+                  @{video.author.handle}
+                </a>{" "}
+                · {compactCount(video.stats.views)} views. All rights belong to the creator.
+              </p>
             </div>
           </article>
+        )}
+        {video && (
+          <nav aria-label="Related" className="px-4 pt-6 sm:px-0">
+            <ul className="flex flex-wrap gap-2 text-[14px] font-semibold">
+              <li>
+                <Link
+                  to="/creator/$handle"
+                  params={{ handle: video.author.handle }}
+                  className="inline-flex min-h-10 items-center rounded-full bg-surface px-4 hover:bg-secondary"
+                >
+                  More from @{video.author.handle}
+                </Link>
+              </li>
+              {topicsOf(video).map((t) => (
+                <li key={t.slug}>
+                  <Link
+                    to="/topic/$slug"
+                    params={{ slug: t.slug }}
+                    className="inline-flex min-h-10 items-center rounded-full bg-surface px-4 capitalize hover:bg-secondary"
+                  >
+                    {t.name} videos
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        )}
+        {video && seoIndexable(video) && (
+          <div className="px-4 sm:px-0">
+            <Explore />
+          </div>
         )}
       </section>
     </AppShell>

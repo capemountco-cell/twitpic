@@ -14,6 +14,8 @@ import { readSnapshot, saveSnapshot } from "@/lib/twitpic/snapshot";
 import { SortMenu } from "@/components/twitpic/SortMenu";
 import { contentKey, updateSettings, useSettings } from "@/lib/twitpic/settings";
 import { RANGE_OPTIONS, isTall, type FeedPage, type Range, type Sort } from "@/lib/twitpic/types";
+import { Explore } from "@/components/twitpic/SeoPage";
+import { canonical } from "@/lib/twitpic/seo";
 import { parseRange, parseSort } from "../../backend/twitpic-api/parse.ts";
 
 /** A saved ranking older than this is not shown while the live one loads. */
@@ -45,6 +47,8 @@ export const Route = createFileRoute("/")({
         content: "The most-liked videos on X right now, ranked and refreshed live.",
       },
     ],
+    // ?range= and ?sort= views are the same page to search engines.
+    links: [canonical("/")],
   }),
   component: Ranking,
 });
@@ -206,6 +210,9 @@ function Ranking() {
         )}
       </section>
       <PlayerDialog videos={videos} index={open} onIndex={setOpen} />
+      <div className="mx-auto max-w-6xl px-4 pb-32">
+        <Explore />
+      </div>
     </AppShell>
   );
 }

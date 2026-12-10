@@ -36,6 +36,8 @@ export const Route = createFileRoute("/feed")({
         property: "og:description",
         content: "Swipe through videos from X picked for what you watch.",
       },
+      // Different for every viewer: nothing for a search engine to list.
+      { name: "robots", content: "noindex, follow" },
     ],
   }),
   component: Feed,

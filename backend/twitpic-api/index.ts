@@ -45,6 +45,12 @@ import {
   isVoterId,
   fromRow,
   SUGGESTIVE_SCORE,
+  SEO_WHERE,
+  seoTopic,
+  seoHandle,
+  seoIndexable,
+  SEO_TOPICS,
+  SEO_BLOCKED_TAGS,
   fxStatusToVideo,
   fxVideo,
   toVideo,
@@ -2953,6 +2959,98 @@ async function rpcJson(fn: string, args: Record<string, unknown>): Promise<unkno
   return await r.json();
 }
 
+/** How long pages for search engines are kept in memory: they change with the daily rankings. */
+const SEO_FRESH_MS = 10 * 60_000;
+const SEO_STALE_MS = 6 * 60 * 60_000;
+
+/**
+ * Data for the pages search engines read: a topic's or a creator's most liked videos, or the
+ * sitemap's list of everything worth indexing. Only videos seoIndexable passes: no 18+, nothing
+ * X marks sensitive, nothing suggestive, and only videos with real reach.
+ */
+async function seo(p: URLSearchParams): Promise<Response> {
+  const kind = p.get("kind");
+  if (kind === "topic") {
+    const topic = seoTopic(p.get("slug") ?? "");
+    if (!topic) return json({ error: "Unknown topic" }, 404);
+    const videos = await cached(`seo|topic|${topic.slug}`, SEO_FRESH_MS, SEO_STALE_MS, async () =>
+      (
+        await loadRows(
+          `select=*&${SEO_WHERE}&visual_tags=cs.{${topic.tag}}&order=like_count.desc&limit=300`,
+        )
+      )
+        .filter(seoIndexable)
+        .slice(0, 60),
+    );
+    return json({ videos }, 200, 600);
+  }
+  if (kind === "creator") {
+    const handle = seoHandle(p.get("handle") ?? "");
+    if (!handle) return json({ error: "Bad handle" }, 400);
+    const videos = await cached(
+      `seo|creator|${handle.toLowerCase()}`,
+      SEO_FRESH_MS,
+      SEO_STALE_MS,
+      async () =>
+        (
+          await loadRows(
+            `select=*&${SEO_WHERE}&author_handle=ilike.${handle}&order=like_count.desc&limit=120`,
+          )
+        )
+          // ilike reads _ as any character: keep only this exact handle.
+          .filter((v) => v.author.handle.toLowerCase() === handle.toLowerCase() && seoIndexable(v))
+          .slice(0, 60),
+    );
+    return json({ videos }, 200, 600);
+  }
+  if (kind === "sitemap") {
+    const body = await cached("seo|sitemap", 60 * 60_000, 24 * 60 * 60_000, seoSitemap);
+    return json(body, 200, 3600);
+  }
+  return json({ error: "Unknown kind" }, 400);
+}
+
+/** Everything the sitemap lists: indexable videos (most liked first), their creators and topics. */
+async function seoSitemap() {
+  type Slim = {
+    tweet_id: string;
+    tweeted_at: string;
+    author_handle: string;
+    adult_score: number | null;
+    visual_tags: string[] | null;
+  };
+  const rows: Slim[] = [];
+  for (let offset = 0; offset < 10_000; offset += 1000) {
+    const r = await db(
+      `twitpic_videos?select=tweet_id,tweeted_at,author_handle,adult_score,visual_tags&${SEO_WHERE}` +
+        `&order=like_count.desc&limit=1000&offset=${offset}`,
+    );
+    if (!r.ok) break;
+    const page = (await r.json()) as Slim[];
+    rows.push(...page);
+    if (page.length < 1000) break;
+  }
+  const ok = rows.filter(
+    (r) =>
+      (r.adult_score ?? 0) < SUGGESTIVE_SCORE && !(r.visual_tags ?? []).some((t) => SEO_BLOCKED_TAGS.has(t)),
+  );
+  const perCreator = new Map<string, number>();
+  const perTag = new Map<string, number>();
+  for (const r of ok) {
+    perCreator.set(r.author_handle, (perCreator.get(r.author_handle) ?? 0) + 1);
+    for (const t of r.visual_tags ?? []) perTag.set(t, (perTag.get(t) ?? 0) + 1);
+  }
+  return {
+    videos: ok.map((r) => ({ id: r.tweet_id, at: new Date(r.tweeted_at).toISOString() })),
+    creators: [...perCreator.entries()]
+      .filter(([h, n]) => n >= 2 && seoHandle(h))
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 2000)
+      .map(([h]) => h),
+    topics: SEO_TOPICS.filter((t) => (perTag.get(t.tag) ?? 0) >= 4).map((t) => t.slug),
+  };
+}
+
 async function video(p: URLSearchParams): Promise<Response> {
   const id = p.get("id") ?? "";
   if (!/^\d{1,25}$/.test(id)) return json({ error: "Bad id" }, 400);
@@ -3078,6 +3176,8 @@ Deno.serve(async (req) => {
         return json({ error: "Update xvideo: search now costs coins." }, 410);
       case "video":
         return await video(p);
+      case "seo":
+        return await seo(p);
       case "topics":
         return await topics();
       case "suggest":

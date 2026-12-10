@@ -1921,3 +1921,66 @@ export function matchesSensual(v: { text: string; author: { handle: string } }, 
     .replace(/\s+/g, " ")} ${v.author.handle.toLowerCase()} `;
   return terms.some((t) => (t.length <= 3 ? text.includes(` ${t} `) : text.includes(t)));
 }
+
+// ---- search-engine pages ----
+
+/** Videos with fewer likes than this stay out of search engines: too slight to rank or to help. */
+export const SEO_MIN_LIKES = 1000;
+
+/** Topic pages for search engines: a visual tag, its address and how people search for it. */
+export const SEO_TOPICS = [
+  { slug: "animals", tag: "animals", name: "animal" },
+  { slug: "sports", tag: "sports", name: "sports" },
+  { slug: "comedy", tag: "comedy", name: "funny" },
+  { slug: "music", tag: "music", name: "music" },
+  { slug: "dance", tag: "dancing", name: "dance" },
+  { slug: "gaming", tag: "gaming", name: "gaming" },
+  { slug: "news", tag: "news", name: "news" },
+  { slug: "food", tag: "food", name: "food" },
+  { slug: "cooking", tag: "cooking", name: "cooking" },
+  { slug: "fitness", tag: "workout", name: "fitness" },
+  { slug: "cars", tag: "vehicles", name: "car" },
+  { slug: "nature", tag: "nature", name: "nature" },
+  { slug: "beach", tag: "beach", name: "beach" },
+  { slug: "street", tag: "street", name: "street" },
+  { slug: "concerts", tag: "stage", name: "concert" },
+  { slug: "cartoons", tag: "cartoon", name: "cartoon" },
+] as const;
+
+export type SeoTopic = (typeof SEO_TOPICS)[number];
+
+export function seoTopic(slug: string): SeoTopic | null {
+  return SEO_TOPICS.find((t) => t.slug === slug) ?? null;
+}
+
+/**
+ * Whether a video may be shown to search engines: never anything X marks sensitive, nothing the
+ * 18+ check found or thought suggestive, nothing with sexual tags, and only videos with real reach.
+ */
+export function seoIndexable(v: Video): boolean {
+  if (v.sensitive || v.adult || v.suggestive) return false;
+  if (v.tags?.some((t) => SEO_BLOCKED_TAGS.has(t))) return false;
+  return v.stats.likes >= SEO_MIN_LIKES;
+}
+
+export const SEO_BLOCKED_TAGS: ReadonlySet<string> = new Set([
+  "lingerie",
+  "bikini",
+  "topless",
+  "nude",
+  "bedroom",
+  "bathroom",
+  "shower",
+]);
+
+/**
+ * The part of seoIndexable a query can do (PostgREST syntax); seoIndexable then checks the rest
+ * (suggestive posters, tags) on the rows that come back.
+ */
+export const SEO_WHERE =
+  `hidden=is.false&sensitive=is.false&adult=not.is.true&like_count=gte.${SEO_MIN_LIKES}`;
+
+/** A creator handle as an address segment (X handles: letters, digits, underscore). */
+export function seoHandle(h: string): string | null {
+  return /^[A-Za-z0-9_]{1,15}$/.test(h) ? h : null;
+}
