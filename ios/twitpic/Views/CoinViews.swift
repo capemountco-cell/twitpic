@@ -2,17 +2,14 @@ import AuthenticationServices
 import SwiftUI
 
 extension Theme {
-    static let coin = Color(red: 1, green: 184 / 255, blue: 0)
+    static let coin = Theme.gold
 }
 
 /// Coin icon used across the app.
 struct CoinIcon: View {
     var size: CGFloat = 15
     var body: some View {
-        Image(systemName: "circle.circle.fill")
-            .font(.system(size: size, weight: .bold))
-            .foregroundStyle(Theme.coin)
-            .accessibilityHidden(true)
+        XIcon("Coin", size: size * 1.3)
     }
 }
 
@@ -23,15 +20,17 @@ struct CoinBadge: View {
 
     var body: some View {
         Button { store.open() } label: {
-            HStack(spacing: 4) {
-                CoinIcon()
-                Text("\(store.balance)").monospacedDigit()
+            HStack(spacing: 6) {
+                XIcon("Coin", size: 24)
+                Text(store.balance.formatted()).monospacedDigit()
             }
-            .font(.system(size: 15, weight: .bold))
+            .font(.system(size: 15, weight: .semibold, design: .rounded))
             .foregroundStyle(dark ? Color.white : Color.primary)
-            .padding(.horizontal, 10)
-            .frame(minWidth: 44, minHeight: dark ? 44 : 32)
-            .background(dark ? AnyShapeStyle(.black.opacity(0.35)) : AnyShapeStyle(Color(.secondarySystemFill)), in: Capsule())
+            .padding(.leading, 6)
+            .padding(.trailing, 13)
+            .frame(minWidth: 44, minHeight: 40)
+            .background(dark ? AnyShapeStyle(.black.opacity(0.45)) : AnyShapeStyle(Theme.surface), in: Capsule())
+            .overlay(Capsule().strokeBorder(dark ? Color.white.opacity(0.18) : Theme.line))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -368,34 +367,37 @@ struct PaidRefreshButton: View {
                         if working {
                             ProgressView()
                         } else {
-                            Image(systemName: "arrow.clockwise")
-                                .foregroundStyle(cooling ? Color.secondary : Theme.accent)
+                            XIcon("IconRefresh", size: 20)
+                                .foregroundStyle(cooling ? Color.secondary : Color.primary)
                         }
                         if cooling && !working {
-                            Circle().fill(Color.green).frame(width: 7, height: 7).offset(x: 3, y: -2)
+                            Circle().fill(Color.green).frame(width: 8, height: 8).offset(x: -9, y: 9)
                         }
                     }
-                    .frame(minWidth: 32, minHeight: 44)
-                    .contentShape(Rectangle())
+                    .frame(width: 44, height: 44)
+                    .background(Theme.surface, in: Circle())
+                    .overlay(Circle().strokeBorder(Theme.line))
+                    .contentShape(Circle())
                 } else if dark {
                     HStack(spacing: 5) {
                         if working {
                             ProgressView().controlSize(.small).tint(.white)
                         } else {
-                            Image(systemName: cooling ? "checkmark" : "arrow.clockwise")
+                            if cooling { Image(systemName: "checkmark") } else { XIcon("IconRefresh", size: 18) }
                         }
                         if cooling {
                             Text("New")
                         } else {
-                            CoinIcon(size: 13)
+                            XIcon("Coin", size: 20)
                             Text("\(store.costs.refresh)").monospacedDigit()
                         }
                     }
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.system(size: 15, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 13)
                     .frame(minHeight: 44)
                     .background(.black.opacity(0.35), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.18)))
                     .contentShape(Capsule())
                     .opacity(cooling ? 0.6 : 1)
                 } else {
@@ -409,15 +411,15 @@ struct PaidRefreshButton: View {
                         Text(Self.updatedText(refreshedAt, now: context.date))
                             .foregroundStyle(.secondary)
                         if !cooling && !working {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 13, weight: .bold))
+                            XIcon("IconRefresh", size: 15)
                                 .foregroundStyle(.primary)
                         }
                     }
                     .font(.system(size: 14, weight: .semibold))
                     .padding(.horizontal, 14)
                     .frame(minHeight: 44)
-                    .background(Color(.secondarySystemFill), in: Capsule())
+                    .background(Theme.surface, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Theme.line))
                     .contentShape(Capsule())
                 }
             }

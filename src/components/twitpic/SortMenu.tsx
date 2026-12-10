@@ -1,4 +1,5 @@
-import { Check, ChevronDown, ListFilter, RectangleVertical } from "lucide-react";
+import { Check, ChevronDown, RectangleVertical } from "lucide-react";
+import { SortIcon } from "./icons";
 import { useEffect, useRef, useState } from "react";
 import { SORT_OPTIONS, type Sort } from "@/lib/twitpic/types";
 
@@ -42,21 +43,21 @@ export function SortMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="flex min-h-11 items-center gap-1.5 rounded-full px-2 text-[15px] font-bold"
+        className="flex min-h-11 items-center gap-1.5 rounded-xl border border-line px-2.5 text-[14px] font-semibold transition-colors hover:bg-surface aria-expanded:bg-surface"
       >
         {tallOnly ? (
           <RectangleVertical className="size-4 fill-current" aria-hidden />
         ) : (
-          <ListFilter className="size-4" aria-hidden />
+          <SortIcon className="size-4" />
         )}
         <span className="max-[359px]:sr-only">{label}</span>
-        <ChevronDown className="size-4" aria-hidden />
+        <ChevronDown className="size-4 text-muted-foreground" aria-hidden />
         {tallOnly && <span className="sr-only">, tall videos only</span>}
       </button>
       {open && (
         <div
           role="menu"
-          className="absolute right-0 top-12 z-30 w-60 rounded-2xl border bg-popover p-1.5 text-popover-foreground shadow-xl"
+          className="absolute right-0 top-12 z-30 w-60 rounded-2xl border border-line bg-popover p-1.5 text-popover-foreground shadow-xl"
         >
           {SORT_OPTIONS.map((o) => (
             <button

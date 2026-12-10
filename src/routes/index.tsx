@@ -1,8 +1,9 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { Loader2, Settings } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AppShell } from "@/components/twitpic/AppShell";
+import { SlidersIcon } from "@/components/twitpic/icons";
 import { Segmented } from "@/components/twitpic/Segmented";
 import { PaidRefresh } from "@/components/twitpic/Coins";
 import { PlayerDialog } from "@/components/twitpic/PlayerDialog";
@@ -13,6 +14,13 @@ import { SortMenu } from "@/components/twitpic/SortMenu";
 import { contentKey, updateSettings, useSettings } from "@/lib/twitpic/settings";
 import { RANGE_OPTIONS, isTall, type Range, type Sort } from "@/lib/twitpic/types";
 import { parseRange, parseSort } from "../../backend/twitpic-api/parse.ts";
+
+const RANGE_TITLES: Record<Range, string> = {
+  live: "Newest",
+  "24h": "Top today",
+  "3d": "Top, last 3 days",
+  "7d": "Top this week",
+};
 
 export const Route = createFileRoute("/")({
   validateSearch: (s: Record<string, unknown>): { range?: Range; sort?: Sort } => ({
@@ -75,9 +83,9 @@ function Ranking() {
           <Link
             to="/settings"
             aria-label="Settings"
-            className="grid size-11 shrink-0 place-items-center rounded-full text-primary transition-colors hover:bg-secondary"
+            className="grid size-11 shrink-0 place-items-center rounded-full border border-line bg-surface text-foreground transition-colors hover:bg-secondary"
           >
-            <Settings className="size-6" strokeWidth={1.8} aria-hidden />
+            <SlidersIcon className="size-5" />
           </Link>
           <PaidRefresh
             range={range}
@@ -88,8 +96,10 @@ function Ranking() {
         </>
       }
     >
-      <section className="mx-auto max-w-6xl px-4 pt-5">
-        <h1 className="sr-only">Top videos</h1>
+      <section className="mx-auto max-w-6xl px-4 pt-4">
+        <h1 className="mb-3.5 font-display text-[30px] font-semibold leading-tight tracking-[-0.02em]">
+          {RANGE_TITLES[range]}
+        </h1>
         <div className="flex items-center justify-between gap-2">
           <Segmented
             label="Time range"

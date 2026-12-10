@@ -42,7 +42,8 @@ struct RootView: View {
     var body: some View {
         ZStack {
             page(RankingView(), shown: tab == .ranking && !searching)
-            page(LiveFeedView(isActive: tab == .live && !searching, chrome: $feedChrome), shown: tab == .live && !searching)
+            page(LiveFeedView(isActive: tab == .live && !searching, chrome: $feedChrome) { tab = .ranking },
+                 shown: tab == .live && !searching)
             page(LibraryView(), shown: tab == .like && !searching)
             page(SearchView(query: $query, request: request), shown: searching)
             if typing {
@@ -119,10 +120,8 @@ struct RootView: View {
         VStack(spacing: 10) {
             HStack(spacing: 10) {
                 HStack(spacing: 12) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 17, weight: .semibold))
+                    XIcon("IconSearch", size: 20)
                         .foregroundStyle(.primary)
-                        .accessibilityHidden(true)
                     TextField("Search videos", text: $query)
                         .font(.system(size: 17))
                         .submitLabel(.search)
@@ -164,9 +163,9 @@ struct RootView: View {
                 // The tabs stay under the field while searching: tapping one leaves search, so the
                 // bar needs no close button of its own. The field's own X only clears what was typed.
                 HStack(spacing: 8) {
-                    tabButton(.ranking, icon: .flame, label: "Top")
-                    tabButton(.live, icon: .sparkles, label: "For you")
-                    tabButton(.like, icon: .heart, label: "Like")
+                    tabButton(.ranking, icon: "TabTop", label: "Top")
+                    tabButton(.live, icon: "TabForYou", label: "For you")
+                    tabButton(.like, icon: "TabHeart", label: "Like")
                 }
                 // A little lower, closer to the edge, with the bar's height unchanged.
                 .padding(.top, 8)
@@ -203,13 +202,13 @@ struct RootView: View {
 
     private var onFeed: Bool { tab == .live && !searching }
 
-    private func tabButton(_ t: Tab, icon: TabIcon.Kind, label: String) -> some View {
+    private func tabButton(_ t: Tab, icon: String, label: String) -> some View {
         let on = tab == t
         return Button {
             if searching { endSearch() }
             tab = t
         } label: {
-            TabIcon(kind: icon, filled: on)
+            XIcon(on ? icon + "Fill" : icon, size: 26)
                 .foregroundStyle(on ? Theme.accent : Color.secondary)
                 .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())

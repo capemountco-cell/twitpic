@@ -1,22 +1,64 @@
 import SwiftUI
 
+/// Night Glass: a near-black ground with layered graphite surfaces, electric blue and gold coins.
 enum Theme {
-    /// X blue #1D9BF0.
-    static let accent = Color(red: 29 / 255, green: 155 / 255, blue: 240 / 255)
-    /// Like red #F91880 is X's; xvideo uses #F4212E for likes and the live dot.
-    static let like = Color(red: 244 / 255, green: 33 / 255, blue: 46 / 255)
-    static let gold = Color(red: 1, green: 212 / 255, blue: 0)
-    static let silver = Color(red: 192 / 255, green: 198 / 255, blue: 204 / 255)
-    static let bronze = Color(red: 210 / 255, green: 154 / 255, blue: 99 / 255)
-    static let tileRadius: CGFloat = 12
+    private static func hex(_ v: UInt32) -> Color {
+        Color(red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255)
+    }
+
+    /// Electric blue #5B8CFF.
+    static let accent = hex(0x5B8CFF)
+    /// Likes #FF5C7A.
+    static let like = hex(0xFF5C7A)
+    /// Coins and the #1 rank #FFC247.
+    static let gold = hex(0xFFC247)
+    static let silver = hex(0xD9DDE6)
+    static let bronze = hex(0xE39A62)
+    /// The page #0B0B0F, cards #16161C, controls #1B1B22, hairlines #2A2A33.
+    static let background = hex(0x0B0B0F)
+    static let card = hex(0x16161C)
+    static let surface = hex(0x1B1B22)
+    static let line = hex(0x2A2A33)
+    /// Secondary text #A1A1AE.
+    static let muted = hex(0xA1A1AE)
+    static let tileRadius: CGFloat = 16
 
     static func rankColor(_ rank: Int) -> Color {
         switch rank {
         case 1: gold
         case 2: silver
         case 3: bronze
-        default: .black.opacity(0.7)
+        default: hex(0x0A0A0E).opacity(0.62)
         }
+    }
+
+    static func rankText(_ rank: Int) -> Color {
+        switch rank {
+        case 1: hex(0x2A1C00)
+        case 2: hex(0x1A1C22)
+        case 3: hex(0x2A1404)
+        default: .white
+        }
+    }
+}
+
+/// One of xvideo's icons (Assets › Icons), tinted by the foreground style.
+struct XIcon: View {
+    let name: String
+    var size: CGFloat = 24
+
+    init(_ name: String, size: CGFloat = 24) {
+        self.name = name
+        self.size = size
+    }
+
+    var body: some View {
+        Image(name)
+            .renderingMode(name == "Coin" ? .original : .template)
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
     }
 }
 

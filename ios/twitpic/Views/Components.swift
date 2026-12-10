@@ -2,7 +2,7 @@ import Combine
 import SwiftData
 import SwiftUI
 
-/// Ranking card: tall 9:16 thumbnail, a small "No.N" pill and a heart to like it.
+/// Ranking card: tall 9:16 thumbnail, a "#N" rank pill (podium colours for the top three) and a heart.
 struct VideoTile: View {
     let video: Video
     var rank: Int?
@@ -26,7 +26,7 @@ struct VideoTile: View {
 
     var body: some View {
         let isLiked = !liked.isEmpty
-        Color(.secondarySystemBackground)
+        Theme.surface
             .aspectRatio(9.0 / 16.0, contentMode: .fit)
             .overlay {
                 AsyncImage(url: video.video.poster, transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
@@ -44,6 +44,11 @@ struct VideoTile: View {
             .overlay {
                 if previewing { GridPreview(url: video.video.url).allowsHitTesting(false) }
             }
+            .overlay(alignment: .bottom) {
+                LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 64)
+                    .allowsHitTesting(false)
+            }
             .clipped()
             .contentShape(Rectangle())
             .onTapGesture(perform: onOpen)
@@ -53,13 +58,16 @@ struct VideoTile: View {
             .accessibilityAction(.default, onOpen)
             .overlay(alignment: .topLeading) {
                 if let rank {
-                    Text("No.\(rank)")
-                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .frame(height: 18)
-                        .background(Self.glass, in: Capsule())
-                        .padding(5)
+                    Text("#\(rank)")
+                        .font(.system(size: 13, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(Theme.rankText(rank))
+                        .padding(.horizontal, 8)
+                        .frame(height: 24)
+                        .background(Theme.rankColor(rank), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay {
+                            if rank > 3 { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.white.opacity(0.15)) }
+                        }
+                        .padding(8)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
@@ -68,8 +76,7 @@ struct VideoTile: View {
                 Button {
                     Library.toggleLike(video, in: context)
                 } label: {
-                    Image(systemName: isLiked ? "heart.fill" : "heart")
-                        .font(.system(size: 21, weight: .semibold))
+                    XIcon(isLiked ? "TabHeartFill" : "TabHeart", size: 24)
                         .foregroundStyle(isLiked ? Theme.like : .white)
                         .shadow(color: .black.opacity(0.55), radius: 2, y: 1)
                         .frame(width: 44, height: 44)
@@ -80,7 +87,7 @@ struct VideoTile: View {
                 .accessibilityAddTraits(isLiked ? .isSelected : [])
             }
             .buttonStyle(.plain)
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Theme.tileRadius, style: .continuous))
     }
 
     private var accessibilityText: String {
@@ -240,6 +247,57 @@ struct PressableStyle: ButtonStyle {
     }
 }
 
+/// A row of options on a dark rounded track; the chosen one is a light pill.
+struct PillSegmented<T: Hashable & Identifiable>: View {
+    let options: [T]
+    @Binding var selection: T
+    let label: (T) -> String
+    /// Options share the width equally (otherwise they hug their labels).
+    var fill = false
+    /// Marks options that are locked (a lock glyph before the label).
+    var locked: (T) -> Bool = { _ in false }
+    var onPick: ((T) -> Void)?
+
+    init(options: [T], selection: Binding<T>, label: KeyPath<T, String>, fill: Bool = false,
+         locked: @escaping (T) -> Bool = { _ in false }, onPick: ((T) -> Void)? = nil) {
+        self.options = options
+        self._selection = selection
+        self.label = { $0[keyPath: label] }
+        self.fill = fill
+        self.locked = locked
+        self.onPick = onPick
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(options) { option in
+                let on = option == selection
+                Button {
+                    if let onPick { onPick(option) } else { withAnimation(.snappy) { selection = option } }
+                } label: {
+                    HStack(spacing: 5) {
+                        if locked(option) { XIcon("IconLock", size: 13) }
+                        Text(label(option))
+                    }
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(on ? Theme.background : Theme.muted)
+                    .padding(.horizontal, 13)
+                    .frame(maxWidth: fill ? .infinity : nil, minHeight: 38)
+                    .background {
+                        if on { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.95)) }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(label(option) + (locked(option) ? ", locked" : ""))
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+    }
+}
+
 /// Capsule chips, like the web app's range tabs.
 struct ChipPicker<T: Hashable & Identifiable>: View {
     let options: [T]
@@ -287,26 +345,72 @@ struct ChipPicker<T: Hashable & Identifiable>: View {
     }
 }
 
+/// An empty or error state: an icon tile, a title, a line of text and up to two buttons.
 struct StatusView: View {
     let title: String
     let message: String
     var systemImage = "exclamationmark.triangle"
+    /// One of xvideo's own icons, used instead of `systemImage` when set.
+    var icon: String?
     var actionTitle: String?
+    /// A second, outlined button under the first.
+    var secondary: SecondaryAction?
     var action: (() -> Void)?
 
+    struct SecondaryAction {
+        let title: String
+        let run: () -> Void
+    }
+
     var body: some View {
-        ContentUnavailableView {
-            Label(title, systemImage: systemImage)
-        } description: {
-            Text(message)
-        } actions: {
+        VStack(spacing: 18) {
+            Group {
+                if let icon {
+                    XIcon(icon, size: 40)
+                } else {
+                    Image(systemName: systemImage).font(.system(size: 34, weight: .regular))
+                }
+            }
+            .foregroundStyle(Theme.muted)
+            .frame(width: 88, height: 88)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(Theme.line))
+            VStack(spacing: 8) {
+                Text(title)
+                    .font(.system(size: 22, weight: .semibold, design: .rounded))
+                    .accessibilityAddTraits(.isHeader)
+                Text(message)
+                    .font(.system(size: 15))
+                    .foregroundStyle(Theme.muted)
+            }
+            .multilineTextAlignment(.center)
             if let actionTitle, let action {
-                Button(actionTitle, action: action)
-                    .buttonStyle(.borderedProminent)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.large)
+                VStack(spacing: 10) {
+                    Button(action: action) {
+                        Text(actionTitle)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, minHeight: 50)
+                            .background(Theme.accent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    if let secondary {
+                        Button(action: secondary.run) {
+                            Text(secondary.title)
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .frame(maxWidth: .infinity, minHeight: 50)
+                                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.line))
+                        }
+                    }
+                }
+                .buttonStyle(PressableStyle())
+                .padding(.top, 8)
             }
         }
+        .frame(maxWidth: 340)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 48)
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -318,8 +422,8 @@ struct SkeletonGrid: View {
     var body: some View {
         LazyVGrid(columns: columns, spacing: 12) {
             ForEach(0..<count, id: \.self) { _ in
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color(.secondarySystemBackground))
+                RoundedRectangle(cornerRadius: Theme.tileRadius, style: .continuous)
+                    .fill(Theme.surface)
                     .aspectRatio(9.0 / 16.0, contentMode: .fit)
                     .opacity(dim ? 0.5 : 1)
             }
@@ -386,89 +490,6 @@ struct StatsRow: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(Format.compact(n)) \(label)")
-    }
-}
-
-/// The bottom bar's tab icons. All 26 pt with a 2 pt line: outline when idle, filled when selected.
-/// All three are drawn here from the same 24-unit paths as the web app.
-struct TabIcon: View {
-    enum Kind { case flame, sparkles, heart }
-    let kind: Kind
-    let filled: Bool
-
-    var body: some View {
-        Group {
-            switch kind {
-            case .flame: drawn(FlameShape())
-            case .sparkles: drawn(SparklesShape())
-            case .heart: drawn(HeartShape())
-            }
-        }
-        .frame(width: 26, height: 26)
-    }
-
-    @ViewBuilder private func drawn<S: Shape>(_ shape: S) -> some View {
-        let line = StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
-        if filled {
-            shape.fill().overlay(shape.stroke(style: line))
-        } else {
-            shape.stroke(style: line)
-        }
-    }
-}
-
-private extension Path {
-    /// From the 24-unit drawing to `rect`. `center` is the middle of the drawing's own shape, moved
-    /// to the frame's middle so every icon sits on the same line; `scale` evens out their weight.
-    func scaled24(to rect: CGRect, center: CGPoint = CGPoint(x: 12, y: 12), scale: CGFloat = 1) -> Path {
-        applying(
-            CGAffineTransform(translationX: -center.x, y: -center.y)
-                .concatenating(CGAffineTransform(scaleX: scale, y: scale))
-                .concatenating(CGAffineTransform(translationX: 12, y: 12))
-                .concatenating(CGAffineTransform(scaleX: rect.width / 24, y: rect.height / 24))
-                .concatenating(CGAffineTransform(translationX: rect.minX, y: rect.minY))
-        )
-    }
-}
-
-/// "Top": the web app's flame (24-unit drawing, scaled to fit).
-struct FlameShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        p.move(to: CGPoint(x: 12, y: 3))
-        p.addCurve(to: CGPoint(x: 17, y: 13), control1: CGPoint(x: 13, y: 7), control2: CGPoint(x: 17, y: 8.5))
-        p.addArc(center: CGPoint(x: 12, y: 13), radius: 5, startAngle: .degrees(0), endAngle: .degrees(180), clockwise: false)
-        p.addCurve(to: CGPoint(x: 9, y: 8), control1: CGPoint(x: 7, y: 10.5), control2: CGPoint(x: 8.5, y: 9.5))
-        p.addCurve(to: CGPoint(x: 10.5, y: 11), control1: CGPoint(x: 10, y: 9), control2: CGPoint(x: 10.5, y: 10))
-        p.addCurve(to: CGPoint(x: 12, y: 3), control1: CGPoint(x: 11.5, y: 9), control2: CGPoint(x: 12, y: 6))
-        p.closeSubpath()
-        return p.scaled24(to: rect, center: CGPoint(x: 12, y: 10.5), scale: 1.1)
-    }
-}
-
-/// "For you": a large and a small four-point star, as on the web.
-struct SparklesShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        p.addLines([(10, 3), (11.8, 8.2), (17, 10), (11.8, 11.8), (10, 17), (8.2, 11.8), (3, 10), (8.2, 8.2)].map { CGPoint(x: $0.0, y: $0.1) })
-        p.closeSubpath()
-        p.addLines([(18, 2), (18.9, 4.1), (21, 5), (18.9, 5.9), (18, 8), (17.1, 5.9), (15, 5), (17.1, 4.1)].map { CGPoint(x: $0.0, y: $0.1) })
-        p.closeSubpath()
-        return p.scaled24(to: rect, center: CGPoint(x: 12, y: 9))
-    }
-}
-
-/// "Like": the web app's heart.
-struct HeartShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        p.move(to: CGPoint(x: 12, y: 20))
-        p.addCurve(to: CGPoint(x: 5, y: 10), control1: CGPoint(x: 12, y: 20), control2: CGPoint(x: 5, y: 15.6))
-        p.addCurve(to: CGPoint(x: 12, y: 7.4), control1: CGPoint(x: 5, y: 6.4), control2: CGPoint(x: 9.6, y: 4.6))
-        p.addCurve(to: CGPoint(x: 19, y: 10), control1: CGPoint(x: 14.4, y: 4.6), control2: CGPoint(x: 19, y: 6.4))
-        p.addCurve(to: CGPoint(x: 12, y: 20), control1: CGPoint(x: 19, y: 15.6), control2: CGPoint(x: 12, y: 20))
-        p.closeSubpath()
-        return p.scaled24(to: rect, center: CGPoint(x: 12, y: 12.7))
     }
 }
 

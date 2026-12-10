@@ -1,10 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Lock, VolumeX } from "lucide-react";
+import { VolumeX } from "lucide-react";
 import { useId, useState } from "react";
 import { toast } from "sonner";
 import { ApiError, resetTaste, unlockFeature, type Wallet } from "@/lib/twitpic/api";
 import { WALLET_KEY, openCoins, useWallet } from "@/lib/twitpic/coins";
-import { CoinIcon } from "@/components/twitpic/icons";
+import { CoinIcon, LockIcon, PeopleIcon } from "@/components/twitpic/icons";
 import { Segmented } from "@/components/twitpic/Segmented";
 import {
   chooseContent,
@@ -57,11 +57,11 @@ export function ContentSettings() {
     <section aria-labelledby="content-heading" className="mt-6 max-w-xl">
       <h2
         id="content-heading"
-        className="ml-1 text-[13px] font-bold uppercase tracking-wide text-muted-foreground"
+        className="ml-1 text-[12px] font-semibold uppercase tracking-[0.12em] text-muted-foreground"
       >
         Content
       </h2>
-      <div className="mt-2 divide-y overflow-hidden rounded-xl border bg-card">
+      <div className="mt-2 divide-y divide-line overflow-hidden rounded-[20px] border border-line bg-card">
         {rows.map((r) => (
           <div
             key={r.key}
@@ -144,44 +144,67 @@ export function PeopleSettings() {
     <section aria-labelledby="people-heading" className="mt-6 max-w-xl">
       <h2
         id="people-heading"
-        className="ml-1 text-[13px] font-bold uppercase tracking-wide text-muted-foreground"
+        className="ml-1 text-[12px] font-semibold uppercase tracking-[0.12em] text-muted-foreground"
       >
         People
       </h2>
-      <div className="mt-2 overflow-hidden rounded-xl border bg-card">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
+      <div className="mt-2 flex flex-col gap-4 rounded-[20px] border border-line bg-card p-[18px]">
+        <div className="flex items-start gap-3">
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/15 text-primary">
+            <PeopleIcon className="size-[22px]" />
+          </span>
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 text-[16px] font-semibold">
-              Show videos of
-              {!unlocked && <Lock className="size-3.5 text-muted-foreground" aria-label="Locked" />}
-            </div>
+            <div className="text-[16px] font-semibold">Show videos of</div>
             <p className="mt-0.5 text-[13px] leading-[18px] text-muted-foreground">
               Videos that mainly show women or men. Sorted automatically, so a few may be off.
             </p>
           </div>
-          <fieldset disabled={busy} className="contents">
-            <Segmented
-              compact
-              label="Show videos of"
-              options={PEOPLE_FILTERS}
-              value={unlocked ? s.people : "all"}
-              onChange={pick}
-            />
-          </fieldset>
+        </div>
+        <div
+          role="radiogroup"
+          aria-label="Show videos of"
+          className="flex rounded-2xl bg-background p-1"
+        >
+          {PEOPLE_FILTERS.map((o) => {
+            const on = (unlocked ? s.people : "all") === o.value;
+            const locked = !unlocked && o.value !== "all";
+            return (
+              <button
+                key={o.value}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                disabled={busy}
+                onClick={() => pick(o.value)}
+                className={`flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl text-[14px] font-semibold transition-colors disabled:opacity-60 ${
+                  on
+                    ? "bg-foreground text-background"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {locked && <LockIcon className="size-3.5" />}
+                {o.label}
+                {locked && <span className="sr-only">(locked)</span>}
+              </button>
+            );
+          })}
         </div>
         {!unlocked && (
-          <button
-            type="button"
-            onClick={() => void buy(s.people === "all" ? "female" : s.people)}
-            disabled={busy}
-            className="flex min-h-12 w-full items-center justify-between gap-3 border-t px-4 text-left text-[15px] font-semibold text-primary hover:bg-secondary disabled:opacity-60"
-          >
-            <span>Unlock once</span>
-            <span className="flex items-center gap-1.5">
-              <CoinIcon className="size-4" />
-              {cost.toLocaleString()}
-            </span>
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() => void buy(s.people === "all" ? "female" : s.people)}
+              disabled={busy}
+              className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-primary px-4 text-[15px] font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-60"
+            >
+              Unlock for
+              <CoinIcon className="size-5" />
+              <span className="tabular-nums">{cost.toLocaleString()}</span>
+            </button>
+            <p className="-mt-1 text-center text-[12px] text-muted-foreground">
+              One-time unlock. Stays on this browser.
+            </p>
+          </>
         )}
       </div>
     </section>
@@ -221,7 +244,7 @@ function Toggle({
       >
         <span
           className={`relative block h-[31px] w-[51px] rounded-full transition-colors ${
-            checked ? "bg-primary" : "bg-[#cfd9de]"
+            checked ? "bg-primary" : "bg-[#3A3A45]"
           }`}
         >
           <span
@@ -243,11 +266,11 @@ export function PlaybackSettings() {
     <section aria-labelledby="playback-heading" className="mt-8 max-w-xl">
       <h2
         id="playback-heading"
-        className="ml-1 text-[13px] font-bold uppercase tracking-wide text-muted-foreground"
+        className="ml-1 text-[12px] font-semibold uppercase tracking-[0.12em] text-muted-foreground"
       >
         Playback
       </h2>
-      <div className="mt-2 divide-y overflow-hidden rounded-xl border bg-card">
+      <div className="mt-2 divide-y divide-line overflow-hidden rounded-[20px] border border-line bg-card">
         <Toggle
           label="Autoplay previews in grid"
           hint="Plays the video you're scrolling past. Previews are always muted."
@@ -283,11 +306,11 @@ export function RecommendationSettings() {
     <section aria-labelledby="foryou-heading" className="mt-8 max-w-xl">
       <h2
         id="foryou-heading"
-        className="ml-1 text-[13px] font-bold uppercase tracking-wide text-muted-foreground"
+        className="ml-1 text-[12px] font-semibold uppercase tracking-[0.12em] text-muted-foreground"
       >
         For you
       </h2>
-      <div className="mt-2 overflow-hidden rounded-xl border bg-card">
+      <div className="mt-2 overflow-hidden rounded-[20px] border border-line bg-card">
         <button
           type="button"
           disabled={state === "busy"}
