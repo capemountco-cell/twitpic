@@ -1159,10 +1159,17 @@ async function relookBatch(): Promise<{ tweet_id: string; poster_url: string }[]
   );
   if (!r.ok) return [];
   const rows = (await r.json()) as { tweet_id: string; poster_url: string; tweeted_at: string }[];
-  await saveFetchIds(RELOOK_KEY, [rows.length ? rows[rows.length - 1]!.tweeted_at : "done"]);
-  relookRunning = rows.length > 0;
+  if (!rows.length) {
+    await saveFetchIds(RELOOK_KEY, ["done"]);
+    return [];
+  }
+  relookRunning = true;
+  relookNext = rows[rows.length - 1]!.tweeted_at;
   return rows;
 }
+
+/** Where the re-look goes on once the current batch has been looked at. */
+let relookNext = "";
 
 /** Classifies a batch of not-yet-classified videos after the response is sent. */
 async function classifyPendingPeople(): Promise<void> {
@@ -1187,11 +1194,13 @@ async function classifyPendingPeople(): Promise<void> {
   for (const x of rows) classifyingPeople.add(x.tweet_id);
   const job = (async () => {
     let next = 0;
+    let looked = 0;
     const worker = async () => {
       while (next < rows.length && peopleReady()) {
         const row = rows[next++]!;
         const look = await lookOf(row.poster_url);
         if (!look) continue;
+        looked++;
         await db(`twitpic_videos?tweet_id=eq.${row.tweet_id}`, {
           method: "PATCH",
           headers: { Prefer: "return=minimal" },
@@ -1204,6 +1213,8 @@ async function classifyPendingPeople(): Promise<void> {
       }
     };
     await Promise.all(Array.from({ length: 6 }, worker));
+    // The re-look moves on only past a batch that was really looked at (not one lost to an outage).
+    if (relook && looked >= rows.length / 2) await saveFetchIds(RELOOK_KEY, [relookNext]);
     await hideDeadPosters();
   })()
     .catch((e) => console.error("people", String(e)))
@@ -1301,8 +1312,11 @@ async function lookOf(poster: string): Promise<{ people: People; tags: string[] 
       signal: AbortSignal.timeout(20_000),
     });
     if (res.status === 401 || res.status === 403 || res.status === 429) {
-      peoplePausedUntil = Date.now() + (res.status === 429 ? 60_000 : 15 * 60_000);
-      throw new Error(`look ${res.status}: ${(await res.text()).slice(0, 160)}`);
+      const body = await res.text();
+      // A rate limit passes in a minute; an empty account (or a bad key) won't, so wait longer.
+      const outOfCredits = /quota|no credits|billing/i.test(body);
+      peoplePausedUntil = Date.now() + (res.status === 429 && !outOfCredits ? 60_000 : 15 * 60_000);
+      throw new Error(`look ${res.status}: ${body.slice(0, 160)}`);
     }
     // A poster OpenAI can't download: nothing to see.
     if (res.status === 400) return { people: "none", tags: [] };
