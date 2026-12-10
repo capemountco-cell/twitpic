@@ -17,6 +17,9 @@ jobs:
     name: Build, test and package (unsigned .ipa)
     runs-on: macos-15
     timeout-minutes: 45
+    # Write access only so main builds can be published to Releases.
+    permissions:
+      contents: write
     defaults:
       run:
         working-directory: ios
@@ -77,3 +80,22 @@ jobs:
           path: ios/dist/twitpic.ipa
           if-no-files-found: error
           retention-days: 30
+
+      # Each main build becomes the latest GitHub Release, so this link always downloads the newest .ipa:
+      # https://github.com/capemountco-cell/twitpic/releases/latest/download/twitpic.ipa
+      - name: Publish to Releases (main only)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="ios-build-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+          gh release create "$TAG" dist/twitpic.ipa \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "iOS build ${GITHUB_RUN_NUMBER}" \
+            --notes "Unsigned .ipa built from ${GITHUB_SHA::7} on main. Sign or sideload it to install." \
+            --latest
+          # Keep the five newest iOS builds; older releases and their tags are removed.
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,createdAt \
+            --jq '[.[] | select(.tagName | startswith("ios-build-"))] | sort_by(.createdAt) | reverse | .[5:] | .[].tagName' |
+            while read -r old; do gh release delete "$old" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes; done
