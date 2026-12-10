@@ -162,13 +162,13 @@ struct RootView: View {
             if !typing {
                 // The tabs stay under the field while searching: tapping one leaves search, so the
                 // bar needs no close button of its own. The field's own X only clears what was typed.
-                // A floating glass pill: each tab an icon (filled once chosen) over a short label.
+                // A floating glass pill of icons (filled once chosen); the names are for VoiceOver.
                 HStack(spacing: 0) {
                     tabButton(.ranking, icon: "TabTop", label: "Top")
                     tabButton(.live, icon: "TabForYou", label: "For You")
                     tabButton(.like, icon: "TabHeart", label: "Library")
                 }
-                .frame(height: 66)
+                .frame(height: 60)
                 .background(onFeed ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Color(red: 24 / 255, green: 24 / 255, blue: 31 / 255).opacity(0.92)),
                             in: RoundedRectangle(cornerRadius: 24, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(onFeed ? Color.white.opacity(0.12) : Theme.line))
@@ -220,14 +220,9 @@ struct RootView: View {
             if searching { endSearch() }
             tab = t
         } label: {
-            VStack(spacing: 3) {
-                XIcon(on ? icon + "Fill" : icon, size: 26)
-                    .foregroundStyle(on ? Theme.accent : onFeed ? Color.white.opacity(0.7) : Theme.muted)
-                Text(label)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(on ? (onFeed ? Color.white : Theme.accent) : onFeed ? Color.white.opacity(0.7) : Theme.muted)
-            }
-            .frame(maxWidth: .infinity, minHeight: 54)
+            XIcon(on ? icon + "Fill" : icon, size: 28)
+                .foregroundStyle(on ? Theme.accent : onFeed ? Color.white.opacity(0.7) : Theme.muted)
+                .frame(maxWidth: .infinity, minHeight: 52)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

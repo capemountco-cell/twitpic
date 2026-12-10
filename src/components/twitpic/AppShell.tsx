@@ -181,7 +181,7 @@ function MobileBar({ dark, hidden = false }: { dark: boolean; hidden?: boolean }
       <nav
         aria-label="Tabs"
         hidden={typing}
-        className={`grid h-[66px] grid-cols-3 items-center rounded-3xl border shadow-[0_12px_40px_rgba(0,0,0,0.5)] backdrop-blur-xl ${
+        className={`grid h-[60px] grid-cols-3 items-center rounded-3xl border shadow-[0_12px_40px_rgba(0,0,0,0.5)] backdrop-blur-xl ${
           dark ? "border-white/12 bg-[rgba(18,18,24,0.72)]" : "border-line bg-[rgba(24,24,31,0.88)]"
         }`}
       >
@@ -222,7 +222,7 @@ function useVisibleArea(on: boolean): { top: number; height: number } {
   return area;
 }
 
-/** One bottom-bar tab: the icon (filled once selected) over a short label. */
+/** One bottom-bar tab: just the icon (filled once selected); its name is for screen readers. */
 function TabLink({
   to,
   label,
@@ -238,7 +238,8 @@ function TabLink({
     <Link
       to={to}
       activeOptions={{ exact: to === "/" }}
-      className={`group flex min-h-[54px] flex-col items-center justify-center gap-[3px] text-[11px] font-semibold ${
+      aria-label={label}
+      className={`group flex min-h-[52px] items-center justify-center ${
         dark
           ? "text-white/70 data-[status=active]:text-white"
           : "text-muted-foreground data-[status=active]:text-primary"
@@ -247,9 +248,8 @@ function TabLink({
       {({ isActive }) => (
         <>
           <span className={dark && isActive ? "text-primary" : ""}>
-            <Icon className="size-[26px]" filled={isActive} />
+            <Icon className="size-7" filled={isActive} />
           </span>
-          {label}
         </>
       )}
     </Link>
