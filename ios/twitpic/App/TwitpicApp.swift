@@ -42,7 +42,8 @@ struct RootView: View {
     var body: some View {
         ZStack {
             page(RankingView(), shown: tab == .ranking && !searching)
-            page(LiveFeedView(isActive: tab == .live && !searching, chrome: $feedChrome), shown: tab == .live && !searching)
+            page(LiveFeedView(isActive: tab == .live && !searching, chrome: $feedChrome) { tab = .ranking },
+                 shown: tab == .live && !searching)
             page(LibraryView(), shown: tab == .like && !searching)
             page(SearchView(query: $query, request: request), shown: searching)
             if typing {
@@ -119,11 +120,9 @@ struct RootView: View {
         VStack(spacing: 10) {
             HStack(spacing: 10) {
                 HStack(spacing: 12) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .accessibilityHidden(true)
-                    TextField("Search videos", text: $query)
+                    XIcon("IconSearch", size: 20)
+                        .foregroundStyle(onFeed ? Color.white.opacity(0.8) : Theme.muted)
+                    TextField("Search videos, people, tags", text: $query)
                         .font(.system(size: 17))
                         .submitLabel(.search)
                         .autocorrectionDisabled()
@@ -138,11 +137,11 @@ struct RootView: View {
                         .accessibilityLabel("Clear search")
                     }
                 }
-                .padding(.horizontal, 18)
-                .frame(height: 50)
-                .background(onFeed ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Color(.secondarySystemBackground)), in: Capsule())
-                .overlay(Capsule().strokeBorder(fieldFocused ? Theme.accent : onFeed ? Color.white.opacity(0.2) : Color(.separator)))
-                .contentShape(Capsule())
+                .padding(.horizontal, 16)
+                .frame(height: 48)
+                .background(onFeed ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Theme.surface), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(fieldFocused ? Theme.accent : onFeed ? Color.white.opacity(0.15) : Theme.line))
+                .contentShape(Rectangle())
                 .onTapGesture { fieldFocused = true }
             }
             if typing, !suggestions.isEmpty {
@@ -163,21 +162,25 @@ struct RootView: View {
             if !typing {
                 // The tabs stay under the field while searching: tapping one leaves search, so the
                 // bar needs no close button of its own. The field's own X only clears what was typed.
-                HStack(spacing: 8) {
-                    tabButton(.ranking, icon: .flame, label: "Top")
-                    tabButton(.live, icon: .sparkles, label: "For you")
-                    tabButton(.like, icon: .heart, label: "Like")
+                // A floating glass pill: each tab an icon (filled once chosen) over a short label.
+                HStack(spacing: 0) {
+                    tabButton(.ranking, icon: "TabTop", label: "Top")
+                    tabButton(.live, icon: "TabForYou", label: "For You")
+                    tabButton(.like, icon: "TabHeart", label: "Library")
                 }
-                // A little lower, closer to the edge, with the bar's height unchanged.
-                .padding(.top, 8)
+                .frame(height: 66)
+                .background(onFeed ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Color(red: 24 / 255, green: 24 / 255, blue: 31 / 255).opacity(0.92)),
+                            in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(onFeed ? Color.white.opacity(0.12) : Theme.line))
+                .shadow(color: .black.opacity(0.5), radius: 20, y: 12)
                 .transition(.opacity)
             }
         }
         .padding(.horizontal, 16)
         // At the top it sits under the header (the inline title bar plus its extra room).
         .padding(.top, typing ? 58 : 12)
-        // Tucks the tab row a little into the home-indicator area so it sits closer to the edge.
-        .padding(.bottom, typing ? 0 : -14)
+        // Sits the floating tab pill just above the home indicator.
+        .padding(.bottom, typing ? 0 : -6)
         // Over For you the bar has no panel or edge: a shadow fades up from the bottom so the video
         // runs behind it, and the field is frosted glass. Elsewhere it stays the usual bar.
         .background {
@@ -194,24 +197,37 @@ struct RootView: View {
             } else if typing {
                 Color.clear
             } else {
-                Rectangle().fill(.bar).ignoresSafeArea(edges: .bottom)
+                // No hard edge: the page fades out under the field and the floating tabs.
+                LinearGradient(
+                    stops: [.init(color: Theme.background.opacity(0), location: 0),
+                            .init(color: Theme.background.opacity(0.9), location: 0.35),
+                            .init(color: Theme.background, location: 1)],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .padding(.top, -28)
+                .ignoresSafeArea(edges: .bottom)
+                .allowsHitTesting(false)
             }
         }
-        .overlay(alignment: .top) { if !onFeed && !typing { Divider() } }
         .environment(\.colorScheme, onFeed ? .dark : colorScheme)
     }
 
     private var onFeed: Bool { tab == .live && !searching }
 
-    private func tabButton(_ t: Tab, icon: TabIcon.Kind, label: String) -> some View {
+    private func tabButton(_ t: Tab, icon: String, label: String) -> some View {
         let on = tab == t
         return Button {
             if searching { endSearch() }
             tab = t
         } label: {
-            TabIcon(kind: icon, filled: on)
-                .foregroundStyle(on ? Theme.accent : Color.secondary)
-                .frame(maxWidth: .infinity, minHeight: 44)
+            VStack(spacing: 3) {
+                XIcon(on ? icon + "Fill" : icon, size: 26)
+                    .foregroundStyle(on ? Theme.accent : onFeed ? Color.white.opacity(0.7) : Theme.muted)
+                Text(label)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(on ? (onFeed ? Color.white : Theme.accent) : onFeed ? Color.white.opacity(0.7) : Theme.muted)
+            }
+            .frame(maxWidth: .infinity, minHeight: 54)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -82,17 +82,24 @@ struct RankingView: View {
             .contentMargins(.bottom, barHeight)
             .refreshable { await model.load(filter: filter, force: true) }
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    HStack(spacing: 4) {
-                        Button { showSettings = true } label: { Image(systemName: "gearshape") }
-                            .accessibilityLabel("Settings")
+                ToolbarItem(placement: .topBarLeading) { BrandMark(height: 22) }
+                ToolbarItem(placement: .topBarTrailing) {
+                    HStack(spacing: 8) {
+                        CoinBadge()
+                        Button { showSettings = true } label: {
+                            XIcon("IconSliders", size: 20)
+                                .foregroundStyle(.primary)
+                                .frame(width: 44, height: 44)
+                                .background(Theme.surface, in: Circle())
+                                .overlay(Circle().strokeBorder(Theme.line))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Settings")
                         PaidRefreshButton(range: model.range, refreshedAt: model.refreshedAt, iconOnly: true) {
                             await model.load(filter: filter, force: true)
                         }
                     }
                 }
-                ToolbarItem(placement: .principal) { BrandMark() }
-                ToolbarItem(placement: .topBarTrailing) { CoinBadge() }
             }
             .navigationBarTitleDisplayMode(.inline)
             .roomyHeader()
@@ -115,32 +122,42 @@ struct RankingView: View {
         }
     }
 
-    /// The time range and the sort menu on one line (the paid refresh lives in the toolbar).
+    /// The range's title, then the time range and the sort menu on one line (the paid refresh
+    /// lives in the toolbar).
     private var header: some View {
-        HStack(spacing: 12) {
-            Picker("Time range", selection: $model.range) {
-                ForEach(TimeRange.allCases) { Text($0.label).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .controlSize(.large)
-            Menu {
-                Picker("Sort by", selection: $model.sort) {
-                    ForEach(SortOrder.menuCases) { Text($0.label).tag($0) }
+        VStack(alignment: .leading, spacing: 14) {
+            Text(model.range.title)
+                .font(.system(size: 30, weight: .semibold, design: .rounded))
+                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: 8) {
+                PillSegmented(options: TimeRange.allCases, selection: $model.range, label: \.label)
+                    .accessibilityLabel("Time range")
+                Spacer(minLength: 0)
+                Menu {
+                    Picker("Sort by", selection: $model.sort) {
+                        ForEach(SortOrder.menuCases) { Text($0.label).tag($0) }
+                    }
+                    Toggle(isOn: $tallOnly) { Label("Tall videos only", systemImage: "rectangle.portrait") }
+                } label: {
+                    HStack(spacing: 6) {
+                        if tallOnly {
+                            Image(systemName: "rectangle.portrait.fill").font(.system(size: 13))
+                        } else {
+                            XIcon("IconSort", size: 16)
+                        }
+                        Text(model.sort.label)
+                        Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.muted)
+                    }
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 11)
+                    .frame(minHeight: 42)
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.line))
+                    .contentShape(Rectangle())
                 }
-                Toggle(isOn: $tallOnly) { Label("Tall videos only", systemImage: "rectangle.portrait") }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: tallOnly ? "rectangle.portrait.fill" : "line.3.horizontal.decrease")
-                    Text(model.sort.label)
-                    Image(systemName: "chevron.down").font(.system(size: 12, weight: .bold))
-                }
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(.primary)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+                .fixedSize()
+                .accessibilityLabel("Sort by \(model.sort.label)\(tallOnly ? ", tall videos only" : "")")
             }
-            .fixedSize()
-            .accessibilityLabel("Sort by \(model.sort.label)\(tallOnly ? ", tall videos only" : "")")
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
@@ -191,13 +208,14 @@ struct RankingView: View {
     }
 }
 
-/// The "xvideo" wordmark (bold italic, white), centered in the top bar.
+/// The "xvideo" wordmark (bold italic, white), at the leading edge of the top bar.
 struct BrandMark: View {
+    var height: CGFloat = 24
     var body: some View {
         Image("Wordmark")
             .resizable()
             .scaledToFit()
-            .frame(height: 24)
+            .frame(height: height)
             .accessibilityLabel("xvideo")
             .accessibilityAddTraits(.isHeader)
     }

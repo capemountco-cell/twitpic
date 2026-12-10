@@ -183,6 +183,16 @@ enum TimeRange: String, CaseIterable, Identifiable, Sendable {
         case .week: "7d"
         }
     }
+
+    /// The Top screen's heading for this range.
+    var title: String {
+        switch self {
+        case .live: "Newest"
+        case .day: "Top today"
+        case .threeDays: "Top, last 3 days"
+        case .week: "Top this week"
+        }
+    }
 }
 
 enum SortOrder: String, CaseIterable, Identifiable, Sendable {

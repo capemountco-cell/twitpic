@@ -1,7 +1,7 @@
 import SwiftData
 import SwiftUI
 
-/// The Like tab: videos you liked (kept on this iPhone) and the ones you watched.
+/// The Library tab: videos you liked (kept on this iPhone) and the ones you watched.
 struct LibraryView: View {
     enum Section: String, CaseIterable, Identifiable {
         case saved = "Liked", history = "Watched"
@@ -34,7 +34,7 @@ struct LibraryView: View {
                                 message: section == .saved
                                     ? "Tap the heart on any video to keep it here. Liked videos stay on this iPhone."
                                     : "Videos you watch show up here.",
-                                systemImage: section == .saved ? "heart" : "clock"
+                                icon: section == .saved ? "TabHeart" : "IconEye"
                             )
                             .padding(.top, 40)
                         } else {
@@ -56,47 +56,56 @@ struct LibraryView: View {
 }
 
 extension LibraryView {
-    /// Liked / Watched tabs at the top, left, with counts and a blue underline; Clear (Watched only)
-    /// at the right end of the same row, so nothing moves when switching tabs.
+    /// The "Library" title (Clear on its right for Watched), then Liked / Watched as one switcher
+    /// with counts.
     fileprivate var header: some View {
-        HStack(spacing: 0) {
-            tab(.saved, "Liked", saved.count)
-            tab(.history, "Watched", history.count)
-            Spacer(minLength: 0)
-            if section == .history && !history.isEmpty {
-                Button("Clear", role: .destructive) { confirmClear = true }
-                    .font(.system(size: 16))
-                    .padding(.horizontal, 8)
-                    .frame(minHeight: 44)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Library")
+                    .font(.system(size: 30, weight: .semibold, design: .rounded))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                if section == .history && !history.isEmpty {
+                    Button("Clear", role: .destructive) { confirmClear = true }
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.like)
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: 44)
+                }
             }
+            HStack(spacing: 0) {
+                tab(.saved, "Liked", saved.count, icon: "TabHeart")
+                tab(.history, "Watched", history.count, icon: "IconEye")
+            }
+            .padding(4)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Library")
         }
-        .padding(.leading, 4)
-        .padding(.trailing, 8)
-        .frame(height: 52)
-        .overlay(alignment: .bottom) { Divider() }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Likes")
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
     }
 
-    private func tab(_ s: Section, _ label: String, _ count: Int) -> some View {
+    private func tab(_ s: Section, _ label: String, _ count: Int, icon: String) -> some View {
         let on = section == s
         return Button {
             withAnimation(.easeOut(duration: 0.18)) { section = s }
         } label: {
             HStack(spacing: 8) {
-                Text(label).font(.system(size: 17, weight: .bold))
+                XIcon(on && s == .saved ? "TabHeartFill" : icon, size: 18)
+                Text(label).font(.system(size: 15, weight: .semibold))
                 Text("\(count)")
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
                     .padding(.horizontal, 7)
-                    .frame(minWidth: 24, minHeight: 22)
-                    .background(on ? Theme.accent : Color(.systemGray5), in: Capsule())
-                    .foregroundStyle(on ? Color.black : Color.secondary)
+                    .frame(minWidth: 24, minHeight: 20)
+                    .background(on ? Theme.accent : Color.white.opacity(0.1), in: Capsule())
+                    .foregroundStyle(on ? Color.white : Theme.muted)
             }
-            .foregroundStyle(on ? Color.primary : Color.secondary)
-            .padding(.horizontal, 12)
-            .frame(maxHeight: .infinity)
-            .overlay(alignment: .bottom) {
-                Capsule().fill(on ? Theme.accent : .clear).frame(height: 3).padding(.horizontal, 12)
+            .foregroundStyle(on ? Theme.background : Theme.muted)
+            .frame(maxWidth: .infinity, minHeight: 40)
+            .background {
+                if on { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.95)) }
             }
             .contentShape(Rectangle())
         }
@@ -128,6 +137,28 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    HStack(spacing: 14) {
+                        XIcon("Coin", size: 44)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Your coins").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.muted)
+                            Text(coins.balance.formatted())
+                                .font(.system(size: 26, weight: .semibold, design: .rounded).monospacedDigit())
+                        }
+                        Spacer(minLength: 8)
+                        Button { coins.open() } label: {
+                            Text("Get more")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(Color(red: 42 / 255, green: 28 / 255, blue: 0))
+                                .padding(.horizontal, 16)
+                                .frame(minHeight: 40)
+                                .background(Theme.gold, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.vertical, 6)
+                    .listRowBackground(Theme.card)
+                }
                 Section {
                     Toggle(isOn: $autoplayPreviews) {
                         Text("Autoplay previews in grid")
@@ -198,6 +229,8 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(Theme.background)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .alert("Couldn't reset", isPresented: Binding(get: { resetState == .failed }, set: { if !$0 { resetState = .idle } })) {
@@ -218,43 +251,59 @@ struct SettingsView: View {
     /// Everyone / Women / Men. Women and men are a one-time coin unlock.
     private var peopleSection: some View {
         Section {
-            LabeledContent {
-                Picker("Show videos of", selection: Binding(
-                    get: { people },
-                    set: { choose($0) }
-                )) {
-                    ForEach(PeopleFilter.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                .disabled(coins.unlocking)
-            } label: {
-                if coins.hasPeopleFilter {
-                    Text("Show videos of")
-                } else {
-                    Label("Show videos of", systemImage: "lock.fill")
-                }
-            }
-            if !coins.hasPeopleFilter {
-                Button {
-                    pendingPeople = .female
-                } label: {
-                    LabeledContent("Unlock once") {
-                        HStack(spacing: 4) {
-                            CoinIcon()
-                            Text(coins.peopleCost.formatted()).monospacedDigit()
-                        }
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .top, spacing: 12) {
+                    XIcon("IconPeople", size: 22)
+                        .foregroundStyle(Theme.accent)
+                        .frame(width: 40, height: 40)
+                        .background(Theme.accent.opacity(0.16), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Show videos of").font(.system(size: 16, weight: .semibold))
+                        Text("Filter rankings and For you to only women or only men.")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                PillSegmented(
+                    options: PeopleFilter.allCases,
+                    selection: Binding(get: { people }, set: { choose($0) }),
+                    label: \.label,
+                    fill: true,
+                    locked: { $0 != .all && !coins.hasPeopleFilter },
+                    onPick: { choose($0) }
+                )
                 .disabled(coins.unlocking)
+                if !coins.hasPeopleFilter {
+                    Button {
+                        if coins.balance < coins.peopleCost {
+                            coins.open("Showing only women or only men is a one-time unlock for \(coins.peopleCost.formatted()) coins.")
+                        } else {
+                            pendingPeople = .female
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text("Unlock for")
+                            XIcon("Coin", size: 20)
+                            Text(coins.peopleCost.formatted()).monospacedDigit()
+                        }
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(Theme.accent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    .buttonStyle(PressableStyle())
+                    .disabled(coins.unlocking)
+                }
             }
+            .padding(.vertical, 8)
+            .listRowBackground(Theme.card)
         } header: {
             Text("People")
         } footer: {
             Text(coins.hasPeopleFilter
                 ? "Rankings and For you show only videos of the people you pick. Search shows everyone."
-                : "Show only videos of women or only videos of men in rankings and For you. A one-time unlock for \(coins.peopleCost.formatted()) coins; it stays on this device.")
+                : "One-time unlock. Stays on this device.")
         }
         .confirmationDialog("Unlock the people filter?", isPresented: Binding(
             get: { pendingPeople != nil },

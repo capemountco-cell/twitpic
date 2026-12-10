@@ -105,29 +105,29 @@ struct PostActions: View {
                 Library.toggleLike(video, in: context)
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: isLiked ? "heart.fill" : "heart")
+                    XIcon(isLiked ? "TabHeartFill" : "TabHeart", size: 20)
                     Text(isLiked ? "Liked" : "Like")
                     Text(Format.compact(video.stats.likes))
                         .fontWeight(.medium)
                         .opacity(0.8)
                         .monospacedDigit()
                 }
-                .font(.system(size: 16, weight: .bold))
+                .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(isLiked ? Color.white : Color.black)
                 .frame(maxWidth: .infinity, minHeight: 48)
-                .background(isLiked ? Theme.like : Color.white, in: Capsule())
-                .contentShape(Capsule())
+                .background(isLiked ? Theme.like : Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isLiked ? "Liked. \(Format.compact(video.stats.likes)) likes on X" : "Like. \(Format.compact(video.stats.likes)) likes on X")
             .accessibilityAddTraits(isLiked ? .isSelected : [])
 
             ShareLink(item: Shortlink.url(for: video)) {
-                Image(systemName: "square.and.arrow.up")
-                    .font(.system(size: 18, weight: .semibold))
+                XIcon("IconShare", size: 22)
                     .foregroundStyle(.white)
                     .frame(width: 48, height: 48)
-                    .background(.white.opacity(0.16), in: Circle())
+                    .background(.black.opacity(0.45), in: Circle())
+                    .overlay(Circle().strokeBorder(.white.opacity(0.12)))
             }
             .simultaneousGesture(TapGesture().onEnded { Taste.track(.share, video.id) })
             .accessibilityLabel("Share")
@@ -529,20 +529,20 @@ private struct SideRail: View {
         let likes = Format.compact(video.stats.likes + (isLiked ? 1 : 0))
         VStack(spacing: 18) {
             Button { Library.toggleLike(video, in: context) } label: {
-                item(isLiked ? "heart.fill" : "heart", likes, tint: isLiked ? Theme.like : .white)
+                item(isLiked ? "TabHeartFill" : "TabHeart", likes, tint: isLiked ? Theme.like : .white)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isLiked ? "Liked, \(likes) likes" : "Like, \(likes) likes")
             .accessibilityAddTraits(isLiked ? .isSelected : [])
 
             ShareLink(item: Shortlink.url(for: video)) {
-                item("arrowshape.turn.up.right.fill", "Share", tint: .white)
+                item("IconShare", "Share", tint: .white)
             }
             .simultaneousGesture(TapGesture().onEnded { Taste.track(.share, video.id) })
             .accessibilityLabel("Share")
 
             if showOnX {
-                Button(action: openOnX) { item("arrow.up.right.square", "On X", tint: .white) }
+                Button(action: openOnX) { item("IconOpen", "Open", tint: .white) }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Open on X")
             }
@@ -552,10 +552,11 @@ private struct SideRail: View {
 
     private func item(_ icon: String, _ text: String, tint: Color) -> some View {
         VStack(spacing: 4) {
-            Image(systemName: icon)
-                .font(.system(size: 30, weight: .semibold))
+            XIcon(icon, size: 26)
                 .foregroundStyle(tint)
-                .frame(width: 48, height: 44)
+                .frame(width: 48, height: 48)
+                .background(.black.opacity(0.45), in: Circle())
+                .overlay(Circle().strokeBorder(.white.opacity(0.12)))
             Text(text)
                 .font(.system(size: 12, weight: .semibold).monospacedDigit())
                 .foregroundStyle(.white)

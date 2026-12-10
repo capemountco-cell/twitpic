@@ -59,6 +59,8 @@ struct LiveFeedView: View {
     let isActive: Bool
     /// Off: only the video shows. A tap on the video turns the logo, buttons, caption and bars on or off.
     @Binding var chrome: Bool
+    /// Switches to the Top tab (the error screen's second button).
+    var onBrowseTop: () -> Void = {}
     @Environment(\.bottomBarHeight) private var barHeight
     @State private var model = LiveFeedModel()
     @State private var current: String?
@@ -77,7 +79,13 @@ struct LiveFeedView: View {
             if model.isLoading {
                 ProgressView().tint(.white).controlSize(.large).frame(maxHeight: .infinity)
             } else if let error = model.error {
-                StatusView(title: "Couldn't load your feed", message: error, actionTitle: "Try again") {
+                StatusView(
+                    title: "Your feed is taking a while",
+                    message: error,
+                    icon: "IconOffline",
+                    actionTitle: "Try again",
+                    secondary: .init(title: "Browse Top instead", run: onBrowseTop)
+                ) {
                     Task { await model.reload(filter: filter) }
                 }
                 .foregroundStyle(.white)
@@ -87,7 +95,7 @@ struct LiveFeedView: View {
                     message: model.sourceOffline
                         ? "Your feed fills in as soon as X is reachable again."
                         : "New videos appear here as they take off.",
-                    systemImage: "sparkles",
+                    icon: model.sourceOffline ? "IconOffline" : "TabForYou",
                     actionTitle: "Try again"
                 ) { Task { await model.reload(filter: filter) } }
             } else {
@@ -146,24 +154,22 @@ struct LiveFeedView: View {
     }
 
     private var topBar: some View {
-        ZStack {
-            BrandMark()
+        HStack(spacing: 8) {
+            BrandMark(height: 20)
                 .shadow(radius: 4)
-            HStack {
+            Spacer()
                 Button { soundOn.toggle() } label: {
                     Image(systemName: soundOn ? "speaker.wave.2.fill" : "speaker.slash.fill")
                         .font(.system(size: 17))
                         .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
-                        .background(.ultraThinMaterial, in: Circle())
-                        .overlay(Circle().strokeBorder(.white.opacity(0.2)))
+                        .background(.black.opacity(0.45), in: Circle())
+                        .overlay(Circle().strokeBorder(.white.opacity(0.18)))
                 }
                 .accessibilityLabel(soundOn ? "Mute" : "Unmute")
-                Spacer()
                 PaidRefreshButton(range: .live, refreshedAt: model.refreshedAt, dark: true) {
                     await model.reload(filter: filter)
                 }
-            }
         }
         .padding(.horizontal, 16)
         // A soft shadow behind the header instead of a band, so the video runs to the top edge.
@@ -336,29 +342,29 @@ private struct SideActions: View {
             Button {
                 Library.toggleLike(video, in: context)
             } label: {
-                item(isLiked ? "heart.fill" : "heart", Format.compact(video.stats.likes), tint: isLiked ? Theme.like : .white)
+                item(isLiked ? "TabHeartFill" : "TabHeart", Format.compact(video.stats.likes), tint: isLiked ? Theme.like : .white, size: 26)
             }
             .accessibilityLabel(isLiked ? "Unlike" : "Like")
-            ShareLink(item: Shortlink.url(for: video)) { item("square.and.arrow.up", "Share") }
+            ShareLink(item: Shortlink.url(for: video)) { item("IconShare", "Share") }
                 .simultaneousGesture(TapGesture().onEnded { Taste.track(.share, video.id) })
             if showOnX {
                 Button {
                     Taste.track(.openX, video.id)
                     openURL(video.url)
-                } label: { item("arrow.up.right.square", "X") }
+                } label: { item("IconOpen", "Open", size: 22) }
                     .accessibilityLabel("Open on X")
             }
         }
         .buttonStyle(.plain)
     }
 
-    private func item(_ icon: String, _ text: String, tint: Color = .white) -> some View {
+    private func item(_ icon: String, _ text: String, tint: Color = .white, size: CGFloat = 24) -> some View {
         VStack(spacing: 4) {
-            Image(systemName: icon)
-                .font(.system(size: 22))
+            XIcon(icon, size: size)
                 .foregroundStyle(tint)
                 .frame(width: 48, height: 48)
-                .background(.white.opacity(0.12), in: Circle())
+                .background(.black.opacity(0.45), in: Circle())
+                .overlay(Circle().strokeBorder(.white.opacity(0.12)))
             Text(text).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
         }
     }
