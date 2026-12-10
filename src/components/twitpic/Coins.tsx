@@ -17,6 +17,7 @@ import {
   packOffers,
   price,
   setBalance,
+  recommendedOffer,
   useCoinsDialog,
   useWallet,
   WALLET_KEY,
@@ -76,7 +77,7 @@ type Mode = "usage" | "buy" | "out";
 
 /** The coin sheet: usage (default), packs (buy), or "out of coins" when an action was blocked. */
 export function CoinsDialog() {
-  const { open, reason } = useCoinsDialog();
+  const { open, reason, need } = useCoinsDialog();
   const w = useWallet();
   const [mode, setMode] = useState<Mode>("usage");
   const [pick, setPick] = useState<string | null>(null);
@@ -99,7 +100,7 @@ export function CoinsDialog() {
   const usage = wallet?.usage ?? { searches: 0, refreshes: 0, spent: 0, perDay: 0, lastTopUp: 0 };
   const costs = wallet?.costs ?? { search: 1, refresh: 2 };
   const offers = packOffers(wallet?.packs ?? []);
-  const popular = offers.find((o) => o.tag === "Most popular") ?? offers[0];
+  const popular = recommendedOffer(offers, mode === "out" ? need - balance : 0);
   const chosen = offers.find((o) => o.id === pick) ?? popular;
   const days = daysLeft(balance, usage.perDay);
   const payments = wallet?.payments !== false;
@@ -437,7 +438,10 @@ export function PaidRefresh({
 
   const run = async () => {
     if (freeLeft === 0 && (w.data?.balance ?? 0) < cost) {
-      openCoins(`Refreshing pulls the newest videos from X for everyone. It costs ${cost} coins.`);
+      openCoins(
+        `Refreshing pulls the newest videos from X for everyone. It costs ${cost} coins.`,
+        cost,
+      );
       return;
     }
     setBusy(true);
@@ -455,7 +459,7 @@ export function PaidRefresh({
     } catch (e) {
       if (e instanceof ApiError) {
         setBalance(qc, e.balance);
-        if (e.code === "coins") openCoins(`You need ${cost} coins to refresh.`);
+        if (e.code === "coins") openCoins(`You need ${cost} coins to refresh.`, cost);
         else toast(e.message);
         if (e.code === "cooldown") onDone();
       } else toast.error("Couldn't refresh");

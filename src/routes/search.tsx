@@ -102,7 +102,7 @@ function SearchPage() {
       return;
     }
     if (!readCache(v) && wallet.data && freeLeft <= 0 && wallet.data.balance < cost) {
-      openCoins(`Each search costs ${cost} coin. Buy coins to search X for videos.`);
+      openCoins(`Each search costs ${cost} coin. Buy coins to search X for videos.`, cost);
       return;
     }
     setRequested(v);

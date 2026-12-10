@@ -32,6 +32,8 @@ final class CoinStore {
     var showSheet = false
     /// Why the coin sheet opened ("A refresh costs 2 coins."), shown at its top.
     private(set) var sheetReason: String?
+    /// The coins the blocked action costs, so the sheet recommends a pack that covers it.
+    private(set) var sheetNeed = 0
     /// A result to show in an alert ("Added 50 coins.").
     var message: String?
 
@@ -40,8 +42,9 @@ final class CoinStore {
 
     static let pendingKey = "twitpic.pendingCoinSession"
 
-    func open(_ reason: String? = nil) {
+    func open(_ reason: String? = nil, need: Int = 0) {
         sheetReason = reason
+        sheetNeed = need
         showSheet = true
     }
 
@@ -77,7 +80,7 @@ final class CoinStore {
         if hasPeopleFilter { return true }
         guard !unlocking else { return false }
         if balance < peopleCost {
-            open("Showing only women or only men is a one-time unlock for \(peopleCost) coins.")
+            open("Showing only women or only men is a one-time unlock for \(peopleCost) coins.", need: peopleCost)
             return false
         }
         unlocking = true
@@ -89,7 +92,7 @@ final class CoinStore {
             return unlocks.contains("people")
         } catch let APIError.notEnoughCoins(b, cost) {
             balance = b
-            open("Showing only women or only men is a one-time unlock for \(cost) coins.")
+            open("Showing only women or only men is a one-time unlock for \(cost) coins.", need: cost)
         } catch {
             message = error.localizedDescription
         }

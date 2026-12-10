@@ -277,7 +277,7 @@ struct SettingsView: View {
                 if !coins.hasPeopleFilter {
                     Button {
                         if coins.balance < coins.peopleCost {
-                            coins.open("Showing only women or only men is a one-time unlock for \(coins.peopleCost.formatted()) coins.")
+                            coins.open("Showing only women or only men is a one-time unlock for \(coins.peopleCost.formatted()) coins.", need: coins.peopleCost)
                         } else {
                             pendingPeople = .female
                         }
@@ -326,7 +326,7 @@ struct SettingsView: View {
         if p == .all || coins.hasPeopleFilter {
             peopleLevel = p.rawValue
         } else if coins.balance < coins.peopleCost {
-            coins.open("Showing only women or only men is a one-time unlock for \(coins.peopleCost.formatted()) coins.")
+            coins.open("Showing only women or only men is a one-time unlock for \(coins.peopleCost.formatted()) coins.", need: coins.peopleCost)
         } else {
             pendingPeople = p
         }

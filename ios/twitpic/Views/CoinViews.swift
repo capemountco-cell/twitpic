@@ -71,7 +71,14 @@ struct CoinsSheet: View {
     @State private var pick: String?
 
     private var offers: [CoinOffer] { CoinOffer.offers(store.packs) }
-    private var popular: CoinOffer? { offers.first { $0.tag == "Most popular" } ?? offers.first }
+    /// The pack to recommend: the most popular one, unless it wouldn't cover what the blocked action
+    /// costs; then the smallest that would (or the largest there is).
+    private var popular: CoinOffer? {
+        let usual = offers.first { $0.tag == "Most popular" } ?? offers.first
+        let short = store.sheetNeed - store.balance
+        guard mode == .out, short > 0, let u = usual, u.pack.coins < short else { return usual }
+        return offers.first { $0.pack.coins >= short } ?? offers.max { $0.pack.coins < $1.pack.coins }
+    }
     private var chosen: CoinOffer? { offers.first { $0.id == pick } ?? popular }
     private var usage: CoinUsage { store.usage }
 
@@ -448,7 +455,7 @@ struct PaidRefreshButton: View {
 
     private func tap() {
         if !store.refreshIsFree && store.balance < store.costs.refresh {
-            store.open("Refreshing a ranking costs \(store.costs.refresh) coins.")
+            store.open("Refreshing a ranking costs \(store.costs.refresh) coins.", need: store.costs.refresh)
         } else {
             confirm = true
         }
@@ -464,7 +471,7 @@ struct PaidRefreshButton: View {
             await onDone()
         } catch APIError.notEnoughCoins(let balance, let cost) {
             store.set(balance: balance)
-            store.open("Refreshing a ranking costs \(cost) coins.")
+            store.open("Refreshing a ranking costs \(cost) coins.", need: cost)
         } catch APIError.cooldown {
             await onDone() // someone else just refreshed it; nothing was charged
         } catch {
