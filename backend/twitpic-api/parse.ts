@@ -1206,7 +1206,7 @@ type EventKey = {
   /** Average red, green and blue level (0–3): overlap ≥ x means each differs by ≤ 3·(1 − x). */
   mean: [number, number, number];
   tags: Set<string>;
-  people?: string;
+  people?: Video["people"] | undefined;
 };
 
 function eventKey(v: Pick<Video, "posterHash" | "createdAt" | "tags" | "people">): EventKey | null {
