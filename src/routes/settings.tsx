@@ -25,7 +25,7 @@ function SettingsPage() {
   const wallet = useWallet();
   return (
     <AppShell>
-      <section className="mx-auto max-w-6xl px-4 pb-10 pt-4">
+      <section className="mx-auto max-w-xl px-4 pb-10 pt-4 md:box-content">
         <div className="flex items-center gap-2">
           <button
             type="button"
