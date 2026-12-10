@@ -6,6 +6,7 @@ import { AuthorRow, Stats } from "@/components/twitpic/PlayerDialog";
 import { StatusMessage, pillButton } from "@/components/twitpic/StatusMessage";
 import { VideoActions } from "@/components/twitpic/VideoActions";
 import { fetchVideo, recordView } from "@/lib/twitpic/api";
+import { API_BASE } from "@/lib/twitpic/config";
 import { useWatchedHistory } from "@/lib/twitpic/watched";
 import { canWatch, startPlayback, useSettings } from "@/lib/twitpic/settings";
 import { SoundOverlay } from "@/components/twitpic/TapForSound";
@@ -24,6 +25,18 @@ import {
 
 const GENERIC = "Watch this trending video from X on xvideo.";
 
+/** The link-preview picture: the video's poster with a play button, made by the API. */
+const previewImage = (id: string) => `${API_BASE}?action=og&id=${encodeURIComponent(id)}`;
+
+/** X sends post text with HTML entities (&amp;gt; …); the head escapes it again, so undo them. */
+const unescapeX = (s: string) =>
+  s
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+
 export const Route = createFileRoute("/v/$id")({
   // On the server only: link previews (Messages, X, WhatsApp…) read this page's tags, so each
   // shared link shows its own video's poster. In the browser the page loads the video itself.
@@ -35,31 +48,45 @@ export const Route = createFileRoute("/v/$id")({
       return { video: null };
     }
   },
-  head: ({ loaderData }) => {
+  head: ({ loaderData, params }) => {
     const v = loaderData?.video;
     if (!v) {
+      // The video didn't load in time: the preview still gets its picture (the API finds it).
+      const image = /^\d{1,25}$/.test(params.id) ? previewImage(params.id) : null;
       return {
         meta: [
           { title: "Video — xvideo" },
           { name: "description", content: GENERIC },
           { property: "og:title", content: "Video — xvideo" },
           { property: "og:description", content: GENERIC },
+          { property: "og:type", content: "video.other" },
+          ...(image
+            ? [
+                { property: "og:image", content: image },
+                { name: "twitter:image", content: image },
+              ]
+            : []),
+          { name: "twitter:card", content: "summary_large_image" },
+          { name: "twitter:title", content: "Video — xvideo" },
+          { name: "twitter:description", content: GENERIC },
+          { property: "og:url", content: `${SITE}/v/${params.id}` },
           { name: "robots", content: "noindex, follow" },
         ],
       };
     }
     // Search engines see only safe videos with real reach; the rest still preview when shared.
     const index = seoIndexable(v);
-    const title = index
-      ? `${videoTitle(v)} — @${v.author.handle} on X | xvideo`
-      : `${v.author.name} on xvideo`;
+    const title = unescapeX(
+      index ? `${videoTitle(v)} — @${v.author.handle} on X | xvideo` : `${v.author.name} on xvideo`,
+    );
     // One line, without the t.co link X adds to every post with media.
-    const plain = v.text
+    const plain = unescapeX(v.text)
       .replace(/https?:\/\/t\.co\/\S+/g, "")
       .replace(/\s+/g, " ")
       .trim();
     const text = plain ? plain.slice(0, 200) : GENERIC;
-    const poster = v.video.poster;
+    // With a poster, the preview shows it with a play button in the middle.
+    const poster = v.video.poster ? previewImage(v.id) : null;
     return {
       meta: [
         { title },

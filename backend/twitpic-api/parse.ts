@@ -1366,6 +1366,63 @@ export function sizedPoster(url: string | null, size: "tiny" | "small" | "medium
   return m ? `${m[1]}?format=jpg&name=${size}` : null;
 }
 
+/**
+ * Draws a play button (a dark, see-through disc with a white triangle) in the middle of an RGBA
+ * picture, in place: the link-preview image then reads as a video. Edges are smoothed by sampling
+ * each edge pixel 4×4 times.
+ */
+export function drawPlayButton(rgba: Uint8Array, w: number, h: number): void {
+  const cx = w / 2;
+  const cy = h / 2;
+  const r = Math.max(12, Math.round(Math.min(w, h) * 0.13));
+  // The triangle, pointing right, its centre of mass a little right of the disc's centre.
+  const tr = r * 0.46;
+  const ax = cx - tr * 0.7;
+  const bx = cx + tr * 1.05;
+  const inTriangle = (x: number, y: number) => {
+    if (x < ax || x > bx) return false;
+    const half = tr * ((bx - x) / (bx - ax));
+    return Math.abs(y - cy) <= half;
+  };
+  const x0 = Math.max(0, Math.floor(cx - r - 1));
+  const x1 = Math.min(w - 1, Math.ceil(cx + r + 1));
+  const y0 = Math.max(0, Math.floor(cy - r - 1));
+  const y1 = Math.min(h - 1, Math.ceil(cy + r + 1));
+  const n = 4;
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      let disc = 0;
+      let tri = 0;
+      for (let sy = 0; sy < n; sy++) {
+        for (let sx = 0; sx < n; sx++) {
+          const px = x + (sx + 0.5) / n;
+          const py = y + (sy + 0.5) / n;
+          if ((px - cx) ** 2 + (py - cy) ** 2 <= r * r) disc++;
+          if (inTriangle(px, py)) tri++;
+        }
+      }
+      if (!disc && !tri) continue;
+      const o = (y * w + x) * 4;
+      const dark = (disc / (n * n)) * 0.55;
+      const white = tri / (n * n);
+      for (let c = 0; c < 3; c++) {
+        const v = rgba[o + c]! * (1 - dark);
+        rgba[o + c] = Math.round(v * (1 - white) + 255 * white);
+      }
+    }
+  }
+}
+
+/** Text from X with its HTML entities (&amp;, &gt; …) turned back into characters. */
+export function plainText(s: string): string {
+  return s
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
 export function hashtags(text: string): string[] {
   return [
     ...new Set(

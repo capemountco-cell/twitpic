@@ -83,6 +83,7 @@ import {
   dedupeVideos,
   posterHashes,
   needsPosterHash,
+  drawPlayButton,
   SCENE_PREFIX,
   splitTags,
   colorSignature,
@@ -3478,6 +3479,54 @@ async function trendPage(slug: string) {
   return { trend, videos };
 }
 
+/**
+ * The link-preview picture of a video: its poster with a play button in the middle, as a JPEG.
+ * Share pages name it as og:image and twitter:image. Without a readable poster it sends the plain
+ * poster (or 404), so a preview still shows something.
+ */
+async function ogImage(p: URLSearchParams): Promise<Response> {
+  const id = p.get("id") ?? "";
+  if (!/^\d{1,25}$/.test(id)) return new Response("Bad id", { status: 400, headers: CORS });
+  let poster: string | null = null;
+  const r = await db(`twitpic_videos?select=poster_url&hidden=is.false&tweet_id=eq.${id}`);
+  if (r.ok) poster = ((await r.json()) as { poster_url: string | null }[])[0]?.poster_url ?? null;
+  if (!poster) {
+    try {
+      const fx = await fetch(`https://api.fxtwitter.com/status/${id}`, {
+        headers: { "User-Agent": "twitpic-api/1.0" },
+        signal: AbortSignal.timeout(5000),
+      });
+      const v = fx.ok ? fxStatusToVideo(await fx.json()) : null;
+      if (v && !v.adult) poster = v.video.poster;
+    } catch {
+      // no poster
+    }
+  }
+  if (!poster) return new Response("Not found", { status: 404, headers: CORS });
+  const src = sizedPoster(poster, "medium") ?? poster;
+  try {
+    const img = await fetch(src, { signal: AbortSignal.timeout(6000) });
+    if (!img.ok) throw new Error(`poster ${img.status}`);
+    const pic = jpeg.decode(new Uint8Array(await img.arrayBuffer()), {
+      useTArray: true,
+      maxResolutionInMP: 3,
+      maxMemoryUsageInMB: 64,
+    });
+    drawPlayButton(pic.data, pic.width, pic.height);
+    const out = jpeg.encode({ data: pic.data, width: pic.width, height: pic.height }, 85);
+    return new Response(out.data, {
+      headers: {
+        ...CORS,
+        "Content-Type": "image/jpeg",
+        "Cache-Control": "public, max-age=604800, immutable",
+      },
+    });
+  } catch (e) {
+    console.error("og image", id, String(e));
+    return Response.redirect(poster, 302);
+  }
+}
+
 async function video(p: URLSearchParams): Promise<Response> {
   const id = p.get("id") ?? "";
   if (!/^\d{1,25}$/.test(id)) return json({ error: "Bad id" }, 400);
@@ -3604,6 +3653,8 @@ Deno.serve(async (req) => {
         return json({ error: "Update xvideo: search now costs coins." }, 410);
       case "video":
         return await video(p);
+      case "og":
+        return await ogImage(p);
       case "seo":
         background(trendStep().catch((e) => console.error("gtrends", e)));
         return await seo(p);
