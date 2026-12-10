@@ -119,9 +119,8 @@ function Ranking() {
       }
     >
       <section className="mx-auto max-w-6xl px-4 pt-4">
-        <h1 className="mb-3.5 font-display text-[30px] font-semibold leading-tight tracking-[-0.02em]">
-          {RANGE_TITLES[range]}
-        </h1>
+        {/* Not shown, but still the page's heading for search engines and screen readers. */}
+        <h1 className="sr-only">{RANGE_TITLES[range]}</h1>
         <div className="flex items-center justify-between gap-2">
           <Segmented
             label="Time range"

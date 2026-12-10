@@ -121,13 +121,9 @@ struct RankingView: View {
         }
     }
 
-    /// The range's title, then the time range and the sort menu on one line (the paid refresh
-    /// lives in the toolbar).
+    /// The time range and the sort menu on one line (the paid refresh lives in the toolbar).
     private var header: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(model.range.title)
-                .font(.system(size: 30, weight: .semibold, design: .rounded))
-                .accessibilityAddTraits(.isHeader)
             HStack(spacing: 8) {
                 PillSegmented(options: TimeRange.allCases, selection: $model.range, label: \.label)
                     .accessibilityLabel("Time range")
