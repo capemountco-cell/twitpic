@@ -75,10 +75,13 @@ struct RootView: View {
         .statusBarHidden(immersive)
         .animation(.easeInOut(duration: 0.2), value: immersive)
         // Over everything, along the very bottom edge: where the next video would come in.
-        .overlay(alignment: .bottom) {
+        // A full-height frame that ignores the safe area carries it there: given ignoresSafeArea
+        // alone, the 3 pt bar stopped at the home-indicator inset and ran through the tab icons.
+        .overlay {
             if onFeed && feedLoadingMore {
                 LoadMoreBar()
-                    .ignoresSafeArea(edges: .bottom)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .ignoresSafeArea()
                     .allowsHitTesting(false)
                     .transition(.opacity)
             }
