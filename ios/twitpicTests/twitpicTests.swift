@@ -409,3 +409,14 @@ final class TopNoticeTests: XCTestCase {
         XCTAssertEqual(SearchSort.relevant.heading, "Most relevant")
     }
 }
+
+final class LoadMoreBarTests: XCTestCase {
+    func testSitsCentredBetweenTabIconsAndHomeIndicator() {
+        // 34 pt home indicator: icons end 29 pt up, the indicator starts 13 pt up; centre is 21.
+        XCTAssertEqual(LoadMoreBar.bottomOffset(homeIndicator: 34), 20)
+    }
+
+    func testOnTheEdgeWithoutAHomeIndicator() {
+        XCTAssertEqual(LoadMoreBar.bottomOffset(homeIndicator: 0), 0)
+    }
+}

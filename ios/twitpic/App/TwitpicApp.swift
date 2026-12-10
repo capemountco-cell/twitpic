@@ -74,12 +74,15 @@ struct RootView: View {
         }
         .statusBarHidden(immersive)
         .animation(.easeInOut(duration: 0.2), value: immersive)
-        // Over everything, along the very bottom edge: where the next video would come in.
-        // A full-height frame that ignores the safe area carries it there: given ignoresSafeArea
-        // alone, the 3 pt bar stopped at the home-indicator inset and ran through the tab icons.
+        // Below the tab icons, centred in the gap between them and the home indicator, inset like
+        // the search field. A full-height frame that ignores the safe area places it from the
+        // screen's edge: given ignoresSafeArea alone, the bar stopped at the home-indicator inset
+        // and ran through the tab icons.
         .overlay {
             if onFeed && feedLoadingMore {
                 LoadMoreBar()
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, LoadMoreBar.bottomOffset(homeIndicator: windowBottomInset))
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
@@ -244,6 +247,13 @@ struct RootView: View {
     }
 
     private var onFeed: Bool { tab == .live && !searching }
+
+    /// The window's bottom safe area (the home indicator), which the full-screen overlays ignore.
+    private var windowBottomInset: CGFloat {
+        UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+            .first?.safeAreaInsets.bottom ?? 0
+    }
 
     private func tabButton(_ t: Tab, icon: String, label: String) -> some View {
         let on = tab == t
