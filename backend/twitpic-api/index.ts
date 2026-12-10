@@ -2059,7 +2059,7 @@ async function perf(req: Request): Promise<Response> {
   const str = (k: string, n: number) =>
     typeof b[k] === "string" ? (b[k] as string).slice(0, n) : "";
   console.log(
-    `perf start=${s.toFixed(1)}s id=${str("id", 25)} host=${str("host", 40)} ` +
+    `perf ${b["left"] === true ? "left-before-start" : "start"}=${s.toFixed(1)}s id=${str("id", 25)} host=${str("host", 40)} ` +
       `size=${Number(b["w"]) || 0}x${Number(b["h"]) || 0} ua=${str("ua", 160)}`,
   );
   return json({ ok: true });

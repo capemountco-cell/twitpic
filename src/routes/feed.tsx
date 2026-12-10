@@ -255,6 +255,9 @@ function FeedItem({
   const [moving, setMoving] = useState(false);
   // When this video came on screen, to report how long it took to start (see reportStart).
   const startedAt = useRef<number | null>(null);
+  const wasActive = useRef(false);
+  /** Its file was let go after the viewer swiped past (see below). */
+  const unloaded = useRef(false);
   const soundBlocked = useRef(onSoundBlocked);
   soundBlocked.current = onSoundBlocked;
 
@@ -262,6 +265,11 @@ function FeedItem({
     const el = ref.current;
     if (!el) return;
     if (active) {
+      // Unloaded when the viewer swiped past it (below): load it again.
+      if (unloaded.current) {
+        unloaded.current = false;
+        el.src = video.video.url;
+      }
       el.play().catch(() => {
         if (el.muted) return setPaused(true);
         // The browser refused autoplay with sound: play muted; the speaker button unmutes.
@@ -271,11 +279,26 @@ function FeedItem({
       });
       recordView(video.id);
       startedAt.current = performance.now();
+      wasActive.current = true;
       return undefined;
     }
     el.pause();
-    el.currentTime = 0;
     setMoving(false);
+    if (startedAt.current !== null) {
+      // Swiped on before it started: report how long the viewer waited.
+      reportStart(video, (performance.now() - startedAt.current) / 1000, true);
+      startedAt.current = null;
+    }
+    if (wasActive.current) {
+      // A video swiped past would keep downloading the rest of its file in the background, slowing
+      // the one on screen. It stops, and loads again if the viewer comes back to it.
+      unloaded.current = true;
+      el.removeAttribute("src");
+      el.load();
+    } else {
+      el.currentTime = 0;
+    }
+    wasActive.current = false;
     return undefined;
   }, [active, video]);
 
@@ -338,7 +361,7 @@ function FeedItem({
           }}
           // The next video loads while this one plays, so one that won't load is gone before the
           // viewer gets to it (and the one on screen is replaced by the next).
-          onError={() => onBroken(video.id, index)}
+          onError={() => !unloaded.current && onBroken(video.id, index)}
           onPause={() => active && setPaused(true)}
         />
       ) : (
