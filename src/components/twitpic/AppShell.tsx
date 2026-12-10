@@ -95,95 +95,107 @@ function MobileBar({ dark, hidden = false }: { dark: boolean; hidden?: boolean }
     void navigate({ to: "/search", search: { q, go: 1 } });
   };
   return (
-    <div
-      inert={hidden}
-      aria-hidden={hidden || undefined}
-      style={place}
-      // A tap on the empty area under the suggestions closes search, as on any phone search screen.
-      // On touch-down, not click: the tap that focuses the field moves it to the top, and its click
-      // then lands on this empty area.
-      onPointerDown={(e) => {
-        if (typing && e.target === e.currentTarget) input.current?.blur();
-      }}
-      className={`fixed inset-x-0 z-40 space-y-2.5 overflow-y-auto px-4 transition-opacity duration-200 md:hidden ${
-        typing
-          ? "bg-background pt-[calc(env(safe-area-inset-top)+0.75rem)] animate-in fade-in duration-200"
-          : `bottom-0 border-t pt-3 pb-[max(0px,calc(env(safe-area-inset-bottom)-16px))] ${
-              // Over the feed the bar has no edge: a shadow fades up from the bottom so the video runs behind it.
-              dark
-                ? "border-transparent bg-gradient-to-t bg-origin-border from-black/85 via-black/55 to-transparent pt-8 text-white"
-                : "bg-background/95 backdrop-blur"
-            }`
-      } ${hidden ? "pointer-events-none opacity-0" : ""}`}
-    >
-      <div className="flex items-center gap-3">
-        <form
-          role="search"
-          onSubmit={(e) => {
-            e.preventDefault();
-            search(text);
-          }}
-          className={`relative flex h-[50px] min-w-0 flex-1 items-center gap-3 rounded-full border px-[18px] focus-within:ring-2 focus-within:ring-primary ${
-            dark ? "border-white/20 bg-white/15 backdrop-blur-md" : "bg-secondary"
-          }`}
-        >
-          <SuggestionList
-            items={suggestions}
-            typed={text}
-            onPick={(q) => {
-              setText(q);
-              search(q);
+    <>
+      {typing && (
+        // An opaque sheet behind the search screen, past every edge of the screen. The visible area
+        // Safari reports ends above its keyboard bar, so without it a strip of the page showed
+        // between the search screen and the keyboard.
+        <div
+          aria-hidden
+          onPointerDown={() => input.current?.blur()}
+          className="fixed inset-x-0 -top-[50vh] -bottom-[50vh] z-40 bg-background md:hidden"
+        />
+      )}
+      <div
+        inert={hidden}
+        aria-hidden={hidden || undefined}
+        style={place}
+        // A tap on the empty area under the suggestions closes search, as on any phone search screen.
+        // On touch-down, not click: the tap that focuses the field moves it to the top, and its click
+        // then lands on this empty area.
+        onPointerDown={(e) => {
+          if (typing && e.target === e.currentTarget) input.current?.blur();
+        }}
+        className={`fixed inset-x-0 z-40 space-y-2.5 overflow-y-auto px-4 transition-opacity duration-200 md:hidden ${
+          typing
+            ? "bg-background pt-[calc(env(safe-area-inset-top)+0.75rem)] animate-in fade-in duration-200"
+            : `bottom-0 border-t pt-3 pb-[max(0px,calc(env(safe-area-inset-bottom)-16px))] ${
+                // Over the feed the bar has no edge: a shadow fades up from the bottom so the video runs behind it.
+                dark
+                  ? "border-transparent bg-gradient-to-t bg-origin-border from-black/85 via-black/55 to-transparent pt-8 text-white"
+                  : "bg-background/95 backdrop-blur"
+              }`
+        } ${hidden ? "pointer-events-none opacity-0" : ""}`}
+      >
+        <div className="flex items-center gap-3">
+          <form
+            role="search"
+            onSubmit={(e) => {
+              e.preventDefault();
+              search(text);
             }}
-            onFill={(q) => setText(`${q} `)}
-            plain={typing}
-            className={
-              typing
-                ? "absolute inset-x-0 top-full mt-3.5 animate-in fade-in duration-200"
-                : "absolute inset-x-0 bottom-full mb-2"
-            }
-          />
-          <SearchIcon className="size-5" />
-          <input
-            ref={input}
-            value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              setFocused(true);
-            }}
-            onFocus={() => setFocused(true)}
-            onBlur={() => setFocused(false)}
-            autoComplete="off"
-            placeholder="Search videos"
-            aria-label="Search videos"
-            enterKeyHint="search"
-            maxLength={100}
-            className={`h-full min-w-0 flex-1 bg-transparent text-[16px] text-foreground outline-none ${
-              dark ? "placeholder:text-white/60" : "placeholder:text-muted-foreground"
+            className={`relative flex h-[50px] min-w-0 flex-1 items-center gap-3 rounded-full border px-[18px] focus-within:ring-2 focus-within:ring-primary ${
+              dark ? "border-white/20 bg-white/15 backdrop-blur-md" : "bg-secondary"
             }`}
-          />
-          {text && (
-            <button
-              type="button"
-              aria-label="Clear search"
-              // Before the input's blur, so focus stays in the field.
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => setText("")}
-              className="-mr-3 flex size-11 shrink-0 items-center justify-center"
-            >
-              <CircleX
-                className={`size-5 ${dark ? "fill-white/60 text-black" : "fill-muted-foreground text-background"}`}
-                aria-hidden
-              />
-            </button>
-          )}
-        </form>
+          >
+            <SuggestionList
+              items={suggestions}
+              typed={text}
+              onPick={(q) => {
+                setText(q);
+                search(q);
+              }}
+              onFill={(q) => setText(`${q} `)}
+              plain={typing}
+              className={
+                typing
+                  ? "absolute inset-x-0 top-full mt-3.5 animate-in fade-in duration-200"
+                  : "absolute inset-x-0 bottom-full mb-2"
+              }
+            />
+            <SearchIcon className="size-5" />
+            <input
+              ref={input}
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+                setFocused(true);
+              }}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              autoComplete="off"
+              placeholder="Search videos"
+              aria-label="Search videos"
+              enterKeyHint="search"
+              maxLength={100}
+              className={`h-full min-w-0 flex-1 bg-transparent text-[16px] text-foreground outline-none ${
+                dark ? "placeholder:text-white/60" : "placeholder:text-muted-foreground"
+              }`}
+            />
+            {text && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                // Before the input's blur, so focus stays in the field.
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => setText("")}
+                className="-mr-3 flex size-11 shrink-0 items-center justify-center"
+              >
+                <CircleX
+                  className={`size-5 ${dark ? "fill-white/60 text-black" : "fill-muted-foreground text-background"}`}
+                  aria-hidden
+                />
+              </button>
+            )}
+          </form>
+        </div>
+        <nav aria-label="Tabs" hidden={typing} className="grid grid-cols-3 gap-2 pt-2">
+          {TABS.map(({ to, label, icon: Icon }) => (
+            <TabLink key={to} to={to} label={label} Icon={Icon} dark={dark} />
+          ))}
+        </nav>
       </div>
-      <nav aria-label="Tabs" hidden={typing} className="grid grid-cols-3 gap-2 pt-2">
-        {TABS.map(({ to, label, icon: Icon }) => (
-          <TabLink key={to} to={to} label={label} Icon={Icon} dark={dark} />
-        ))}
-      </nav>
-    </div>
+    </>
   );
 }
 
