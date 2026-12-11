@@ -498,10 +498,12 @@ extension View {
     /// background colour (black in dark mode) from the top of the screen to a little below the
     /// bar's buttons, with no divider, so it reads as part of the page and the content never runs
     /// up against the buttons.
-    func roomyHeader() -> some View {
+    /// `below`: extra solid room under the header for something laid over it, such as the search
+    /// field, so scrolled content never shows around it.
+    func roomyHeader(below: CGFloat = 0) -> some View {
         safeAreaInset(edge: .top, spacing: 0) {
             Color.clear
-                .frame(height: 12)
+                .frame(height: 12 + below)
                 .background(Color(uiColor: .systemBackground), ignoresSafeAreaEdges: .top)
         }
         .toolbarBackground(.hidden, for: .navigationBar)

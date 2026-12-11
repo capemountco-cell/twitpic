@@ -81,8 +81,6 @@ struct SearchView: View {
                 }
                 .padding(16)
             }
-            // The search field sits at the top of this page, just under the header.
-            .contentMargins(.top, 62)
             .contentMargins(.bottom, 16)
             .toolbar {
                 // The same header as Top, so opening search moves nothing.
@@ -90,7 +88,10 @@ struct SearchView: View {
                 ToolbarItem(placement: .topBarTrailing) { CoinBadge() }
             }
             .navigationBarTitleDisplayMode(.inline)
-            .roomyHeader()
+            // The search field sits at the top of this page, just under the header. The header's
+            // solid ground runs on past the field, so results scroll away under it and never show
+            // through above or beside it.
+            .roomyHeader(below: 66)
             .scrollDismissesKeyboard(.immediately)
             .onChange(of: request) { _, r in if let r { run(r.text) } }
             .onChange(of: query) { _, q in
